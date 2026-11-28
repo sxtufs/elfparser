@@ -1,5 +1,6 @@
 use crate::model::{CodeIns, CodeInsItem};
 use capstone::prelude::*;
+use capstone::Insn;
 use std::collections::HashMap;
 
 /// Map an AArch64 syscall number to its name, marking the ones commonly used
@@ -58,7 +59,7 @@ pub fn disassemble_with_resolver(
     resolver: Option<&dyn Fn(u64) -> Option<String>>,
     is_jni_function: bool,
 ) -> Result<CodeIns, String> {
-    let cs = match e_machine {
+    let mut cs = match e_machine {
         183 => Capstone::new()
             .arm64()
             .mode(arch::arm64::ArchMode::Arm)
@@ -93,11 +94,16 @@ pub fn disassemble_with_resolver(
             .map_err(|e| format!("Failed to create X86 Capstone: {}", e))?,
         other => {
             return Err(format!(
-                "Unsupported architecture (e_machine = {}); supported: AArch64 (183), ARM (40), x86-64 (62), i386 (3)",
+                "Unsupported architecture: {} (e_machine = {}); the disassembler supports AArch64 (183), ARM (40), x86-64 (62), i386 (3)",
+                crate::elf_parser::arch_name(other),
                 other
             ))
         }
     };
+
+    // Operand detail is what yields exact branch and call targets below.
+    cs.set_detail(true)
+        .map_err(|e| format!("Failed to enable Capstone detail: {}", e))?;
 
     // Clamp the requested size to what we actually have. If the caller asks for
     // more than is available, disassemble everything remaining (up to a hard
@@ -128,6 +134,9 @@ pub fn disassemble_with_resolver(
         let mnem = insn.mnemonic().unwrap_or("").to_string();
         let ops = insn.op_str().unwrap_or("").to_string();
         let mut comment: Option<String> = None;
+        // Exact target from Capstone's operand detail, falling back to operand
+        // text for architectures/forms where no immediate operand is exposed.
+        let target_of = || detail_branch_target(&cs, insn).or_else(|| parse_imm_target(&ops));
 
         // Thread Local Storage (Stack Canary tracking)
         if mnem == "mrs" && ops.contains("tpidr_el0") {
@@ -282,7 +291,7 @@ pub fn disassemble_with_resolver(
 
         // 3. Function Call & Branch Symbol Annotation (bl, blx, call)
         if (mnem == "bl" || mnem == "blx" || mnem == "call") && comment.is_none() {
-            if let Some(target) = parse_imm_target(&ops) {
+            if let Some(target) = target_of() {
                 if let Some(res) = resolver {
                     if let Some(name) = res(target) {
                         comment = Some(format!("; {}", name));
@@ -295,7 +304,7 @@ pub fn disassemble_with_resolver(
         //    itself inside this listing. The target is already visible in
         //    op_str; what this adds is that the branch closes a loop.
         if comment.is_none() && is_direct_branch(&mnem) {
-            if let Some(target) = parse_imm_target(&ops) {
+            if let Some(target) = target_of() {
                 let end = address.saturating_add(max_len as u64);
                 if target >= address && target <= insn.address() && target < end {
                     comment = Some(format!("; loop -> 0x{:x}", target));
@@ -339,6 +348,33 @@ fn parse_imm_target(ops: &str) -> Option<u64> {
         } else if let Ok(addr) = u64::from_str_radix(trimmed, 16) {
             if addr > 0x1000 {
                 return Some(addr);
+            }
+        }
+    }
+    None
+}
+
+/// Immediate target of a direct branch or call, taken from Capstone's operand
+/// detail. Register-indirect forms (`br x8`, `jmp rax`) carry no immediate and
+/// return `None`, as do architectures whose detail exposes no immediate here.
+fn detail_branch_target(cs: &Capstone, insn: &Insn) -> Option<u64> {
+    let detail = cs.insn_detail(insn).ok()?;
+    for op in detail.arch_detail().operands() {
+        match op {
+            capstone::arch::ArchOperand::Arm64Operand(o) => {
+                if let capstone::arch::arm64::Arm64OperandType::Imm(v) = o.op_type {
+                    return Some(v as u64);
+                }
+            }
+            capstone::arch::ArchOperand::ArmOperand(o) => {
+                if let capstone::arch::arm::ArmOperandType::Imm(v) = o.op_type {
+                    return u64::try_from(v).ok();
+                }
+            }
+            capstone::arch::ArchOperand::X86Operand(o) => {
+                if let capstone::arch::x86::X86OperandType::Imm(v) = o.op_type {
+                    return Some(v as u64);
+                }
             }
         }
     }
@@ -477,6 +513,17 @@ mod tests {
             out.data[5].comment.is_none(),
             "branch leaving the listing was annotated: {:?}",
             out.data[5].comment
+        );
+    }
+
+    #[test]
+    fn unsupported_architecture_is_named() {
+        // A RISC-V file is reported as such instead of a bare e_machine number.
+        let err = disassemble(&[0u8; 4], 0x1000, 4, 243, false).expect_err("riscv must be refused");
+        assert!(err.contains("riscv"), "error did not name the arch: {err}");
+        assert!(
+            err.contains("AArch64 (183)"),
+            "error lost the supported list: {err}"
         );
     }
 

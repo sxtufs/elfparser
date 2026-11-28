@@ -96,6 +96,25 @@ struct DynamicTables<'a> {
     exec_segments: Vec<(u64, &'a [u8])>,
 }
 
+/// Human-readable name for an ELF `e_machine` value.
+///
+/// This reports what the file *is*, not what the app can decode — the
+/// disassembler and decompiler say that separately when they refuse an
+/// architecture.
+pub fn arch_name(e_machine: u32) -> &'static str {
+    match e_machine {
+        40 => "arm",
+        183 => "aarch64",
+        3 => "x86",
+        62 => "x86_64",
+        8 => "mips",
+        20 => "ppc",
+        21 => "ppc64",
+        243 => "riscv",
+        _ => "unknown",
+    }
+}
+
 fn extract_dynamic_tables<'a>(raw: &'a [u8], is_64: bool) -> DynamicTables<'a> {
     let mut out = DynamicTables {
         dynamic: &[],

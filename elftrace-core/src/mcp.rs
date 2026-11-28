@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::elf_parser::ElfContext;
+use crate::elf_parser::{arch_name, ElfContext};
 use crate::emulator::{self, EmulationOptions};
 use crate::model::{CodeIns, SymsDTO};
 
@@ -1413,20 +1413,6 @@ fn tool_elf_info(host: &mut Host, args: &Value) -> Result<String, String> {
         "sections": sections,
     })
     .to_string())
-}
-
-fn arch_name(e_machine: u32) -> &'static str {
-    match e_machine {
-        40 => "arm",
-        183 => "aarch64",
-        3 => "x86",
-        62 => "x86_64",
-        8 => "mips",
-        20 => "ppc",
-        21 => "ppc64",
-        243 => "riscv",
-        _ => "unknown",
-    }
 }
 
 fn tool_list_symbols(host: &mut Host, args: &Value) -> Result<String, String> {
