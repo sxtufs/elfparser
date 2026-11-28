@@ -1,0 +1,214 @@
+package io.elftrace.app.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.models.SymsDTO
+import io.elftrace.app.ui.components.EmulationPanel
+import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
+import io.elftrace.app.viewmodel.ELFTraceViewModel
+
+/**
+ * Analysis tab's Emulate pane: pick a function (or recover them in a stripped
+ * binary), then run it through the emulator on the shared [EmulationPanel].
+ * The form stays in the disassembly sheet too (`Run Function`) for the
+ * function you are already looking at.
+ */
+@Composable
+fun EmulateScreen(viewModel: ELFTraceViewModel) {
+    val context = LocalContext.current
+    val colors = LocalELFTraceColors.current
+    val info by viewModel.elfInfo.collectAsState()
+    var filter by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<SymsDTO?>(null) }
+    var recovering by remember { mutableStateOf(false) }
+
+    val functions = remember(info, filter) {
+        val all = info?.syms.orEmpty()
+            .filter { it.value != 0L }
+            .distinctBy { it.value }
+            .sortedBy { it.value }
+        if (filter.isBlank()) all
+        else {
+            val q = filter.trim().removePrefix("0x").removePrefix("0X")
+            all.filter {
+                it.displayName.contains(filter.trim(), ignoreCase = true) ||
+                    (q.isNotEmpty() && "%08X".format(it.value).contains(q, ignoreCase = true))
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        val target = selected
+        if (target == null) {
+            OutlinedTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                label = { Text("Filter Function or Address") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.primary) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.border,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    focusedLabelColor = colors.primary,
+                    unfocusedLabelColor = colors.textSecondary,
+                    cursorColor = colors.primary
+                )
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${functions.size} functions",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = {
+                        recovering = true
+                        viewModel.recoverFunctions { res ->
+                            recovering = false
+                            val msg = when {
+                                res.error != null -> res.error
+                                res.added == 0 -> "No new functions"
+                                else -> "Recovered ${res.added} new " +
+                                    (if (res.added == 1) "function" else "functions")
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = info != null && !recovering,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            when {
+                info == null -> Text(
+                    "Open a binary to emulate its functions.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                functions.isEmpty() -> Text(
+                    "No functions matched. Recover Functions finds starts in a stripped binary.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    flingBehavior = rememberMomentumFlingBehavior(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(
+                        items = functions,
+                        key = { it.value },
+                        contentType = { "function" }
+                    ) { fn ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = colors.card),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth().clickable { selected = fn }
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = fn.displayName,
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "0x${"%08X".format(fn.value)}" +
+                                        if (fn.size > 0) " · ${fn.size} bytes" else "",
+                                    color = colors.address,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { selected = null }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to functions",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = target.displayName,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                EmulationPanel(
+                    address = target.value,
+                    name = target.displayName,
+                    emulate = viewModel::emulateFunction
+                )
+            }
+        }
+    }
+}
