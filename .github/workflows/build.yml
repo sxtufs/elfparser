@@ -151,11 +151,12 @@ jobs:
           ls -la "$SO"
           SIZE=$(stat -c%s "$SO")
           echo "Bytes: $SIZE ($((SIZE/1024/1024)) MB)"
-          # Measured on arm64-v8a (2026-11-28, commit 671b2e5): 11,763,792
-          # bytes — Unicorn and the emulator, not the ~8 MB it was before.
-          # Warn at 11.5 MiB and fail at 12 MiB: ~7% headroom over the measured
-          # artifact, so dependency bloat shows up here before it lands. Raise
-          # the number only together with a fresh measurement in this comment.
+          # Measured on arm64-v8a: 11,769,712 bytes on ded64f1 (11,763,792 on
+          # 671b2e5 before Capstone detail went in) — Unicorn and the emulator,
+          # not the ~8 MB it was before. Warn at 11.5 MiB, fail at 12 MiB: ~7%
+          # headroom over the measured artifact, so dependency bloat shows up
+          # here before it lands. Raise the number only together with a fresh
+          # measurement in this comment.
           # NOTE: the release profile intentionally uses panic="unwind" (not "abort")
           # so the JNI bridge can catch panics; that adds ~500 KB of unwind tables.
           if [ "$SIZE" -gt 12582912 ]; then
