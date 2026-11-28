@@ -46,6 +46,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `list_patches` | `path`? | Patches applied this session, newest first in `undo` order, with original and current bytes |
 | `rename_function` | `path`?, `address`, `name` | Renames in the session only, no bytes written |
 | `assemble` | `path`?, `address`, `instruction` | Encoded bytes, nothing applied |
+| `emulate_function` | `path`?, `address` or `symbol`, `args`, `stack_string`, `max_instructions`?, `timeout_ms`? | AArch64 execution in the bundled Unicorn: `return_value`, `return_string`, `imports_called`, `written_strings`, `stop_reason` |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their
@@ -68,6 +69,7 @@ write.
 
 ## Deliberately absent
 
-`assemble` never applies its bytes, and there is no tool that launches the
-analysed binary. Anything that executes or publishes code stays out of the MCP
-surface.
+`assemble` never applies its bytes, and no tool launches the analysed binary.
+`emulate_function` is the only tool that executes analysed code, and it does so
+inside the bundled Unicorn emulator (mapped image, imports stubbed with `ret`,
+instruction and time budgets), never as a host process.

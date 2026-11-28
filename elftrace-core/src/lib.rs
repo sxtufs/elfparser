@@ -3,6 +3,7 @@ pub mod decompiler;
 pub mod disasm;
 pub mod discovery;
 pub mod elf_parser;
+pub mod emulator;
 pub mod il2cpp;
 pub mod jni_bridge;
 pub mod jni_resolver;

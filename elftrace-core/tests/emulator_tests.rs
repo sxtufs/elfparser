@@ -1,0 +1,164 @@
+//! Emulation against a committed arm64-v8a fixture (`tests/fixtures/emu_sample.so`,
+//! rebuilt by `tests/fixtures_src/build.sh`). These are real executions in
+//! Unicorn, so they check the loader, the import stubs and the report together.
+
+use elftrace::elf_parser::ElfContext;
+use elftrace::emulator::{emulate_function, EmulationOptions, MAX_INSTRUCTIONS_LIMIT};
+
+fn fixture_path() -> String {
+    format!(
+        "{}/tests/fixtures/emu_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+fn fixture_bytes() -> Vec<u8> {
+    std::fs::read(fixture_path()).expect("fixture emu_sample.so is committed")
+}
+
+fn fixture_context() -> ElfContext {
+    ElfContext::open(&fixture_path()).expect("fixture parses as ELF")
+}
+
+fn function_address(ctx: &ElfContext, name: &str) -> u64 {
+    ctx.syms_map
+        .values()
+        .find(|sym| sym.sym == name)
+        .map(|sym| sym.value)
+        .unwrap_or_else(|| panic!("fixture exports {name}"))
+}
+
+fn run(name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
+    let ctx = fixture_context();
+    let address = function_address(&ctx, name);
+    emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn args(values: &[u64]) -> EmulationOptions {
+    EmulationOptions {
+        args: values.to_vec(),
+        ..EmulationOptions::default()
+    }
+}
+
+#[test]
+fn returns_the_arithmetic_result_in_x0() {
+    let run = run("emu_add", args(&[2, 3]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.stop_reason, "returned");
+    assert_eq!(run.return_value, 5);
+    assert!(run.imports_called.is_empty());
+}
+
+#[test]
+fn reports_the_string_x0_points_at() {
+    let run = run("emu_hello", EmulationOptions::default());
+    assert!(run.returned);
+    assert_eq!(run.return_string.as_deref(), Some("hello from emu"));
+    assert_eq!(
+        run.summary(),
+        format!("{} (x0 -> \"hello from emu\")", run.return_value)
+    );
+}
+
+#[test]
+fn names_the_import_an_indirect_call_reaches() {
+    // The stub returns without touching x0, so x0 stays 1 and the function adds 7.
+    let run = run("emu_call_import", args(&[1, 2]));
+    assert!(run.returned, "stop: {}", run.stop_reason);
+    assert_eq!(run.return_value, 8);
+    assert_eq!(run.imports_called, vec![("emu_import_add".to_string(), 1)]);
+    assert_eq!(run.stub_imports, 2);
+}
+
+#[test]
+fn passes_a_stack_string_in_x0() {
+    let options = EmulationOptions {
+        stack_string: Some("Z".to_string()),
+        ..EmulationOptions::default()
+    };
+    let run = run("emu_first_char", options);
+    assert!(run.returned);
+    assert_eq!(run.return_value, 'Z' as u64);
+}
+
+#[test]
+fn records_written_strings_and_ranges() {
+    let options = EmulationOptions {
+        stack_string: Some("XXXXXXXXXX".to_string()),
+        args: vec![10],
+        ..EmulationOptions::default()
+    };
+    let run = run("emu_fill", options);
+    assert!(run.returned);
+    assert!(run.write_bytes >= 11, "wrote {} bytes", run.write_bytes);
+    assert!(!run.writes.is_empty());
+    assert!(
+        run.strings.iter().any(|s| s == "ABCDEFGHIJ"),
+        "strings: {:?}",
+        run.strings
+    );
+}
+
+#[test]
+fn stops_at_the_instruction_budget() {
+    let options = EmulationOptions {
+        max_instructions: 1,
+        ..EmulationOptions::default()
+    };
+    let run = run("emu_hello", options);
+    assert!(!run.returned);
+    assert_eq!(run.stop_reason, "instruction_limit");
+}
+
+#[test]
+fn rejects_a_non_executable_address_with_the_executable_ranges() {
+    let ctx = fixture_context();
+    let error = emulate_function(&ctx.raw[..], 0, &EmulationOptions::default())
+        .expect_err("0x0 is not in .text");
+    assert!(
+        error.contains("not inside an executable segment"),
+        "{error}"
+    );
+    assert!(error.contains("executable ranges"), "{error}");
+}
+
+#[test]
+fn rejects_a_non_aarch64_image() {
+    let host =
+        std::fs::read(std::env::current_exe().expect("test binary")).expect("read test binary");
+    let error = emulate_function(&host, 0x1000, &EmulationOptions::default())
+        .expect_err("the host binary is not AArch64");
+    assert!(error.contains("AArch64 code only"), "{error}");
+}
+
+#[test]
+fn enforces_the_instruction_and_argument_limits() {
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_add");
+    let too_many = EmulationOptions {
+        max_instructions: MAX_INSTRUCTIONS_LIMIT + 1,
+        ..EmulationOptions::default()
+    };
+    assert!(emulate_function(&ctx.raw[..], address, &too_many).is_err());
+    let too_few_args = EmulationOptions {
+        args: vec![0; 9],
+        ..EmulationOptions::default()
+    };
+    assert!(emulate_function(&ctx.raw[..], address, &too_few_args).is_err());
+    let zero_budget = EmulationOptions {
+        timeout_ms: 0,
+        ..EmulationOptions::default()
+    };
+    assert!(emulate_function(&ctx.raw[..], address, &zero_budget).is_err());
+}
+
+#[test]
+fn fixture_bytes_stay_in_sync_with_the_context() {
+    // The report's addresses are image-relative, i.e. exactly the symbol values.
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_add");
+    let run = emulate_function(&ctx.raw[..], address, &args(&[0, 0])).expect("emu_add(0,0)");
+    assert_eq!(run.function, address);
+    assert_eq!(&fixture_bytes()[..], &ctx.raw[..]);
+}

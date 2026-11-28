@@ -80,6 +80,25 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+          # CMake (the bundled Unicorn dependency) finds the NDK through this
+          # variable; it does not read the two above.
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          # Unicorn's bundled CMake build passes `-lpthread`, which Android's
+          # linker cannot resolve; elftrace-core/android/libpthread.a is an empty
+          # archive that satisfies the flag (pthread lives in libc on Android).
+          LDFLAGS: -L${{ github.workspace }}/elftrace-core/android
+          # bindgen (unicorn-engine-sys) parses unicorn.h with libclang; without
+          # the NDK sysroot it picks the host's glibc headers and fails on
+          # 'bits/libc-header-start.h'. The --target must be versioned: the NDK's
+          # sys/cdefs.h rejects the unversioned triple bindgen passes itself.
+          BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android: >-
+            --target=aarch64-linux-android24
+            --sysroot=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+            -isystem ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/aarch64-linux-android
+          # Unicorn's CMakeLists probes the host predefines when ANDROID_ABI is
+          # unset and then passes x86-64 `-m64 -mcx16` to the aarch64 compiler.
+          # The shim sets ANDROID_ABI=arm64-v8a, then includes the NDK toolchain.
+          CMAKE_TOOLCHAIN_FILE_aarch64_linux_android: ${{ github.workspace }}/elftrace-core/android/android.toolchain.cmake
         run: |
           set -euo pipefail
           cd elftrace-core

@@ -21,6 +21,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::elf_parser::ElfContext;
+use crate::emulator::{self, EmulationOptions};
 use crate::model::{CodeIns, SymsDTO};
 
 /// Newest protocol revision this server implements.
@@ -247,7 +248,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 26] = [
+const TOOL_NAMES: [&str; 27] = [
     "current_file",
     "list_imports",
     "elf_info",
@@ -274,6 +275,7 @@ const TOOL_NAMES: [&str; 26] = [
     "patch",
     "undo",
     "save",
+    "emulate_function",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -496,6 +498,24 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "output": string_prop("Optional file name saved to Download/ (e.g. 'libfoo_patched.so'), or an absolute path on a desktop build")
             }), &["path"])
+        },
+        {
+            "name": "emulate_function",
+            "description": "Run one AArch64 function in a sandboxed CPU emulator and report what it actually does: x0 return value, the string x0 points at, which imported functions it called, and the memory it wrote. Takes the file's exported symbols and imports from the same image; imported calls land on a stub that just returns, so a result that depends on real libc data will be approximate. Bounded by max_instructions and timeout_ms. Addresses are image-relative, the same values disassemble and xrefs report.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the AArch64 ELF file"),
+                "address": address_prop("Function address to run (hex or decimal). Give this or 'symbol'."),
+                "symbol": string_prop("Exported function name to run instead of an address, e.g. 'JNI_OnLoad'"),
+                "args": {
+                    "type": "array",
+                    "items": {"type": ["integer", "string"]},
+                    "description": "Values for x0..x7, in order, as integers or '0x' hex strings (at most 8)"
+                },
+                "stack_string": string_prop("Place a NUL-terminated copy of this string on the stack and pass it in x0; numeric args then start at x1"),
+                "max_instructions": int_prop("Instruction budget, default 1000000, at most 20000000"),
+                "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
+                "capture_writes": bool_prop("Record the memory the function writes (default true)")
+            }), &["path"])
         }
     ]);
 
@@ -617,6 +637,28 @@ fn optional_bool(args: &Value, key: &str, default: bool) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
+/// A list of register values: integers, or "0x..." strings, since models send
+/// both shapes for the same thing.
+fn u64_list(args: &Value, key: &str) -> Result<Vec<u64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| match item {
+                Value::Number(number) => number
+                    .as_u64()
+                    .ok_or_else(|| format!("'{key}[{index}]' must be a non-negative integer")),
+                Value::String(text) => parse_u64(text).map_err(|_| {
+                    format!("'{key}[{index}]' must be an address or integer, got '{text}'")
+                }),
+                _ => Err(format!("'{key}[{index}]' must be a number or a string")),
+            })
+            .collect(),
+        Some(_) => Err(format!("'{key}' must be an array of values")),
+    }
+}
+
 /// Accept 4096, "4096" or "0x1000".
 fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
     match args.get(key) {
@@ -693,6 +735,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
+        "emulate_function" => tool_emulate_function(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -1217,6 +1260,108 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
         "name": name,
         "bytes": ctx.raw.len(),
         "where": "Download/"
+    })
+    .to_string())
+}
+
+/// Run one function in the emulator. This is the only tool that executes the
+/// image, so the parsed bytes are handed over read-only and every limit comes
+/// from the caller (or the emulator's own caps).
+fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let symbol = optional_string(args, "symbol").filter(|s| !s.trim().is_empty());
+    let address = match args.get("address") {
+        None | Some(Value::Null) => None,
+        _ => Some(address_arg(args, "address")?),
+    };
+    if address.is_none() && symbol.is_none() {
+        return Err(
+            "give 'address' (e.g. 0x1a2b) or 'symbol' (a function name); use list_symbols to find one"
+                .to_string(),
+        );
+    }
+    let register_args = u64_list(args, "args")?;
+    let options = EmulationOptions {
+        args: register_args,
+        stack_string: optional_string(args, "stack_string"),
+        max_instructions: optional_u64(
+            args,
+            "max_instructions",
+            emulator::DEFAULT_MAX_INSTRUCTIONS,
+        )?,
+        timeout_ms: optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?,
+        capture_writes: optional_bool(args, "capture_writes", true),
+    };
+
+    let ctx = host.context(&path)?;
+    let address = match (address, &symbol) {
+        (Some(address), _) => address,
+        (None, Some(name)) => ctx
+            .syms_map
+            .values()
+            .find(|sym| sym.sym == *name)
+            .map(|sym| sym.value)
+            .ok_or_else(|| {
+                format!("no symbol named '{name}' in {path}; use list_symbols or an address")
+            })?,
+        (None, None) => unreachable!("checked above"),
+    };
+
+    let run = emulator::emulate_function(&ctx.raw[..], address, &options)?;
+    let mut warnings: Vec<String> = Vec::new();
+    if run.stop_reason == "instruction_limit" {
+        warnings.push(format!(
+            "stopped at the instruction budget ({}); the result is partial, raise max_instructions if the function is longer",
+            options.max_instructions
+        ));
+    }
+    if let Some(fault) = &run.fault {
+        warnings.push(format!(
+            "the function {} unmapped memory at {:#x}; the image would need a mapped buffer there to continue",
+            fault.access, fault.address
+        ));
+    }
+    if run.skipped_relocations > 0 {
+        warnings.push(format!(
+            "{} dynamic relocation(s) were left unresolved (unsupported type or outside the image); calls through them may fault",
+            run.skipped_relocations
+        ));
+    }
+    if run.imports_called.is_empty() && run.stub_imports > 0 {
+        warnings.push(format!(
+            "{} import stub(s) were prepared but none were called",
+            run.stub_imports
+        ));
+    }
+
+    Ok(json!({
+        "path": ctx.path,
+        "function": hex(run.function),
+        "symbol": symbol,
+        "returned": run.returned,
+        "stop_reason": run.stop_reason,
+        "return_value": run.return_value,
+        "return_value_hex": hex(run.return_value),
+        "return_string": run.return_string,
+        "arg_registers": run.arg_registers.iter().map(|v| hex(*v)).collect::<Vec<_>>(),
+        "stack_pointer": hex(run.stack_pointer),
+        "imports_called": run
+            .imports_called
+            .iter()
+            .map(|(name, calls)| json!({"name": name, "calls": calls}))
+            .collect::<Vec<_>>(),
+        "writes": run
+            .writes
+            .iter()
+            .map(|(addr, end)| json!({"address": hex(*addr), "size": end - addr}))
+            .collect::<Vec<_>>(),
+        "write_bytes": run.write_bytes,
+        "strings": run.strings,
+        "fault": run.fault.as_ref().map(|f| json!({"access": f.access, "address": hex(f.address)})),
+        "skipped_relocations": run.skipped_relocations,
+        "stub_imports": run.stub_imports,
+        "warnings": warnings,
+        "summary": run.summary(),
     })
     .to_string())
 }
