@@ -1,5 +1,40 @@
 # Decisions
 
+## 2026-11-28 — Unicorn emulation: three Android cross-build fixes (all required)
+Unicorn (`unicorn-engine` 2.1.5, GPLv2 — the shipped APK becomes a GPLv2 work)
+cross-compiles for arm64 only with all three; removing any one breaks
+`cargo ndk -t arm64-v8a`:
+1. bindgen needs the NDK sysroot with a *versioned* target:
+   `BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android24 --sysroot=$NDK/sysroot -isystem $NDK/sysroot/usr/include/aarch64-linux-android"`
+2. `elftrace-core/android/android.toolchain.cmake` sets `ANDROID_ABI=arm64-v8a`
+   then includes the NDK toolchain (else Unicorn's CMake passes x86-64 flags).
+3. `elftrace-core/build.rs` links `libclang_rt.builtins-aarch64-android.a`
+   from the NDK for `__clear_cache`; `android/libpthread.a` (empty stub)
+   stays for Unicorn's hardcoded `-lpthread`.
+Size after: `libelftrace.so` ≈ 11.2 MiB (CI gate 12 MiB), 16 KB-page aligned.
+
+## 2026-11-28 — Emulation in the app UI: two doors, one panel
+Emulation is reachable from two places, and both render the same composable
+(`ui/components/EmulationPanel.kt`) so there is one implementation to change:
+- **Disassembly sheet** — the NAVIGATE group has a full-width `Run Function`
+  button below Jump/XREF, in a dialog. It emulates the function being viewed
+  (`currentAddr` = its start), so no picker is needed there.
+- **Analysis tab** — the tab row is `Strings | Emulate` (`analysisSubTab`, 0 =
+  Strings, 1 = Emulate; Strings stays first because it is the tab's default
+  view). `ui/screens/EmulateScreen.kt` is a filter field over the binary's
+  function symbols (name or hex address) with `Recover Functions` to refresh the
+  list; pick a row, then the same panel. Emulate is second so the default view
+  does not move. It does not reuse the Strings filter header.
+- The panel keeps the full args form (`x0..x7`, decimal or 0x, optional stack
+  string), not a bare quick-run, and resets its state when the address changes.
+  Flow: JNI `emulateFunction(handle, address, argsJson)` →
+  `emulator::emulate_function`; `ELFTraceViewModel.emulateFunction` runs it on
+  the native dispatcher. Result card: return value, stop reason, strings built,
+  imports called, memory writes, warnings.
+- Nothing is ever written to the file, and non-aarch64 files get the emulator's
+  own error message. Empty states ("pick a function to emulate") must read as
+  intentional, not broken.
+
 ## 2026-11-27 — MCP reaches files through the open binary, not a permission
 Reading `/storage/emulated/0/*.so` from MCP tools is blocked by scoped storage
 (`targetSdk 36`; `READ_EXTERNAL_STORAGE` capped at API 32), and Play policy
