@@ -119,6 +119,8 @@ pub fn disassemble_with_resolver(
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
+    // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
+    let mut last_rax_val: Option<u64> = None;
     let mut jni_regs: HashMap<String, &'static str> = HashMap::new();
     let mut tls_regs: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -155,6 +157,28 @@ pub fn disassemble_with_resolver(
             last_w8_val = None;
         } else {
             last_w8_val = None;
+        }
+
+        // 1b. x86-64 syscall resolution (`mov eax, <num>` then `syscall`).
+        //     Only the 64-bit numbering: i386 uses `int 0x80` with its own table.
+        if e_machine == 62 && comment.is_none() {
+            let sets_nr = (mnem == "mov" || mnem == "movabs")
+                && matches!(
+                    ops.split(',').next().map(str::trim),
+                    Some("eax") | Some("rax")
+                );
+            if sets_nr {
+                last_rax_val = ops.split_once(',').and_then(|(_, nr)| parse_imm(nr));
+            } else if mnem == "syscall" {
+                if let Some(nr) = last_rax_val {
+                    if let Some(name) = resolve_x86_64_syscall(nr) {
+                        comment = Some(format!("; syscall: {}", name));
+                    }
+                }
+                last_rax_val = None;
+            } else {
+                last_rax_val = None;
+            }
         }
 
         // 2. In-Line String Resolution (ADRP + ADD / LDR)
@@ -267,6 +291,31 @@ pub fn disassemble_with_resolver(
             }
         }
 
+        // 4. Loop back-edges: a direct branch back to an address at or below
+        //    itself inside this listing. The target is already visible in
+        //    op_str; what this adds is that the branch closes a loop.
+        if comment.is_none() && is_direct_branch(&mnem) {
+            if let Some(target) = parse_imm_target(&ops) {
+                let end = address.saturating_add(max_len as u64);
+                if target >= address && target <= insn.address() && target < end {
+                    comment = Some(format!("; loop -> 0x{:x}", target));
+                }
+            }
+        }
+
+        // A register stops holding its ADRP page the moment any other
+        // instruction writes it (mov, ldr, add …). Dropping the entry keeps a
+        // later `add` on the reused register from resolving a page address the
+        // code never builds.
+        if mnem != "adrp" && writes_first_operand(&mnem) {
+            if let Some(dst) = ops.split(',').next() {
+                let dst = dst.trim().trim_start_matches('[');
+                if !dst.is_empty() {
+                    adrp_regs.remove(dst);
+                }
+            }
+        }
+
         items.push(CodeInsItem {
             address: insn.address(),
             bytes: insn.bytes().to_vec(),
@@ -294,4 +343,151 @@ fn parse_imm_target(ops: &str) -> Option<u64> {
         }
     }
     None
+}
+
+/// Parse one immediate operand written as decimal or `0x`-hex.
+fn parse_imm(s: &str) -> Option<u64> {
+    let s = s.trim().trim_start_matches('#');
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
+/// Direct (immediate-target) branches. Register-indirect forms (`br`, `blr`,
+/// `jmp rax`) yield no target, so the caller's range check rejects them.
+fn is_direct_branch(mnem: &str) -> bool {
+    matches!(mnem, "b" | "cbz" | "cbnz" | "tbz" | "tbnz")
+        || mnem.starts_with("b.")
+        || mnem.starts_with('j')
+}
+
+/// Does this instruction overwrite its first operand instead of reading it?
+/// Used to invalidate `adrp` page tracking when a register is reused.
+fn writes_first_operand(mnem: &str) -> bool {
+    !(mnem.starts_with("st")
+        || mnem.starts_with("cmp")
+        || matches!(
+            mnem,
+            "cmn" | "tst" | "nop" | "ret" | "br" | "blr" | "bl" | "blx" | "svc"
+        )
+        || is_direct_branch(mnem))
+}
+
+/// Map an x86-64 syscall number (rax) to its name, marking anti-debug calls.
+fn resolve_x86_64_syscall(nr: u64) -> Option<&'static str> {
+    Some(match nr {
+        0 => "read",
+        1 => "write",
+        2 => "open",
+        3 => "close",
+        5 => "fstat",
+        9 => "mmap",
+        10 => "mprotect",
+        11 => "munmap",
+        16 => "ioctl",
+        39 => "getpid",
+        41 => "socket",
+        42 => "connect",
+        56 => "clone",
+        57 => "fork",
+        59 => "execve",
+        80 => "chdir",
+        87 => "unlink",
+        89 => "readlink",
+        101 => "ptrace [Anti-Debug]",
+        157 => "prctl",
+        231 => "exit_group",
+        257 => "openat",
+        322 => "execveat",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a64(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn stale_adrp_page_is_not_reused() {
+        // adrp x1, #0x5000 ; mov x1, #0 ; add x0, x1, #0x10 ; ldr x2, [x1, #0x10]
+        let code = a64(&[0x9000_0021, 0xd280_0001, 0x9100_4020, 0xf940_4022]);
+        let any = |_: u64| Some("str_here".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&any),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(out.data.len(), 4);
+        assert!(
+            out.data[2].comment.is_none(),
+            "add on a reused register kept a stale page: {:?}",
+            out.data[2].comment
+        );
+        assert!(
+            out.data[3].comment.is_none(),
+            "ldr on a reused register kept a stale page: {:?}",
+            out.data[3].comment
+        );
+    }
+
+    #[test]
+    fn adrp_add_still_resolves_strings() {
+        // adrp x1, #0x5000 ; add x0, x1, #0x10
+        let code = a64(&[0x9000_0021, 0x9100_4020]);
+        let any = |_: u64| Some("str_here".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&any),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(out.data[1].comment.as_deref(), Some("; \"str_here\""));
+    }
+
+    #[test]
+    fn loop_back_edges_are_marked() {
+        // nop ×4 (0x1000-0x100c) ; b.eq #0x1000 (0x1010) ; b #0x1020 ; nop
+        let code = a64(&[
+            0xd503_201f,
+            0xd503_201f,
+            0xd503_201f,
+            0xd503_201f,
+            0x54ff_ff80,
+            0x1400_0003,
+            0xd503_201f,
+        ]);
+        let out = disassemble(&code, 0x1000, code.len() as u64, 183, false).expect("disassemble");
+        assert_eq!(out.data[4].comment.as_deref(), Some("; loop -> 0x1000"));
+        assert!(
+            out.data[5].comment.is_none(),
+            "branch leaving the listing was annotated: {:?}",
+            out.data[5].comment
+        );
+    }
+
+    #[test]
+    fn x86_64_syscall_number_is_resolved() {
+        // mov eax, 101 ; syscall  (ptrace)
+        let code = [0xb8u8, 0x65, 0, 0, 0, 0x0f, 0x05];
+        let out = disassemble(&code, 0x1000, code.len() as u64, 62, false).expect("disassemble");
+        assert_eq!(
+            out.data[1].comment.as_deref(),
+            Some("; syscall: ptrace [Anti-Debug]")
+        );
+    }
 }
