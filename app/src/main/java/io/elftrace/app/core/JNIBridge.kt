@@ -86,6 +86,9 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
 
         // Function discovery for stripped binaries (recovers sub_XXXXXXXX).
         @JvmStatic private external fun discoverFunctions(handle: Long, maxScanned: Long): String
+
+        // Unicorn emulation of one AArch64 function. argsJson: {"args":[..], "stack_string":".."}.
+        @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String): String
     }
 
     fun assemblePatch(address: Long, text: String): PatchResult {
@@ -270,6 +273,23 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
                 ?: PatchPropagationReport(error = "Empty propagation response")
         } catch (e: Exception) {
             PatchPropagationReport(error = e.message)
+        }
+    }
+
+    /**
+     * Run one AArch64 function on Unicorn. `address` is the image-relative
+     * virtual address to start at (prefer a function start). `argsJson` is
+     * optional: `{"args":["0x1","42"], "stack_string":"hello"}`. The report
+     * carries the return value, imports called, memory writes and any strings
+     * the function built. Nothing is patched: emulation never writes the file.
+     */
+    fun emulateFunction(address: Long, argsJson: String = "{}"): EmulationReport {
+        val json = emulateFunction(handle, address, argsJson)
+        return try {
+            gson.fromJson(json, EmulationReport::class.java)
+                ?: EmulationReport(error = "Empty emulation response")
+        } catch (e: Exception) {
+            EmulationReport(error = e.message)
         }
     }
 

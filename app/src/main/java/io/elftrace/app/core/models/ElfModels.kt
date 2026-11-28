@@ -248,3 +248,29 @@ data class LoadedPlugin(
     val lastReport: PluginReport? = null
 )
 
+
+data class EmuImportCall(
+    val name: String = "",
+    val calls: Long = 0
+)
+
+data class EmuWrite(
+    val address: Long = 0,
+    val size: Long = 0
+)
+
+data class EmulationReport(
+    val function: Long = 0,
+    val returned: Boolean = false,
+    val stop_reason: String = "",
+    val return_value: Long = 0,
+    val arg_registers: List<Long> = emptyList(),
+    val imports_called: List<EmuImportCall> = emptyList(),
+    val writes: List<EmuWrite> = emptyList(),
+    val write_bytes: Long = 0,
+    val strings: List<String> = emptyList(),
+    val return_string: String? = null,
+    val warnings: List<String> = emptyList(),
+    val summary: String = "",
+    val error: String? = null
+)

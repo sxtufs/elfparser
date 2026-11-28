@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
+import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.PropagatedPatch
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.theme.*
@@ -77,6 +78,13 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var showPropagateDialog by remember { mutableStateOf(false) }
     var propagateInsnAddr by remember { mutableStateOf(0L) }
     var propagateSeedLabel by remember { mutableStateOf("") }
+
+    // Emulation state (Unicorn): args form, in-flight flag and the last report.
+    var showEmulateDialog by remember { mutableStateOf(false) }
+    var emulateArgsInput by remember { mutableStateOf("") }
+    var emulateStringInput by remember { mutableStateOf("") }
+    var emulateRunning by remember { mutableStateOf(false) }
+    var emulateReport by remember { mutableStateOf<EmulationReport?>(null) }
 
     // Clean function title (e.g. JNIBridge -> info0 instead of full package that wraps mid-word)
     val shortTitle = remember(symbolName, currentAddr) {
@@ -376,6 +384,25 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         ) {
                             Text("Find XREFs", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Run the function being viewed on the Unicorn emulator.
+                    OutlinedButton(
+                        onClick = {
+                            emulateArgsInput = ""
+                            emulateStringInput = ""
+                            emulateReport = null
+                            showEmulateDialog = true
+                            selectedInsn = null
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                    ) {
+                        Text("Run Function", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -957,6 +984,177 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             )
         }
 
+        if (showEmulateDialog) {
+            AlertDialog(onDismissRequest = { if (!emulateRunning) showEmulateDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        val report = emulateReport
+                        if (report == null) {
+                            Text("Emulate Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Runs the function at 0x${"%08X".format(currentAddr)} on a sandboxed emulator. Nothing is written to the file.",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = emulateArgsInput,
+                                onValueChange = { emulateArgsInput = it },
+                                label = { Text("Arguments (optional)") },
+                                placeholder = { Text("0x1, 100") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.primary,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary
+                                )
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Comma-separated x0..x7 values, decimal or 0x hex",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = emulateStringInput,
+                                onValueChange = { emulateStringInput = it },
+                                label = { Text("Stack string (optional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.primary,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary
+                                )
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Placed on the stack so string-taking functions have input",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (emulateRunning) {
+                                    Text("Running…", color = colors.textSecondary, fontSize = 12.sp)
+                                    Spacer(Modifier.width(12.dp))
+                                }
+                                TextButton(
+                                    onClick = { showEmulateDialog = false },
+                                    enabled = !emulateRunning
+                                ) {
+                                    Text("Cancel", color = colors.textSecondary)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        emulateRunning = true
+                                        val args = emulateArgsInput.split(',')
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                        val obj = org.json.JSONObject()
+                                        if (args.isNotEmpty()) {
+                                            obj.put("args", org.json.JSONArray(args))
+                                        }
+                                        if (emulateStringInput.isNotBlank()) {
+                                            obj.put("stack_string", emulateStringInput)
+                                        }
+                                        viewModel.emulateFunction(currentAddr, obj.toString()) { rep ->
+                                            emulateRunning = false
+                                            emulateReport = rep
+                                        }
+                                    },
+                                    enabled = !emulateRunning,
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                                ) {
+                                    Text("Run", color = colors.bg, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else {
+                            Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "0x${"%08X".format(report.function)} · ${report.summary}",
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            if (report.error != null) {
+                                Text(
+                                    text = "Error: ${report.error}",
+                                    color = colors.mnemonic,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                EmuResultRow("Return", "x0 = 0x${"%08X".format(report.return_value)} (${report.return_value})", colors)
+                                EmuResultRow("Stopped", report.stop_reason, colors)
+                                report.return_string?.let {
+                                    EmuResultRow("Return string", "\"$it\"", colors)
+                                }
+                                if (report.strings.isNotEmpty()) {
+                                    EmuResultRow("Strings", report.strings.joinToString(" · ") { "\"$it\"" }, colors)
+                                }
+                                if (report.imports_called.isNotEmpty()) {
+                                    EmuResultRow(
+                                        "Imports",
+                                        report.imports_called.joinToString(" · ") { "${it.name} ×${it.calls}" },
+                                        colors
+                                    )
+                                }
+                                if (report.writes.isNotEmpty()) {
+                                    EmuResultRow(
+                                        "Writes",
+                                        report.writes.joinToString(" · ") { "0x${"%08X".format(it.address)} +${it.size}" } +
+                                            " (${report.write_bytes} bytes)",
+                                        colors
+                                    )
+                                }
+                                report.warnings.forEach { w ->
+                                    Text(
+                                        text = "⚠ $w",
+                                        color = colors.annotation,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { emulateReport = null }) {
+                                    Text("Back", color = colors.textSecondary)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = { showEmulateDialog = false },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                                ) {
+                                    Text("Close", color = colors.bg, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (showAssembleDialog) {
             AlertDialog(onDismissRequest = { showAssembleDialog = false }) {
                 Surface(
@@ -1091,6 +1289,27 @@ private fun SectionLabel(text: String, colors: ELFTraceColors) {
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.2.sp
     )
+}
+
+/** One label / value line of the emulation result card. */
+@Composable
+private fun EmuResultRow(label: String, value: String, colors: ELFTraceColors) {
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Text(
+            label.uppercase(),
+            color = colors.textSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.width(92.dp)
+        )
+        Text(
+            value,
+            color = colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
+    }
 }
 
 @Composable

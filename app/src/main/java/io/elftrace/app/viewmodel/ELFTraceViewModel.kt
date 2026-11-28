@@ -189,6 +189,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Run one function on the Unicorn emulator (no file writes). `argsJson`
+     * optionally carries `{"args":[...], "stack_string":"..."}`. Runs on the
+     * native dispatcher; the report lands on the main thread.
+     */
+    fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value
+            val report = b?.emulateFunction(address, argsJson)
+                ?: EmulationReport(error = "No file is open")
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
     fun toggleTheme() {
         isDarkMode.value = !isDarkMode.value
         prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode.value).apply()
