@@ -126,12 +126,8 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
         }
     }
 
+    /** C pseudocode for one function: structured, `switch` recovered (mode 4). */
     fun decompile(address: Long): String {
-        return dec0(1, handle, address) // Mode 1: C pseudocode (linear)
-    }
-
-    /** Structured C pseudocode: real if/while and recovered `switch` (mode 4). */
-    fun decompileStructured(address: Long): String {
         return dec0(4, handle, address)
     }
 

@@ -194,17 +194,26 @@ class MainActivity : ComponentActivity() {
     private fun installDecompilerBackend() {
         Thread {
             val specDir = java.io.File(filesDir, "sleigh")
-            val spec = java.io.File(specDir, "AARCH64.sla")
-            if (!spec.exists()) {
+            val names = runCatching { assets.list("sleigh")?.toList() ?: emptyList() }
+                .getOrDefault(emptyList())
+            // The backend needs every spec file, not just the .sla: with a
+            // partial set it throws while opening the architecture.
+            if (!names.all { java.io.File(specDir, it).isFile }) {
                 runCatching {
                     specDir.mkdirs()
-                    assets.open("sleigh/AARCH64.sla").use { input ->
-                        spec.outputStream().use { output -> input.copyTo(output) }
+                    names.forEach { name ->
+                        assets.open("sleigh/$name").use { input ->
+                            java.io.File(specDir, name).outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
                     }
                 }
             }
+            val complete = names.isNotEmpty() &&
+                names.all { java.io.File(specDir, it).isFile }
             JNIBridge.setBackendDirs(
-                if (spec.exists()) specDir.absolutePath else null,
+                if (complete) specDir.absolutePath else null,
                 cacheDir.absolutePath
             )
         }.start()

@@ -65,6 +65,9 @@ public:
 
 static ghidra::Engine *engine = 0;
 static bool started = false;
+// A throwout of startDecompilerLibrary can leave its globals half-built; retrying
+// crashes, so remember the failure and answer -1 from then on.
+static bool startFailed = false;
 
 static char *dupstr(const std::string &s) {
   char *r = (char *)malloc(s.size() + 1);
@@ -73,22 +76,34 @@ static char *dupstr(const std::string &s) {
 }
 
 // C entry points for JNI / tests. Load once, decompile many.
+// Nothing may propagate out of these: an escaping C++ exception terminates the
+// Android process, so every entry point reports failure through its return.
 extern "C" int ghidra_open(const char *home, const char *xmlpath) {
   using namespace ghidra;
-  if (!started) {
-    if (home == 0 || home[0] == 0) home = getenv("SLEIGHHOME");
-    startDecompilerLibrary(home ? home : "");
-    started = true;
+  if (startFailed) return -1;
+  try {
+    if (!started) {
+      if (home == 0 || home[0] == 0) home = getenv("SLEIGHHOME");
+      startDecompilerLibrary(home ? home : "");
+      started = true;
+    }
+    if (!engine) engine = new Engine();
+    return engine->load(xmlpath) ? 0 : -1;
+  } catch (...) {
+    startFailed = true;
+    return -1;
   }
-  if (!engine) engine = new Engine();
-  return engine->load(xmlpath) ? 0 : -1;
 }
 
 extern "C" char *ghidra_decompile_addr(unsigned long long addr, const char *name) {
-  if (!engine) return dupstr("/* no architecture */");
-  std::string out;
-  engine->decompile((ghidra::uintb)addr, std::string(name), out);
-  return dupstr(out);
+  try {
+    if (!engine) return dupstr("/* no architecture */");
+    std::string out;
+    engine->decompile((ghidra::uintb)addr, std::string(name), out);
+    return dupstr(out);
+  } catch (...) {
+    return dupstr("/* error: decompiler threw */");
+  }
 }
 
 extern "C" const char *ghidra_last_error(void) {
@@ -98,7 +113,11 @@ extern "C" const char *ghidra_last_error(void) {
 }
 
 extern "C" void ghidra_close(void) {
-  delete engine;
+  try {
+    delete engine;
+    if (started) ghidra::shutdownDecompilerLibrary();
+  } catch (...) {
+  }
   engine = 0;
-  if (started) { ghidra::shutdownDecompilerLibrary(); started = false; }
+  started = false;
 }

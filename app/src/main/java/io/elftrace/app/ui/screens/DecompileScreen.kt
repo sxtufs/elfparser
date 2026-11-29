@@ -103,8 +103,6 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
     val clipboardManager = LocalClipboardManager.current
     val decompileCode by viewModel.decompileText.collectAsState()
-    val decompileStructured by viewModel.decompileStructured.collectAsState()
-    val decompileMode by viewModel.decompileMode.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
     var showSearch by remember { mutableStateOf(false) }
@@ -118,15 +116,8 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
 
-    val displayedText = remember(decompileCode, decompileStructured, decompileMode) {
-        val base = when (decompileMode) {
-            2 -> decompileStructured.ifEmpty { "// No structured output for this function" }
-            0 -> decompileCode.ifEmpty { "// Select a function to decompile" }
-            else -> decompileCode.ifEmpty { "// Select a function to decompile" }
-        }
-        // Strip (void)param; noise for both Clean (1) and Struct (2): the
-        // structured emitter also emits those lines and they only add clutter.
-        if (decompileMode != 0 && base.isNotEmpty()) cleanPseudoC(base) else base
+    val displayedText = remember(decompileCode) {
+        cleanPseudoC(decompileCode.ifEmpty { "// Select a function to decompile" })
     }
 
     val highlightedCode = remember(displayedText, searchQuery, colors) {
@@ -199,27 +190,6 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             )
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                // Two-way engine/filter switch:
-                //   Clean (1) = linear, minus (void)param; noise
-                //   Struct(2) = structured emitter (if/while/switch)
-                listOf(1 to "Clean", 2 to "Struct").forEach { (mode, label) ->
-                    val active = decompileMode == mode
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (active) colors.primary.copy(alpha = 0.18f) else colors.card,
-                        border = BorderStroke(1.dp, if (active) colors.primary else colors.border),
-                        modifier = Modifier.clickable { viewModel.setDecompileMode(mode) }
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (active) colors.primary else colors.textSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
                 IconButton(
                     onClick = {
                         showSearch = !showSearch

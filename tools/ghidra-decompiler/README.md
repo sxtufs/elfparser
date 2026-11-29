@@ -62,6 +62,12 @@ a device yet.
   `ELFTRACE_CACHE_DIR`, which stay in use for host builds and tests.
 - CI cannot rebuild the library (it needs `libdecomp.a` from the cross-built
   sleigh tree), so the binary is committed with a `.gitignore` exception.
+- The app unpacks the **whole** `assets/sleigh/` directory and only enables the
+  backend when every file is present: a partial set made `startDecompilerLibrary`
+  throw, and an escaping C++ exception aborted the app (SIGABRT in
+  `JNI.decompileStructured`). The adapter now catches everything and reports
+  `ghidra_open` failure, after which the Rust side falls back to the in-house
+  engine.
 
 ## Not done
 
