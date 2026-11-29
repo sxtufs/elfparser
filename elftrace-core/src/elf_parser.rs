@@ -406,10 +406,9 @@ impl ElfContext {
     /// actually read for ELF data. Avoids requiring committed fixture binaries
     /// in CI environments that can't ship .so files alongside the source.
     ///
-    /// Panics if any test using the stub tries to read `raw`, `syms_map`,
-    /// `path`, or any other field that would hold real data — the stub's raw
-    /// is empty, syms_map is empty, so those reads silently return defaults.
-    /// Do NOT use this for tests that decompile or disassemble real code.
+    /// Reads of `raw` and `syms_map` succeed but return empty data, so any
+    /// test that decompiles or disassembles real code gets empty output and a
+    /// vacuous pass. Do NOT use this for tests that need a real image.
     pub fn stub() -> Self {
         Self {
             path: String::from("<stub>"),

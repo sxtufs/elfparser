@@ -110,6 +110,40 @@ fn libc_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
         "nanosleep" => Some((1, PTR2)),
         "clock_gettime" => Some((1, PTR_INT)),
         "qsort" => Some((0, QSORT)),
+        // Android logging (non-variadic forms only).
+        "__android_log_write" => Some((1, &[1, 0, 0])),
+        "__android_log_buf_write" => Some((1, &[1, 1, 0, 0])),
+        "__android_log_is_loggable" => Some((1, &[1, 0, 1])),
+        // Asset manager.
+        "AAssetManager_open" => Some((0, &[0, 0, 1])),
+        "AAsset_read" => Some((2, &[0, 0, 2])),
+        "AAsset_close" => Some((1, &[0])),
+        "AAsset_getLength" | "AAsset_getLength64" => Some((2, &[0])),
+        "AAsset_seek" => Some((2, &[0, 2, 1])),
+        // pthreads the table above misses.
+        "pthread_mutex_destroy" | "pthread_mutex_trylock" => Some((1, PTR1)),
+        "pthread_cond_signal"
+        | "pthread_cond_broadcast"
+        | "pthread_cond_wait"
+        | "pthread_cond_destroy" => Some((1, PTR1)),
+        "pthread_detach" | "pthread_equal" => Some((1, PTR1)),
+        "pthread_self" => Some((0, NONE)),
+        "pthread_key_create" => Some((1, &[0, 0])),
+        "pthread_key_delete" => Some((1, &[1])),
+        // Strings / memory the table above misses.
+        "strcpy" | "strcat" => Some((0, &[0, 0])),
+        "strchr" | "strrchr" | "strstr" => Some((0, PTR2)),
+        "strchrnul" => Some((0, PTR2)),
+        "strcasecmp" | "strcoll" => Some((1, PTR2)),
+        "strtol" => Some((2, &[0, 0, 1])),
+        "strtoll" => Some((2, &[0, 0, 1])),
+        "fopen" => Some((0, PTR2)),
+        "fclose" | "fileno" => Some((1, PTR1)),
+        "fread" | "fwrite" => Some((2, &[0, 2, 2, 0])),
+        "fork" | "getpid" | "gettid" => Some((1, NONE)),
+        "kill" => Some((1, &[1, 1])),
+        "__cxa_throw" => Some((0, &[0, 0, 0])),
+        "__cxa_atexit" => Some((1, &[0, 0, 0])),
         _ => None,
     }
 }
