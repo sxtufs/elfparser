@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <utility>
+#include <vector>
 #include "libdecomp.hh"
 
 namespace ghidra {
@@ -14,6 +17,7 @@ class Engine {
   Architecture *conf;
   DocumentStorage store;
   std::ostringstream log;
+  std::map<std::string, std::pair<int, std::vector<int> > > signatures;
 
 public:
   Engine() : conf((Architecture *)0) {}
@@ -35,6 +39,45 @@ public:
     }
   }
 
+  // The loader carries no datatypes, so a signature the caller knows can only
+  // arrive as kinds, never as a C declaration: parsing C needs a populated
+  // type factory an XML image does not have. Kinds are 0 = void *, 1 = int
+  // (4 bytes), 2 = long (8 bytes). Signatures are kept and applied to the
+  // Funcdata the decompile itself creates, because addFunction rebuilds that
+  // object and would drop a prototype set earlier.
+  void setSignature(const std::string &name, int ret, const std::vector<int> &kinds) {
+    signatures[name] = std::make_pair(ret, kinds);
+  }
+
+  bool applySignature(Funcdata *fd, const std::string &name) {
+    std::map<std::string, std::pair<int, std::vector<int> > >::iterator it = signatures.find(name);
+    if (it == signatures.end()) return false;
+    TypeFactory *types = conf->types;
+    PrototypePieces pieces;
+    pieces.model = conf->defaultfp;
+    pieces.firstVarArgSlot = -1;
+    switch (it->second.first) {
+    case 1: pieces.outtype = types->getBase(4, TYPE_INT); break;
+    case 2: pieces.outtype = types->getBase(8, TYPE_INT); break;
+    default: pieces.outtype = types->getTypeVoid(); break;
+    }
+    const std::vector<int> &kinds = it->second.second;
+    for (size_t i = 0; i < kinds.size(); ++i) {
+      Datatype *t;
+      switch (kinds[i]) {
+      case 1: t = types->getBase(4, TYPE_INT); break;
+      case 2: t = types->getBase(8, TYPE_INT); break;
+      default: t = types->getTypePointer(8, types->getTypeVoid(), 8); break;
+      }
+      pieces.intypes.push_back(t);
+      pieces.innames.push_back("p" + std::to_string(i + 1));
+    }
+    fd->getFuncProto().setPieces(pieces);
+    return true;
+  }
+
+  void note(const std::string &text) { log << text << "\n"; }
+
   bool decompile(uintb addr, const std::string &name, std::string &out) {
     if (!conf) return false;
     try {
@@ -43,6 +86,7 @@ public:
       Scope *scope = conf->symboltab->findCreateScopeFromSymbolName(name, basename, (Scope *)0);
       Funcdata *fd = scope->addFunction(a, name)->getFunction();
       if (fd->hasNoCode()) { out = "/* no code */"; return false; }
+      applySignature(fd, name);
       Action *act = conf->allacts.getCurrent();
       act->reset(*fd);
       int4 res = act->perform(*fd);
@@ -52,6 +96,9 @@ public:
       conf->print->docFunction(fd);
       out = os.str();
       return true;
+    } catch (LowlevelError &e) {
+      out = std::string("/* error: ") + e.explain + " */";
+      return false;
     } catch (std::exception &e) {
       out = std::string("/* error: ") + e.what() + " */";
       return false;
@@ -108,6 +155,19 @@ extern "C" char *ghidra_decompile_addr(unsigned long long addr, const char *name
     return dupstr(out);
   } catch (...) {
     return dupstr("/* error: decompiler threw */");
+  }
+}
+
+extern "C" int ghidra_set_signature(const char *name, int ret, const int *params, int nparams) {
+  try {
+    if (!engine) return -1;
+    std::vector<int> kinds;
+    for (int i = 0; i < nparams; ++i) kinds.push_back(params[i]);
+    engine->setSignature(std::string(name), ret, kinds);
+    return 0;
+  } catch (...) {
+    if (engine) engine->note("signature: unknown exception");
+    return -1;
   }
 }
 

@@ -15,8 +15,8 @@ a device yet.
 - `elf2xml.py` — ELF -> `<binaryimage>` XML (PT_LOAD segments as bytechunks,
   `.dynsym` functions as symbols).
 - `adapter.cc` — C API over `libdecomp`: `ghidra_open(xml)`,
-  `ghidra_decompile_addr(addr, name)`, `ghidra_close()`. Adapted from Ghidra's
-  `consolemain.cc` / `ifacedecomp.cc`.
+  `ghidra_set_signature(name, ret, kinds, n)`, `ghidra_decompile_addr(addr, name)`,
+  `ghidra_close()`. Adapted from Ghidra's `consolemain.cc` / `ifacedecomp.cc`.
 - `driver.cc` — host benchmark/CLI: load one XML, decompile `addr:name` pairs.
 - `build-host.sh`, `build-android.sh` — reproducible builds.
 
@@ -87,10 +87,20 @@ a device yet.
   `GLOB_DAT`/`JUMP_SLOT` slots pointed at the import's stub. Without them a
   switch table or string pointer in `.data.rel.ro` reads as a pointer to
   nothing.
-- Prototypes are **not** settable through this path: the `binaryimage` format
-  carries only `bytechunk` and `symbol`, so `Java_*` functions keep infer-free
-  signatures (`int8 *param_1`). Doing better needs a program database with
-  datatypes, not just the decompiler.
+- Prototypes cannot travel in the XML: the `binaryimage` format carries only
+  `bytechunk` and `symbol`, and parsing a C declaration fails there too
+  (`parse_protopieces` needs a populated `TypeFactory`, which an XML image does
+  not have — it throws `Syntax error at line 1`). What does work is
+  `ghidra_set_signature(name, ret, kinds[], n)`, which builds the
+  `PrototypePieces` directly from base types: `0` = `void *`, `1` = `int`,
+  `2` = `long`. `ghidra.rs::known_signature` uses it for `JNI_OnLoad` /
+  `JNI_OnUnload`, turning `xunknown4 JNI_OnLoad(int8 *param_1)` into
+  `int4 JNI_OnLoad(void *p1,void *p2)`. Signatures must be applied inside
+  `Engine::decompile`, after `addFunction`: `Scope::addFunction` builds a fresh
+  `Funcdata`, so a prototype set on an earlier one is discarded.
+- libdecomp throws `LowlevelError`, which does **not** derive from
+  `std::exception`: catching only `std::exception` turns every real refusal
+  into an empty message ("error: decompiler threw"). Catch both.
 
 ## Not done
 

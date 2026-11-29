@@ -27,10 +27,27 @@ const LIB_NAME: &str = "libnative_rt.so";
 
 type OpenFn = unsafe extern "C" fn(*const c_char, *const c_char) -> c_int;
 type DecompileFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
+type SignatureFn = unsafe extern "C" fn(*const c_char, c_int, *const c_int, c_int) -> c_int;
 
 struct Backend {
     open: OpenFn,
     decompile: DecompileFn,
+    signature: Option<SignatureFn>,
+}
+
+/// Signatures the file itself cannot carry, keyed by exact symbol name. Kinds
+/// are the adapter's: 0 = `void *`, 1 = `int`, 2 = `long`, and the return value
+/// uses the same numbering. Only shapes that are fixed by a contract belong
+/// here — a JNI entry point always takes `(JavaVM *, void *)`, while
+/// `Java_*` methods take whatever their Java signature says, so they are left
+/// to the decompiler's own inference.
+fn known_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
+    const ON_LOAD: &[c_int] = &[0, 0];
+    match name {
+        "JNI_OnLoad" => Some((1, ON_LOAD)),
+        "JNI_OnUnload" => Some((0, ON_LOAD)),
+        _ => None,
+    }
 }
 
 // SAFETY: the backend is stateless apart from the engine it owns internally;
@@ -75,12 +92,21 @@ fn backend() -> Option<&'static Backend> {
             }
             let open_sym = libc::dlsym(handle, c"ghidra_open".as_ptr());
             let decomp_sym = libc::dlsym(handle, c"ghidra_decompile_addr".as_ptr());
+            let sig_sym = libc::dlsym(handle, c"ghidra_set_signature".as_ptr());
             if open_sym.is_null() || decomp_sym.is_null() {
                 return None;
             }
             Some(Backend {
                 open: std::mem::transmute::<*mut std::ffi::c_void, OpenFn>(open_sym),
                 decompile: std::mem::transmute::<*mut std::ffi::c_void, DecompileFn>(decomp_sym),
+                // Optional so an older shared object still loads.
+                signature: if sig_sym.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*mut std::ffi::c_void, SignatureFn>(
+                        sig_sym,
+                    ))
+                },
             })
         })
         .as_ref()
@@ -98,6 +124,11 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     let home = sleigh_home()?;
     ensure_loaded(ctx, be, &home)?;
     let c_name = CString::new(name).ok()?;
+    if let (Some(sig), Some((ret, kinds))) = (be.signature, known_signature(name)) {
+        unsafe {
+            sig(c_name.as_ptr(), ret, kinds.as_ptr(), kinds.len() as c_int);
+        }
+    }
     let text = unsafe {
         let ptr = (be.decompile)(address, c_name.as_ptr());
         if ptr.is_null() {
