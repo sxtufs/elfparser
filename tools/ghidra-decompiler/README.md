@@ -4,11 +4,14 @@ Proves that Ghidra's decompiler (`libdecomp` + Sleigh, Apache-2.0) can decompile
 an AArch64 `.so` from a plain `<binaryimage>` XML, in-process, and cross-build
 for Android arm64.
 
-Status: the host path is verified end to end, `elftrace-core/src/ghidra.rs`
-routes decompilation through the library when it is present, and the arm64
-build ships in the APK (`app/src/main/jniLibs/arm64-v8a/libnative_rt.so`) with
-its processor spec under `app/src/main/assets/sleigh/`. It has not been run on
-a device yet.
+Status: the host path is verified end to end on **AArch64, x86-64 and i386**,
+`elftrace-core/src/ghidra.rs` routes decompilation through the library when it is
+present, and the arm64 build ships in the APK
+(`app/src/main/jniLibs/arm64-v8a/libnative_rt.so`) with the processor specs under
+`app/src/main/assets/sleigh/`. It has not been run on a device yet. ARM32 stays
+on the in-house engine: Sleigh needs per-address Thumb/ARM context (`TMode`),
+which the flat `<binaryimage>` cannot carry, so a Thumb-heavy `armeabi-v7a` `.so`
+would decompile worse than our own lifter.
 
 ## Layout
 
@@ -24,8 +27,12 @@ a device yet.
 
 - Ghidra 11.3.2 sources plus the `lifting-bits/sleigh` CMake wrapper (Ghidra
   12.2 needs JDK 25, so 11.3.2 is the safe pin).
-- `SLEIGHHOME` pointing at a Ghidra install that contains the `AARCH64.sla`
-  data file (`Ghidra/Processors/AARCH64/data/languages/AARCH64.sla`).
+- `SLEIGHHOME` pointing at a directory that holds the processor specs. The set
+  is not optional per-file: `startDecompilerLibrary` scans every `.ldefs` and
+  resolves the `.cspec`/`.pspec` they name, so a missing sibling makes the whole
+  architecture fail to open. `app/src/main/assets/sleigh/` therefore carries the
+  complete AArch64 set and the complete x86 set (specs taken from Ghidra 12.2;
+  the library is built from the 11.3.2 sources and loads them fine).
 - Android: NDK r30, and `libdecomp.a` rebuilt with `CMAKE_POSITION_INDEPENDENT_CODE=ON`
   (a non-PIC archive fails to link with `R_AARCH64_ADR_PREL_PG_HI21`).
 
@@ -45,6 +52,10 @@ a device yet.
 - `libpowerampcore.so` (4.6 MB, 17 exported functions): 5.76 ms/function,
   one-time XML load ~0.5 s. The same 17 functions in our own engine average
   ~2.3 ms, but leak raw registers and `goto`s.
+- x86-64 `/usr/lib/x86_64-linux-gnu/libz.so.1::compress2`: 94 lines, 0
+  `func_0x`, ~0.2 s cold including process start and XML build.
+- i386 and x86-64 self-built fixtures (`tests/fixtures/x86_sample*.so`): the
+  `helper` call comes through as `helper(...)`, not `func_0x…`.
 - arm64 `libdecomp.a` PIC build ~12 MB; linked `libnative_rt.so` (neutral shipped
   name, no "ghidra" in the filename) 11.5 MB with static libc++, **5.7 MB
   stripped** — that stripped binary is what `jniLibs` holds.
@@ -82,8 +93,16 @@ a device yet.
   "Possible PIC construction" and leaves `func_0x...` in the C. On
   `libadcore.so::nativeDisassemble` that took the warnings from 34 to 3 and
   `func_0x` from 33 to 0.
-- The XML is a flat image, so `build_xml` applies the `.rela.dyn` / `.rela.plt`
-  entries a loader would: `R_AARCH64_RELATIVE` and `ABS64` pointers, plus
+- x86 names calls the same way, with two extra rules: i386/x86-64 PLT stubs are
+  found by matching the relocation's GOT slot against the stub's `jmp *...`
+  (`ff 25 rel32`, or EBX-relative `ff a3 disp32` on classic i386), not by a
+  fixed stride — CET images put the stubs in `.plt.sec` at `16 * i`, classic
+  ones in `.plt` at `16 * (i + 1)` — and the stub's entry is 4 bytes before the
+  `jmp` when an `endbr64`/`endbr32` prefixes it. `call rel32` (`e8`) targets get
+  `sub_<addr>`.
+- The XML is a flat image, so `build_xml` applies the relocations a loader
+  would: `.rela.dyn` / `.rela.plt` (64-bit) and `.rel.dyn` / `.rel.plt` (i386,
+  addend read back from the image word) — `RELATIVE` and `ABS` pointers, plus
   `GLOB_DAT`/`JUMP_SLOT` slots pointed at the import's stub. Without them a
   switch table or string pointer in `.data.rel.ro` reads as a pointer to
   nothing.
@@ -111,5 +130,8 @@ a device yet.
 ## Not done
 
 - Running the arm64 `.so` on a device/emulator (no GPU and no device here).
+- ARM32 through this backend: Sleigh needs per-address Thumb/ARM context, and
+  the `binaryimage` format has no context channel. i386 and both 64-bit
+  architectures are covered.
 - Removing the in-house lifter/codegen once the on-device output is compared
   against it; it is still the fallback when the library is absent.

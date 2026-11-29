@@ -254,36 +254,162 @@ fn cache_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Pointer values from `.rela.dyn`, keyed by the address they are stored at.
-/// Only the forms an image can express are applied: `R_AARCH64_RELATIVE`
-/// (rebased internal pointer), `R_AARCH64_ABS64` (symbol + addend), and
-/// `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's PLT stub so
-/// a call through the GOT reads as a call to the import.
+/// The language id each supported machine maps to, or `None` when the backend
+/// has no spec for it (the caller then falls back to the in-house engine).
+fn arch_id(arch: object::Architecture) -> Option<&'static str> {
+    use object::Architecture::*;
+    match arch {
+        Aarch64 => Some("AARCH64:LE:64:v8A"),
+        X86_64 => Some("x86:LE:64:default"),
+        I386 => Some("x86:LE:32:default"),
+        _ => None,
+    }
+}
+
+/// x86 PLT stubs, keyed to the `.rela.plt` entry they serve. The stub layout is
+/// not fixed: a modern `-z now` / IBT image has a short `.plt` resolver plus
+/// `.plt.sec` stubs at `16 * i`, a classic image has stubs at `.plt + 16 * (i +
+/// 1)`, and PIE builds add `.plt.got`. So rather than assume a stride, match each
+/// relocation's GOT slot to the stub that jumps through it: `ff 25 rel32`.
+fn x86_plt_stubs(obj: &object::File) -> Vec<(u64, String)> {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    // 64-bit ELF uses `.rela.plt` (24-byte RELA); i386 keeps the addend in the
+    // GOT and therefore uses `.rel.plt` (8-byte REL).
+    let mut entries: Vec<(u64, usize)> = Vec::new();
+    if let Some(rela) = obj.section_by_name(".rela.plt").and_then(|s| s.data().ok()) {
+        for e in rela.chunks_exact(24) {
+            entries.push((
+                u64::from_le_bytes(e[0..8].try_into().unwrap()),
+                (u64::from_le_bytes(e[8..16].try_into().unwrap()) >> 32) as usize,
+            ));
+        }
+    } else if let Some(rel) = obj.section_by_name(".rel.plt").and_then(|s| s.data().ok()) {
+        for e in rel.chunks_exact(8) {
+            entries.push((
+                u32::from_le_bytes(e[0..4].try_into().unwrap()) as u64,
+                (u32::from_le_bytes(e[4..8].try_into().unwrap()) >> 8) as usize,
+            ));
+        }
+    }
+    let plts: Vec<(u64, Vec<u8>)> = [".plt", ".plt.sec", ".plt.got"]
+        .iter()
+        .filter_map(|n| obj.section_by_name(n))
+        .filter_map(|s| Some((s.address(), s.data().ok()?.to_vec())))
+        .collect();
+    let syms: std::collections::HashMap<object::SymbolIndex, _> =
+        obj.dynamic_symbols().map(|s| (s.index(), s)).collect();
+    let got = obj
+        .symbol_by_name("_GLOBAL_OFFSET_TABLE_")
+        .map(|s| s.address());
+    let mut out = Vec::new();
+    for (slot, sym_index) in entries {
+        let Some(sym) = syms.get(&object::SymbolIndex(sym_index)) else {
+            continue;
+        };
+        let Ok(name) = sym.name() else { continue };
+        for (base, bytes) in &plts {
+            let hit = (0..bytes.len().saturating_sub(6))
+                .find(|&i| plt_stub_slot(bytes, i, *base, got) == Some(slot));
+            if let Some(i) = hit {
+                // CET stubs start with `endbr64` / `endbr32`; calls target the entry.
+                let cet = i >= 4
+                    && (bytes[i - 4..i] == [0xf3, 0x0f, 0x1e, 0xfa]
+                        || bytes[i - 4..i] == [0xf3, 0x0f, 0x1e, 0xfb]);
+                out.push((*base + i as u64 - if cet { 4 } else { 0 }, name.to_string()));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The GOT slot a `jmp *...` at `i` reads: `ff 25 rel32` (absolute, 64-bit and
+/// modern 32-bit) or `ff a3 disp32` (EBX-relative, classic i386 PIC stubs).
+fn plt_stub_slot(bytes: &[u8], i: usize, base: u64, got: Option<u64>) -> Option<u64> {
+    let disp = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    match (bytes[i], bytes[i + 1]) {
+        (0xff, 0x25) => Some((base + i as u64 + 6).wrapping_add_signed(disp(i + 2) as i64)),
+        (0xff, 0xa3) => Some(got?.wrapping_add_signed(disp(i + 2) as i64)),
+        _ => None,
+    }
+}
+
+/// Pointer values from `.rela.dyn` / `.rela.plt`, keyed by the address they are
+/// stored at. Only the forms an image can express are applied: relative
+/// relocations (rebased internal pointers), absolute 64-bit symbol pointers,
+/// and `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's stub so
+/// a call through the GOT reads as a call to the import. AArch64 and x86-64
+/// both use 24-byte RELA entries; 32-bit ELF uses REL (addend in the image) and
+/// stays on the in-house engine.
 fn relocation_patches(
     obj: &object::File,
-    stub_by_name: &std::collections::HashMap<&str, u64>,
+    stub_by_name: &std::collections::HashMap<String, u64>,
 ) -> std::collections::BTreeMap<u64, u64> {
+    use object::Architecture::*;
     use object::{Object, ObjectSection, ObjectSymbol};
     let mut out = std::collections::BTreeMap::new();
-    // Import slots (GLOB_DAT/JUMP_SLOT) are in .rela.plt; the rest in .rela.dyn.
-    let sections: Vec<_> = [".rela.dyn", ".rela.plt"]
-        .iter()
-        .filter_map(|name| obj.section_by_name(name))
-        .filter_map(|section| section.data().ok().map(|data| (section, data)))
-        .collect();
-    for (section, data) in sections {
-        let _ = section;
-        for rela in data.chunks_exact(24) {
-            let word = |at: usize| u64::from_le_bytes(rela[at..at + 8].try_into().unwrap());
-            let (offset, info, addend) = (word(0), word(8), word(16) as i64);
-            let sym_index = (info >> 32) as usize;
+    let arch = obj.architecture();
+    // Import slots (GLOB_DAT/JUMP_SLOT) are in `.rela.plt`/`.rel.plt`; the rest
+    // in `.rela.dyn`/`.rel.dyn`. 64-bit sections are RELA (24 bytes, addend
+    // explicit); i386 uses REL (8 bytes, addend lives in the image).
+    let sections: Vec<(Vec<u8>, bool)> = if arch == I386 {
+        [".rel.dyn", ".rel.plt"]
+            .iter()
+            .filter_map(|name| obj.section_by_name(name))
+            .filter_map(|section| section.data().ok().map(|data| (data.to_vec(), true)))
+            .collect()
+    } else {
+        [".rela.dyn", ".rela.plt"]
+            .iter()
+            .filter_map(|name| obj.section_by_name(name))
+            .filter_map(|section| section.data().ok().map(|data| (data.to_vec(), false)))
+            .collect()
+    };
+    for (data, is_rel) in sections {
+        let stride = if is_rel { 8 } else { 24 };
+        for entry in data.chunks_exact(stride) {
+            let (offset, info, addend) = if is_rel {
+                (
+                    u32::from_le_bytes(entry[0..4].try_into().unwrap()) as u64,
+                    u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
+                    0i64,
+                )
+            } else {
+                let word = |at: usize| u64::from_le_bytes(entry[at..at + 8].try_into().unwrap());
+                (word(0), word(8), word(16) as i64)
+            };
+            let sym_index = (info >> if is_rel { 8 } else { 32 }) as usize;
+            let rtype = (info & 0xffff_ffff) as u32;
             let symbol = || obj.dynamic_symbols().nth(sym_index);
-            let value = match (info & 0xffff_ffff) as u32 {
-                1027 => Some(addend as u64), // R_AARCH64_RELATIVE
-                257 => symbol().map(|sym| sym.address().wrapping_add(addend as u64)), // ABS64
-                1025 | 1026 => symbol() // GLOB_DAT | JUMP_SLOT
+            let stub = || {
+                symbol()
                     .and_then(|sym| sym.name().ok())
-                    .and_then(|name| stub_by_name.get(name).copied()),
+                    .and_then(|name| stub_by_name.get(name).copied())
+            };
+            let value = match arch {
+                Aarch64 => match rtype {
+                    1027 => Some(addend as u64), // R_AARCH64_RELATIVE
+                    257 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // ABS64
+                    1025 | 1026 => stub(),       // GLOB_DAT | JUMP_SLOT
+                    _ => None,
+                },
+                X86_64 => match rtype {
+                    8 => Some(addend as u64), // R_X86_64_RELATIVE
+                    1 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // R_X86_64_64
+                    6 | 7 => stub().or_else(|| symbol().map(|s| s.address())), // GLOB_DAT | JUMP_SLOT
+                    _ => None,
+                },
+                I386 => match rtype {
+                    // R_386_32: addend is already the stored word.
+                    1 => symbol().map(|s| {
+                        s.address()
+                            .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
+                    }),
+                    // GLOB_DAT | JUMP_SLOT
+                    6 | 7 => stub().or_else(|| symbol().map(|s| s.address())),
+                    // R_386_RELATIVE already holds its link-time value.
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(value) = value {
@@ -294,23 +420,54 @@ fn relocation_patches(
     out
 }
 
-/// Build the `<binaryimage>` XML the backend's loader reads. Only AArch64 is
-/// supported; anything else returns `None` so the caller falls back.
+/// The 4-byte word stored at `addr` in the unrelocated image.
+fn image_u32(obj: &object::File, addr: u64) -> Option<u32> {
+    use object::{Object, ObjectSection};
+    for section in obj.sections() {
+        let base = section.address();
+        if addr >= base && addr + 4 <= base + section.size() {
+            let data = section.data().ok()?;
+            let off = (addr - base) as usize;
+            return Some(u32::from_le_bytes(data.get(off..off + 4)?.try_into().ok()?));
+        }
+    }
+    None
+}
+
+/// Build the `<binaryimage>` XML the backend's loader reads. AArch64 and x86-64
+/// have a Sleigh spec; anything else returns `None` so the caller falls back.
 fn build_xml(ctx: &ElfContext) -> Option<String> {
     use object::{Object, ObjectSegment, ObjectSymbol};
 
     let obj = object::File::parse(&*ctx.raw).ok()?;
-    if !matches!(obj.architecture(), object::Architecture::Aarch64) {
-        return None;
-    }
+    let language = arch_id(obj.architecture())?;
     let mut xml = String::with_capacity(ctx.raw.len() * 2 + 4096);
-    xml.push_str("<binaryimage arch=\"AARCH64:LE:64:v8A\" space=\"ram\">\n");
+    xml.push_str(&format!(
+        "<binaryimage arch=\"{}\" space=\"ram\">\n",
+        language
+    ));
     // A linked .so keeps its pointers (jump tables, string and vtable slots) as
     // relocations applied at load time. The XML is a flat image, so apply the
     // ones we can read ourselves: without them a switch table entry is a pointer
     // to nothing and Ghidra treats the switch as an indirect jump.
-    let stub_by_name: std::collections::HashMap<&str, u64> =
-        ctx.plt_stubs().map(|(addr, name)| (name, addr)).collect();
+    let arch = obj.architecture();
+    let mut stub_by_name: std::collections::HashMap<String, u64> = ctx
+        .plt_stubs()
+        .map(|(addr, name)| (name.to_string(), addr))
+        .collect();
+    // x86 keeps its stubs in `.plt` with no symbol table entry, so the context's
+    // table does not carry them; read `.rela.plt` order instead.
+    let x86_stubs = if matches!(
+        arch,
+        object::Architecture::X86_64 | object::Architecture::I386
+    ) {
+        x86_plt_stubs(&obj)
+    } else {
+        Vec::new()
+    };
+    for (addr, name) in &x86_stubs {
+        stub_by_name.entry(name.clone()).or_insert(*addr);
+    }
     let patches = relocation_patches(&obj, &stub_by_name);
     for seg in obj.segments() {
         let Ok(data) = seg.data() else { continue };
@@ -373,6 +530,11 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
             extra.push((stub, name.to_string()));
         }
     }
+    for (stub, name) in &x86_stubs {
+        if *stub != 0 && name.bytes().all(|b| b.is_ascii_graphic()) && seen.insert(*stub) {
+            extra.push((*stub, name.clone()));
+        }
+    }
     // Ghidra only turns `bl` into a call when the target is a known function, and
     // the XML loader creates none by itself. So name every direct call target:
     // the BTI stubs LLD puts in .text for imports (call sites branch to the
@@ -389,43 +551,65 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
     for seg in obj.segments() {
         let Ok(data) = seg.data() else { continue };
         let base = seg.address();
-        for (i, word) in data.chunks_exact(4).enumerate() {
-            let w = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
-            let is_branch = w & 0xfc00_0000 == 0x1400_0000;
-            let is_call = w & 0xfc00_0000 == 0x9400_0000;
-            if !is_branch && !is_call {
-                continue;
-            }
-            let off = ((w & 0x03ff_ffff) << 6) as i32 >> 6;
-            let addr = base + (i as u64) * 4;
-            let target = addr.wrapping_add_signed((off as i64) * 4);
-            if is_call {
-                if target != 0 && in_image(target) && seen.insert(target) {
-                    // Same spelling the disassembly sheet, flowchart and XREFs
-                    // use for an unnamed function.
-                    extra.push((target, format!("sub_{:08X}", target)));
-                }
-                continue;
-            }
-            if let Some(name) = plt_names.get(&target) {
-                // Call sites branch to the stub's first word, which is the
-                // `bti c` ahead of this `b`; name the entry, not the branch.
-                let mut entry = addr;
-                if i > 0 {
-                    let prev = u32::from_le_bytes([
-                        data[(i - 1) * 4],
-                        data[(i - 1) * 4 + 1],
-                        data[(i - 1) * 4 + 2],
-                        data[(i - 1) * 4 + 3],
-                    ]);
-                    if prev == 0xd503_245f || (prev & 0xffff_fc1f) == 0xd503_241f {
-                        entry = addr - 4;
+        match arch {
+            object::Architecture::Aarch64 => {
+                for (i, word) in data.chunks_exact(4).enumerate() {
+                    let w = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                    let is_branch = w & 0xfc00_0000 == 0x1400_0000;
+                    let is_call = w & 0xfc00_0000 == 0x9400_0000;
+                    if !is_branch && !is_call {
+                        continue;
+                    }
+                    let off = ((w & 0x03ff_ffff) << 6) as i32 >> 6;
+                    let addr = base + (i as u64) * 4;
+                    let target = addr.wrapping_add_signed((off as i64) * 4);
+                    if is_call {
+                        if target != 0 && in_image(target) && seen.insert(target) {
+                            // Same spelling the disassembly sheet, flowchart and
+                            // XREFs use for an unnamed function.
+                            extra.push((target, format!("sub_{:08X}", target)));
+                        }
+                        continue;
+                    }
+                    if let Some(name) = plt_names.get(&target) {
+                        // Call sites branch to the stub's first word, which is the
+                        // `bti c` ahead of this `b`; name the entry, not the branch.
+                        let mut entry = addr;
+                        if i > 0 {
+                            let prev = u32::from_le_bytes([
+                                data[(i - 1) * 4],
+                                data[(i - 1) * 4 + 1],
+                                data[(i - 1) * 4 + 2],
+                                data[(i - 1) * 4 + 3],
+                            ]);
+                            if prev == 0xd503_245f || (prev & 0xffff_fc1f) == 0xd503_241f {
+                                entry = addr - 4;
+                            }
+                        }
+                        if seen.insert(entry) {
+                            extra.push((entry, name.to_string()));
+                        }
                     }
                 }
-                if seen.insert(entry) {
-                    extra.push((entry, name.to_string()));
+            }
+            object::Architecture::X86_64 | object::Architecture::I386 => {
+                // `call rel32` is the only direct call form; every PLT jump is
+                // indirect through the GOT, which the relocations already
+                // point at the named stub.
+                for i in 0..data.len().saturating_sub(4) {
+                    if data[i] != 0xe8 {
+                        continue;
+                    }
+                    let rel =
+                        i32::from_le_bytes([data[i + 1], data[i + 2], data[i + 3], data[i + 4]]);
+                    let addr = base + i as u64;
+                    let target = addr.wrapping_add(5).wrapping_add_signed(rel as i64);
+                    if target != 0 && in_image(target) && seen.insert(target) {
+                        extra.push((target, format!("sub_{:08X}", target)));
+                    }
                 }
             }
+            _ => {}
         }
     }
     extra.sort_unstable_by_key(|(addr, _)| *addr);
@@ -458,6 +642,7 @@ fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use object::Object;
 
     // Both assertions live in one test: the paths are process-global, so two
     // tests would race each other's `set_paths`.
@@ -472,5 +657,44 @@ mod tests {
 
         set_paths(None, None);
         assert_eq!(cache_dir(), Some(std::env::temp_dir()));
+    }
+
+    #[test]
+    fn x86_64_gets_a_language_and_named_plt_stubs() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/x86_sample.so"
+        ))
+        .expect("x86 fixture");
+        let obj = object::File::parse(&*bytes).expect("parse fixture");
+        assert_eq!(arch_id(obj.architecture()), Some("x86:LE:64:default"));
+        // `compute` calls `helper` through a CET-style `.plt.sec` stub: the
+        // entry is the `endbr64`, four bytes before the `jmp *GOT`.
+        let stubs = x86_plt_stubs(&obj);
+        assert!(
+            stubs.iter().any(|(_, name)| name == "helper"),
+            "stub names: {:?}",
+            stubs.iter().map(|(_, n)| n).collect::<Vec<_>>()
+        );
+        // 32-bit ELF uses REL entries; i386 shares the stub walk but reads them.
+        assert_eq!(
+            arch_id(object::Architecture::I386),
+            Some("x86:LE:32:default")
+        );
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/x86_sample32.so"
+        ))
+        .expect("x86-32 fixture");
+        let obj = object::File::parse(&*bytes).expect("parse fixture");
+        let stubs = x86_plt_stubs(&obj);
+        assert!(
+            stubs.iter().any(|(_, name)| name == "helper"),
+            "i386 stub names: {:?}",
+            stubs.iter().map(|(_, n)| n).collect::<Vec<_>>()
+        );
+        // ARM32 has no language id: its Thumb regions need per-address TMode
+        // context the flat image cannot carry, so it stays on the in-house engine.
+        assert_eq!(arch_id(object::Architecture::Arm), None);
     }
 }

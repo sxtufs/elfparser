@@ -2,9 +2,10 @@
 
 ## 2026-11-29 — Ghidra decompiler is the engine; one output, no size ceiling
 - Backend: Ghidra's decompiler core (`libdecomp`, Apache-2.0) under `tools/ghidra-decompiler/` — `elf2xml.py` (mirrored by `elftrace-core/src/ghidra.rs::build_xml`), C API `adapter.cc`, `driver.cc`, `build-host.sh`, `build-android.sh` (NDK r30, toolchain aarch64-linux-android24, PIC, links `--whole-archive`).
-- Ships as the neutral `libnative_rt.so` plus `AARCH64.sla` (+ `.ldefs`, `.cspec`, `.pspec`) in `assets/sleigh/`; `MainActivity.installDecompilerBackend()` unpacks all four and `JNIBridge.setBackendDirs` sets `ELFTRACE_SLEIGH_HOME`/`ELFTRACE_CACHE_DIR`. It is `dlopen`ed, never linked, so `libelftrace.so` keeps its size.
-- One chain: `decompiler::decompile_to_c` and `decompile_to_c_structured` both ask `ghidra::decompile` first; the in-house lifters are only the fallback for arm32/x86, a host without the `.so`, or an address the backend refuses. The app shows one decompile output (no Clean/Struct toggle).
-- Image traps: separate `space`/`offset` attributes; relocations from `.rela.dyn` and `.rela.plt` (1027 addend, 257 symbol+addend, 1025/1026 PLT stub); names from `.dynsym` → `syms_map` → `plt_stubs()` → scan (`bti c; b plt` stubs, unnamed `bl` targets as `sub_XXXXXXXX`); the `Engine` is recreated per image or `halt_baddata` leaks across files.
+- Ships as the neutral `libnative_rt.so` plus the sleigh specs in `assets/sleigh/`; `MainActivity.installDecompilerBackend()` unpacks them and `JNIBridge.setBackendDirs` sets `ELFTRACE_SLEIGH_HOME`/`ELFTRACE_CACHE_DIR`. It is `dlopen`ed, never linked, so `libelftrace.so` keeps its size.
+- One chain: `decompiler::decompile_to_c` and `decompile_to_c_structured` both ask `ghidra::decompile` first; the in-house lifters are only the fallback for arm32, a host without the `.so`, or an address the backend refuses. The app shows one decompile output (no Clean/Struct toggle).
+- Multi-arch: `arch_id` maps AArch64→`AARCH64:LE:64:v8A`, x86-64→`x86:LE:64:default`, i386→`x86:LE:32:default`. `assets/sleigh/` carries the whole x86 spec set too — a single missing sibling (`.sla`/`.ldefs`/`.cspec`/`.pspec`) makes `startDecompilerLibrary` refuse the arch. ARM32 stays on the in-house engine: a flat `<binaryimage>` carries no per-address Thumb/ARM context. Relocations from `.rela.*` (64-bit) and `.rel.*` (i386, addend read back from the image); x86 PLT stubs found by matching the relocation's GOT slot to a `jmp` (`ff 25`, EBX-relative `ff a3`) with `endbr64/32` folded into the entry; `call rel32` targets named `sub_<addr>`. `build-host.sh` also emits `libnative_rt_host.so` so the `dlopen` path is testable on a desktop.
+- Image traps: separate `space`/`offset` attributes; names from `.dynsym` → `syms_map` → `plt_stubs()` → scan (`bti c; b plt` stubs, unnamed `bl` targets as `sub_XXXXXXXX`); the `Engine` is recreated per image or `halt_baddata` leaks across files.
 - Signatures: the XML loader has no datatypes and `parse_protopieces` needs a type factory, so `ghidra_set_signature` builds `PrototypePieces` from base types (0 `void *`, 1 `int`, 2 `long`), applies them by name on arrival (so a callee resolved early keeps one) and again in `Engine::decompile` after `addFunction`, which rebuilds the `Funcdata`. `ghidra.rs` seeds `JNI_OnLoad`/`JNI_OnUnload` and a libc/bionic table over the PLT stubs (`signal`, `prctl`, `memcpy`, `mmap`, `pthread_*`). Variadic imports and `Java_*` are left to inference: their arity is not in the `.so`.
 - libdecomp throws `LowlevelError`, not a `std::exception`: catch both or a refusal reports an empty message.
 - `libelftrace.so` has no CI size ceiling any more (the 12 MiB gate blocked legitimate growth); the build prints `Bytes: N`. Strip and JNI-export checks stay fatal.
@@ -36,21 +37,14 @@ The "no write tools" rule was reversed: `patch`, `undo`, `save` (`readOnlyHint: 
 - The GitHub Actions `mcp` job (desktop binaries) was removed: the product is the phone toggle.
 
 ## 2026-11-28 — MCP settings pane: port and optional token live there
-Main dialog: switch plus `Local address` / `LAN address`, no "ENDPOINT" heading. `Settings` sits left of `Close`:
-- Port 1024–65535 (`McpServer.MIN_PORT`/`MAX_PORT`), restarting the server on save while running; the range hint is plain text, not `supportingText`.
-- "Enable token" is off by default (`tokenRequired` defaults to `false`); when on, the token shows in full under `Token` with COPY and the description names the `Token` field and the `Authorization: Bearer <token>` header.
-- No amber warning text; the "anyone on this Wi-Fi" paragraph was removed.
-- `ThemedSwitch` is a custom 36×20dp outlined pill (44×32dp tap target), not a Material switch.
-- Title `MCP Server` everywhere; the token is always visible (no Show/Hide); the notification shows only the LAN URL with `setShowWhen(false)`.
+Main dialog: switch plus `Local address` / `LAN address`. `Settings` sits left of `Close`: port 1024–65535 (`McpServer.MIN_PORT`/`MAX_PORT`), restarting the server on save while running; "Enable token" off by default, the token then shows in full with COPY; `ThemedSwitch` is a custom 36×20dp pill (44×32dp tap target). Title `MCP Server` everywhere; the notification shows only the LAN URL.
 
 ## 2026-11-28 — MCP `save` exports to public Download/, through a JNI sink
 - `output` is optional: a bare name, `Download/<name>`, `Downloads/<name>` or `/sdcard/Download/<name>` all mean public `Download/` (`export_name`); no name → `<stem>_patched.<ext>`. An absolute path is honoured only on desktop. Escapes, empty names and the input's own name are refused before any write.
-- `publish_file` uses a sink from `set_publisher`; without one it writes to the import/temp dir.
-- `jni_bridge.rs` caches the `JavaVM` and a global ref to `io.elftrace.app.core.McpExport` (FindClass is invisible from the MCP thread) and registers `publish_to_downloads` → static `publish(String, byte[])`.
-- Kotlin: `McpExport` (kept in `proguard-rules.pro`) and `BinaryExport` (MediaStore on 29+, legacy dir below), shared by the viewmodel and MCP so they cannot drift.
+- `publish_file` uses a sink from `set_publisher`; `jni_bridge.rs` caches the `JavaVM` and a global ref to `io.elftrace.app.core.McpExport` and registers `publish_to_downloads`. Kotlin `McpExport` + `BinaryExport` (MediaStore 29+, legacy below) are shared by the viewmodel and MCP so they can't drift.
 
 ## 2026-11-28 — Annotation colour is warm sand, not loud amber
 `ELFTraceColors.annotation` = `#D4A72C` dark / `#92702A` light, the only annotation colour:
 - Annotation text (in-line comments, sheet comment, XREF kind labels, JNI callee names) uses it at `FontWeight.Normal` — never bold, never `AmberAccent` (`#FFA000`), which only marks status (THUMB, exec segment, severity, findings).
-- In the sheet `Patch All` and `Frida Hook` are the only warm actions; `Undo` takes a red-tinted border (`changedReg` at 50% alpha) and `Export .so` closes the sheet last.
+- In the sheet `Patch All` and `Frida Hook` are the only warm actions; `Undo` takes a red-tinted border and `Export .so` closes the sheet last.
 - Chip rows group by grey `SectionLabel`s (PATCH, NAVIGATE, EDIT, GLOBAL) at 10sp, `textSecondary`, letterSpacing 1.2.
