@@ -148,6 +148,46 @@ fn cache_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Pointer values from `.rela.dyn`, keyed by the address they are stored at.
+/// Only the forms an image can express are applied: `R_AARCH64_RELATIVE`
+/// (rebased internal pointer), `R_AARCH64_ABS64` (symbol + addend), and
+/// `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's PLT stub so
+/// a call through the GOT reads as a call to the import.
+fn relocation_patches(
+    obj: &object::File,
+    stub_by_name: &std::collections::HashMap<&str, u64>,
+) -> std::collections::BTreeMap<u64, u64> {
+    use object::{Object, ObjectSection, ObjectSymbol};
+    let mut out = std::collections::BTreeMap::new();
+    // Import slots (GLOB_DAT/JUMP_SLOT) are in .rela.plt; the rest in .rela.dyn.
+    let sections: Vec<_> = [".rela.dyn", ".rela.plt"]
+        .iter()
+        .filter_map(|name| obj.section_by_name(name))
+        .filter_map(|section| section.data().ok().map(|data| (section, data)))
+        .collect();
+    for (section, data) in sections {
+        let _ = section;
+        for rela in data.chunks_exact(24) {
+            let word = |at: usize| u64::from_le_bytes(rela[at..at + 8].try_into().unwrap());
+            let (offset, info, addend) = (word(0), word(8), word(16) as i64);
+            let sym_index = (info >> 32) as usize;
+            let symbol = || obj.dynamic_symbols().nth(sym_index);
+            let value = match (info & 0xffff_ffff) as u32 {
+                1027 => Some(addend as u64), // R_AARCH64_RELATIVE
+                257 => symbol().map(|sym| sym.address().wrapping_add(addend as u64)), // ABS64
+                1025 | 1026 => symbol() // GLOB_DAT | JUMP_SLOT
+                    .and_then(|sym| sym.name().ok())
+                    .and_then(|name| stub_by_name.get(name).copied()),
+                _ => None,
+            };
+            if let Some(value) = value {
+                out.insert(offset, value);
+            }
+        }
+    }
+    out
+}
+
 /// Build the `<binaryimage>` XML the backend's loader reads. Only AArch64 is
 /// supported; anything else returns `None` so the caller falls back.
 fn build_xml(ctx: &ElfContext) -> Option<String> {
@@ -159,16 +199,32 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
     }
     let mut xml = String::with_capacity(ctx.raw.len() * 2 + 4096);
     xml.push_str("<binaryimage arch=\"AARCH64:LE:64:v8A\" space=\"ram\">\n");
+    // A linked .so keeps its pointers (jump tables, string and vtable slots) as
+    // relocations applied at load time. The XML is a flat image, so apply the
+    // ones we can read ourselves: without them a switch table entry is a pointer
+    // to nothing and Ghidra treats the switch as an indirect jump.
+    let stub_by_name: std::collections::HashMap<&str, u64> =
+        ctx.plt_stubs().map(|(addr, name)| (name, addr)).collect();
+    let patches = relocation_patches(&obj, &stub_by_name);
     for seg in obj.segments() {
         let Ok(data) = seg.data() else { continue };
         if data.is_empty() {
             continue;
         }
+        let mut bytes = data.to_vec();
+        let base = seg.address();
+        let end = base + bytes.len() as u64;
+        for (addr, value) in patches.range(base..end) {
+            let at = (*addr - base) as usize;
+            if at + 8 <= bytes.len() {
+                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        }
         xml.push_str(&format!(
             "  <bytechunk space=\"ram\" offset=\"0x{:x}\">",
             seg.address()
         ));
-        for b in data {
+        for b in &bytes {
             xml.push_str(&format!("{:02x}", b));
         }
         xml.push_str("</bytechunk>\n");

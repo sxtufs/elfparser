@@ -82,6 +82,15 @@ a device yet.
   "Possible PIC construction" and leaves `func_0x...` in the C. On
   `libadcore.so::nativeDisassemble` that took the warnings from 34 to 3 and
   `func_0x` from 33 to 0.
+- The XML is a flat image, so `build_xml` applies the `.rela.dyn` / `.rela.plt`
+  entries a loader would: `R_AARCH64_RELATIVE` and `ABS64` pointers, plus
+  `GLOB_DAT`/`JUMP_SLOT` slots pointed at the import's stub. Without them a
+  switch table or string pointer in `.data.rel.ro` reads as a pointer to
+  nothing.
+- Prototypes are **not** settable through this path: the `binaryimage` format
+  carries only `bytechunk` and `symbol`, so `Java_*` functions keep infer-free
+  signatures (`int8 *param_1`). Doing better needs a program database with
+  datatypes, not just the decompiler.
 
 ## Not done
 
