@@ -1540,6 +1540,15 @@ impl ElfContext {
             .map(|(name, _)| name.as_str())
     }
 
+    /// `(PLT stub address, import name)` for every stub the relocation scan
+    /// decoded. The Ghidra bridge names these so `bl <plt>` is a call to an
+    /// import instead of a jump into unnamed data.
+    pub fn plt_stubs(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.got_imports
+            .values()
+            .filter_map(|(name, stub)| stub.map(|addr| (addr, name.as_str())))
+    }
+
     pub fn read_string_at(&self, address: u64, max_len: u64) -> String {
         if let Some(off) = self.vaddr_to_offset(address) {
             let off = off as usize;

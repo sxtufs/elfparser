@@ -173,6 +173,7 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
         }
         xml.push_str("</bytechunk>\n");
     }
+    let mut named = std::collections::HashSet::new();
     for sym in obj.dynamic_symbols() {
         if !sym.is_definition() || sym.address() == 0 {
             continue;
@@ -181,10 +182,94 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
             continue;
         }
+        named.insert(sym.address());
         xml.push_str(&format!(
             "  <symbol space=\"ram\" offset=\"0x{:x}\" name=\"{}\"/>\n",
             sym.address(),
             escape(name)
+        ));
+    }
+    // The context's own table carries what .dynsym does not: PLT stubs named
+    // after the import they jump to, local symbols, and anything the app
+    // renamed. Without them every PLT call is an indirect jump to unnamed data,
+    // which Ghidra reports as "Possible PIC construction" and leaves as
+    // `func_0x...`.
+    let mut seen: std::collections::HashSet<u64> = named.clone();
+    let mut extra: Vec<(u64, String)> = Vec::new();
+    for (addr, sym) in ctx.syms_map.iter() {
+        if *addr == 0
+            || sym.sym.is_empty()
+            || !sym.sym.bytes().all(|b| b.is_ascii_graphic())
+            || !seen.insert(*addr)
+        {
+            continue;
+        }
+        extra.push((*addr, sym.sym.clone()));
+    }
+    for (stub, name) in ctx.plt_stubs() {
+        if stub != 0 && name.bytes().all(|b| b.is_ascii_graphic()) && seen.insert(stub) {
+            extra.push((stub, name.to_string()));
+        }
+    }
+    // Ghidra only turns `bl` into a call when the target is a known function, and
+    // the XML loader creates none by itself. So name every direct call target:
+    // the BTI stubs LLD puts in .text for imports (call sites branch to the
+    // `bti c`, not to the .plt entry), and stripped local functions, which
+    // otherwise show up as "Possible PIC construction" plus `func_0x...`.
+    let plt_names: std::collections::HashMap<u64, &str> = ctx.plt_stubs().collect();
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for seg in obj.segments() {
+        if let Ok(data) = seg.data() {
+            ranges.push((seg.address(), seg.address() + data.len() as u64));
+        }
+    }
+    let in_image = |a: u64| ranges.iter().any(|(lo, hi)| a >= *lo && a < *hi);
+    for seg in obj.segments() {
+        let Ok(data) = seg.data() else { continue };
+        let base = seg.address();
+        for (i, word) in data.chunks_exact(4).enumerate() {
+            let w = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            let is_branch = w & 0xfc00_0000 == 0x1400_0000;
+            let is_call = w & 0xfc00_0000 == 0x9400_0000;
+            if !is_branch && !is_call {
+                continue;
+            }
+            let off = ((w & 0x03ff_ffff) << 6) as i32 >> 6;
+            let addr = base + (i as u64) * 4;
+            let target = addr.wrapping_add_signed((off as i64) * 4);
+            if is_call {
+                if target != 0 && in_image(target) && seen.insert(target) {
+                    extra.push((target, format!("sub_{:x}", target)));
+                }
+                continue;
+            }
+            if let Some(name) = plt_names.get(&target) {
+                // Call sites branch to the stub's first word, which is the
+                // `bti c` ahead of this `b`; name the entry, not the branch.
+                let mut entry = addr;
+                if i > 0 {
+                    let prev = u32::from_le_bytes([
+                        data[(i - 1) * 4],
+                        data[(i - 1) * 4 + 1],
+                        data[(i - 1) * 4 + 2],
+                        data[(i - 1) * 4 + 3],
+                    ]);
+                    if prev == 0xd503_245f || (prev & 0xffff_fc1f) == 0xd503_241f {
+                        entry = addr - 4;
+                    }
+                }
+                if seen.insert(entry) {
+                    extra.push((entry, name.to_string()));
+                }
+            }
+        }
+    }
+    extra.sort_unstable_by_key(|(addr, _)| *addr);
+    for (addr, name) in extra {
+        xml.push_str(&format!(
+            "  <symbol space=\"ram\" offset=\"0x{:x}\" name=\"{}\"/>\n",
+            addr,
+            escape(&name)
         ));
     }
     xml.push_str("</binaryimage>\n");

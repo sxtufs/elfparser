@@ -76,6 +76,12 @@ a device yet.
   `halt_baddata`.
 - Output containing `halt_baddata` counts as a backend refusal in `ghidra.rs`, so
   the app shows the in-house text instead of a one-line stub.
+- The image XML names every direct call target (`ghidra.rs::build_xml`): the
+  `bti c; b <plt>` import stubs LLD puts in `.text`, plus `sub_<addr>` for
+  stripped locals. Without them Ghidra turns `bl` into a branch, prints
+  "Possible PIC construction" and leaves `func_0x...` in the C. On
+  `libadcore.so::nativeDisassemble` that took the warnings from 34 to 3 and
+  `func_0x` from 33 to 0.
 
 ## Not done
 
