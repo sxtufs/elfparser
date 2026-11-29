@@ -1570,10 +1570,13 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
     };
     let range = crate::decompiler::find_function_range(ctx, address);
     Ok(format!(
-        "// {} @ {} (size {})\n{}",
-        range.name,
-        hex(range.start),
-        range.size,
+        "{}\n{}",
+        crate::decompiler::codegen::c_comment(&format!(
+            "{} @ {} (size {})",
+            range.name,
+            hex(range.start),
+            range.size
+        )),
         text
     ))
 }

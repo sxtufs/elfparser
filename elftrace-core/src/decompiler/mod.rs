@@ -195,7 +195,10 @@ fn decompile_linear_in_house(ctx: &ElfContext, address: u64) -> String {
             let body = codegen.generate_c_pseudocode(&func);
             self::structuring::emit::prune_unused_labels(body)
         }
-        Err(err) => format!("// Decompilation error: {}\n", err),
+        Err(err) => format!(
+            "{}\n",
+            codegen::c_comment(&format!("Decompilation error: {}", err))
+        ),
     }
 }
 
@@ -305,24 +308,32 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         Some(off) => off as usize,
         None => {
             return format!(
-                "; Error: failed to resolve address 0x{:08x} to file offset\n",
-                address
+                "{}\n",
+                codegen::c_comment(&format!(
+                    "Error: failed to resolve address 0x{:08x} to file offset",
+                    address
+                ))
             )
         }
     };
 
     if offset >= ctx.raw.len() {
-        return "; Error: offset out of file bounds\n".to_string();
+        return format!("{}\n", codegen::c_comment("Error: offset out of file bounds"));
     }
 
     if !ctx.is_executable_address(fn_range.start) {
         return format!(
-            "// Control Flow Graph unavailable: '{}' is data, not code.\n\
-             // It lives in the non-executable section ({}).\n\
-             // Open the Decompile or Hex tab to inspect it.\n",
-            fn_range.name,
-            ctx.get_section_name_for_vaddr(fn_range.start)
-                .unwrap_or_else(|| "data".to_string())
+            "{}\n{}\n{}\n",
+            codegen::c_comment(&format!(
+                "Control Flow Graph unavailable: '{}' is data, not code.",
+                fn_range.name
+            )),
+            codegen::c_comment(&format!(
+                "It lives in the non-executable section ({}).",
+                ctx.get_section_name_for_vaddr(fn_range.start)
+                    .unwrap_or_else(|| "data".to_string())
+            )),
+            codegen::c_comment("Open the Decompile or Hex tab to inspect it.")
         );
     }
 
@@ -337,11 +348,11 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         fn_range.thumb,
     ) {
         Ok(c) => c.data,
-        Err(e) => return format!("; Disassembly error: {}\n", e),
+        Err(e) => return format!("{}\n", codegen::c_comment(&format!("Disassembly error: {}", e))),
     };
 
     if insns.is_empty() {
-        return "; Error: no instructions found\n".to_string();
+        return format!("{}\n", codegen::c_comment("Error: no instructions found"));
     }
 
     // Partition instructions into basic blocks
@@ -392,13 +403,19 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     }
 
     let mut out = String::new();
-    out.push_str(&format!("// CONTROL FLOW GRAPH: {}\n", fn_range.name));
     out.push_str(&format!(
-        "// {} blocks · {} B · 0x{:08x} - 0x{:08x}\n\n",
-        blocks.len(),
-        fn_range.size,
-        fn_range.start,
-        fn_range.start + fn_range.size
+        "{}\n",
+        codegen::c_comment(&format!("CONTROL FLOW GRAPH: {}", fn_range.name))
+    ));
+    out.push_str(&format!(
+        "{}\n\n",
+        codegen::c_comment(&format!(
+            "{} blocks · {} B · 0x{:08x} - 0x{:08x}",
+            blocks.len(),
+            fn_range.size,
+            fn_range.start,
+            fn_range.start + fn_range.size
+        ))
     ));
 
     for (idx, block) in blocks.iter().enumerate() {

@@ -110,8 +110,14 @@ private fun parseCfgText(text: String): CfgGraph {
 
     for (line in lines) {
         val trimmed = line.trim()
-        if (trimmed.startsWith("//") && curId == null) {
-            summaryLines.add(trimmed.removePrefix("//").trim())
+        if (curId == null && (trimmed.startsWith("//") || trimmed.startsWith("/*"))) {
+            summaryLines.add(
+                trimmed
+                    .removePrefix("//")
+                    .removePrefix("/*")
+                    .removeSuffix("*/")
+                    .trim()
+            )
             continue
         }
 
@@ -401,7 +407,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = flowchartText.ifEmpty { "// Select a function to view its control flow graph" },
+                    text = flowchartText.ifEmpty { "/* Select a function to view its control flow graph */" },
                     color = colors.textSecondary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp

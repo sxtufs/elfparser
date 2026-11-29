@@ -1,7 +1,7 @@
 //! Structured C Pseudocode Emitter.
 
 use super::StructuredNode;
-use crate::decompiler::codegen::{is_valid_c_ident, CodeGenerator};
+use crate::decompiler::codegen::{self, is_valid_c_ident, CodeGenerator};
 use crate::decompiler::ir::{IrBlock, IrExpr, IrFunction, IrStmt, IrType};
 use std::collections::{HashMap, HashSet};
 
@@ -17,12 +17,18 @@ pub fn emit_structured_c(
     let mut goto_count = 0;
     count_gotos(nodes, &mut goto_count);
 
-    out.push_str(&format!("// Function: {}\n", func.name));
     out.push_str(&format!(
-        "// Address:  0x{:08x} - 0x{:08x} ({} bytes)\n",
-        func.start_address,
-        func.start_address + func.size,
-        func.size
+        "{}\n",
+        codegen::c_comment(&format!("Function: {}", func.name))
+    ));
+    out.push_str(&format!(
+        "{}\n",
+        codegen::c_comment(&format!(
+            "Address:  0x{:08x} - 0x{:08x} ({} bytes)",
+            func.start_address,
+            func.start_address + func.size,
+            func.size
+        ))
     ));
     if goto_count > 0 {
         // NOTE: gotos here usually mean shared-exit join points (a common log/
@@ -30,8 +36,11 @@ pub fn emit_structured_c(
         // The wording reflects that: this is a partially-collapsed structure
         // that preserves correctness by keeping gotos to genuine joins.
         out.push_str(&format!(
-            "// Note: {} goto(s) kept - shared exit/return tail not fully structured\n",
-            goto_count
+            "{}\n",
+            codegen::c_comment(&format!(
+                "Note: {} goto(s) kept - shared exit/return tail not fully structured",
+                goto_count
+            ))
         ));
     }
     out.push('\n');

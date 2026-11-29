@@ -85,6 +85,20 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   `JNI.decompileStructured`). The adapter now catches everything and reports
   `ghidra_open` failure, after which the Rust side falls back to the in-house
   engine.
+- `assets/sleigh/` holds the 15 files opened for the four languages we request
+  (`AARCH64:LE:64:v8A`, `ARM:LE:32:v7`, `x86:LE:64:default`,
+  `x86:LE:32:default`): the three `.ldefs` indexes plus one `.sla`, one `.pspec`
+  and one `.cspec` per architecture, 1.8 MB. The compilers loaded are
+  `x86-64-win.cspec` and `x86win.cspec`, because neither x86 entry has a
+  `default` compiler and Ghidra takes the first; `ARM:LE:32:v7` names
+  `ARM.cspec`. A `.ldefs` may list compilers whose file is absent (`ARM_win.cspec`,
+  `AARCH64BE.sla`): Ghidra resolves only the entry it is asked for, so the 11
+  extra specs the set used to carry (16/32-bit x86 variants, golang, borland,
+  delphi, `ARM_apcs`) were pruned — output stayed byte-identical on the four
+  fixture architectures. The `.pspec` and `.cspec` are not documentation — the
+  pspec declares context registers (`TMode`) and the cspec the calling
+  convention; without them parameter recovery collapses to `unaff_*` and the
+  body is wrong.
 - `ghidra_open` builds a **fresh `Engine` per image**: `Engine::load` keeps the
   first image it was given, so opening a second file in the same process used to
   decompile its addresses against the first file's bytes ("WARNING: Control flow
@@ -161,6 +175,21 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   after the function, so the address is masked; the bit is what decides the
   mode. `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function
   pointer is marked in a jump table.
+
+## Comment style
+
+Both engines print Ghidra-style block comments — `/* Function: name */`,
+`/* Address: ... */`, `/* Note: ... */` and inline
+`/* call to X() omitted: ... */` — never `//`. `codegen::c_comment` is the one
+formatter: it wraps the text and defuses a nested `*/` as `* /`, so arbitrary
+disassembly text in an `IrStmt::Comment` cannot terminate the comment early and
+break the `-Werror` self-compile gate. The same formatter produces the flowchart
+pane headers (`/* CONTROL FLOW GRAPH: name */`, `/* N blocks · ... */`) and its
+`/* Error: ... */` lines, and the `decompile` MCP tool header
+(`/* name @ 0x1122 (size 16) */`). `FlowchartScreen.kt` parses summary lines by
+either prefix (`//` or `/* … */`), so older text still renders. Only the
+`jni_bridge.rs` `// Error:` / `// panic` strings remain line comments, because
+they replace the whole reply before any decompilation happened.
 
 ## Not done
 

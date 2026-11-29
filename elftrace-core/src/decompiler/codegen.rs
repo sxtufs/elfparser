@@ -85,6 +85,12 @@ fn reachable_blocks(func: &IrFunction) -> std::collections::HashSet<usize> {
     reachable
 }
 
+/// Ghidra-style block comment: `/* text */`. A nested `*/` inside `text` is
+/// defused so the generated C stays compilable.
+pub(crate) fn c_comment(text: &str) -> String {
+    format!("/* {} */", text.replace("*/", "* /"))
+}
+
 pub struct CodeGenerator<'a> {
     pub ctx: &'a ElfContext,
     pub arch: ArchKind,
@@ -98,13 +104,16 @@ impl<'a> CodeGenerator<'a> {
     pub fn generate_c_pseudocode(&self, func: &IrFunction) -> String {
         let mut out = String::new();
 
-        // 1. Header (Clean IDA Pro / Ghidra C comment style)
-        out.push_str(&format!("// Function: {}\n", func.name));
+        // 1. Header (Ghidra-style block comments)
+        out.push_str(&format!("{}\n", c_comment(&format!("Function: {}", func.name))));
         out.push_str(&format!(
-            "// Address:  0x{:08x} - 0x{:08x} ({} bytes)\n\n",
-            func.start_address,
-            func.start_address + func.size,
-            func.size
+            "{}\n\n",
+            c_comment(&format!(
+                "Address:  0x{:08x} - 0x{:08x} ({} bytes)",
+                func.start_address,
+                func.start_address + func.size,
+                func.size
+            ))
         ));
 
         // 2. Build parameter mapping from incoming ABI registers to parameter names
@@ -607,10 +616,13 @@ impl<'a> CodeGenerator<'a> {
                                 ));
                             } else {
                                 out.push_str(&format!(
-                                    "    // call to {}() omitted: only {} of {} args recovered\n",
-                                    call_name,
-                                    args.len(),
-                                    libc_arg_count(&call_name)
+                                    "    {}\n",
+                                    c_comment(&format!(
+                                        "call to {}() omitted: only {} of {} args recovered",
+                                        call_name,
+                                        args.len(),
+                                        libc_arg_count(&call_name)
+                                    ))
                                 ));
                             }
                         } else {
@@ -663,8 +675,11 @@ impl<'a> CodeGenerator<'a> {
                             // unreachable block). Emit a comment so the C compiles; a
                             // `goto loc_<missing>` would be an undefined-label error.
                             out.push_str(&format!(
-                                "    // branch to unmapped address 0x{:08x} (tail-call / external)\n",
-                                target
+                                "    {}\n",
+                                c_comment(&format!(
+                                    "branch to unmapped address 0x{:08x} (tail-call / external)",
+                                    target
+                                ))
                             ));
                         }
                     }
@@ -721,15 +736,18 @@ impl<'a> CodeGenerator<'a> {
                             // the AArch64 immediate range. Emit a comment instead so the
                             // pseudocode compiles (self-compile gate: `disasm0`).
                             out.push_str(&format!(
-                                "    // unlowered branch: {} (control flow not reconstructed)\n",
-                                s
+                                "    {}\n",
+                                c_comment(&format!(
+                                    "unlowered branch: {} (control flow not reconstructed)",
+                                    s
+                                ))
                             ));
                         } else {
                             out.push_str(&format!("    __asm__(\"{}\");\n", s));
                         }
                     }
                     IrStmt::Comment(s) => {
-                        out.push_str(&format!("    // {}\n", s));
+                        out.push_str(&format!("    {}\n", c_comment(s)));
                     }
                 }
             }
@@ -1005,22 +1023,31 @@ impl<'a> CodeGenerator<'a> {
         let mut out = String::new();
 
         if let Some(ref d) = demangled_str {
-            out.push_str(&format!("// Data Symbol: {}\n", d));
-            out.push_str(&format!("// Mangled:     {}\n", name));
+            out.push_str(&format!("{}\n", c_comment(&format!("Data Symbol: {}", d))));
+            out.push_str(&format!("{}\n", c_comment(&format!("Mangled:     {}", name))));
         } else {
-            out.push_str(&format!("// Data Symbol: {}\n", name));
+            out.push_str(&format!(
+                "{}\n",
+                c_comment(&format!("Data Symbol: {}", name))
+            ));
         }
         out.push_str(&format!(
-            "// Section:     {} (0x{:08x}, {} bytes)\n\n",
-            sec_name, address, size
+            "{}\n\n",
+            c_comment(&format!(
+                "Section:     {} (0x{:08x}, {} bytes)",
+                sec_name, address, size
+            ))
         ));
 
         let offset = match self.ctx.vaddr_to_offset(address) {
             Some(o) => o as usize,
             None => {
                 return format!(
-                    "// Error: failed to resolve address 0x{:08x} to file offset\n",
-                    address
+                    "{}\n",
+                    c_comment(&format!(
+                        "Error: failed to resolve address 0x{:08x} to file offset",
+                        address
+                    ))
                 )
             }
         };
