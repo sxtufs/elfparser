@@ -73,10 +73,10 @@ static char *dupstr(const std::string &s) {
 }
 
 // C entry points for JNI / tests. Load once, decompile many.
-extern "C" int ghidra_open(const char *xmlpath) {
+extern "C" int ghidra_open(const char *home, const char *xmlpath) {
   using namespace ghidra;
   if (!started) {
-    const char *home = getenv("SLEIGHHOME");
+    if (home == 0 || home[0] == 0) home = getenv("SLEIGHHOME");
     startDecompilerLibrary(home ? home : "");
     started = true;
   }

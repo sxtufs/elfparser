@@ -7,13 +7,13 @@
 #include <string>
 #include <vector>
 
-extern "C" int ghidra_open(const char *xmlpath);
+extern "C" int ghidra_open(const char *home, const char *xmlpath);
 extern "C" char *ghidra_decompile_addr(unsigned long long addr, const char *name);
 extern "C" const char *ghidra_last_error(void);
 
 int main(int argc, char **argv) {
   if (argc < 3) { fprintf(stderr, "usage: %s xml addr:name [addr:name...]\n", argv[0]); return 2; }
-  if (ghidra_open(argv[1]) != 0) { fprintf(stderr, "open failed: %s\n", ghidra_last_error()); return 1; }
+  if (ghidra_open(0, argv[1]) != 0) { fprintf(stderr, "open failed: %s\n", ghidra_last_error()); return 1; }
   auto t0 = std::chrono::steady_clock::now();
   size_t total = 0;
   for (int i = 2; i < argc; i++) {

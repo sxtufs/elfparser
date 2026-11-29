@@ -42,7 +42,7 @@ a device. Nothing in the app or `elftrace-core` uses this yet.
 - `libpowerampcore.so` (4.6 MB, 17 exported functions): 5.76 ms/function,
   one-time XML load ~0.5 s. The same 17 functions in our own engine average
   ~2.3 ms, but leak raw registers and `goto`s.
-- arm64 `libdecomp.a` PIC build ~12 MB; linked `libghidra_decomp.so`
+- arm64 `libdecomp.a` PIC build ~12 MB; linked `libnative_rt.so` (neutral shipped name, no "ghidra" in the filename)
   6.3 MB unstripped, plus `AARCH64.sla` 474 KB.
 
 ## Not done

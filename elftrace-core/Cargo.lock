@@ -219,6 +219,7 @@ dependencies = [
  "capstone",
  "cpp_demangle",
  "jni",
+ "libc",
  "memmap2",
  "object",
  "rhai",

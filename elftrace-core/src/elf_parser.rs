@@ -394,6 +394,10 @@ pub struct ElfContext {
     /// relocation tables are parsed, so a slot address can be named later
     /// without re-reading the ELF.
     got_imports: HashMap<u64, (String, Option<u64>)>,
+    /// Monotonic counter bumped by every patch and undo. The Ghidra bridge
+    /// caches its loaded image per revision, so patched bytes are never read
+    /// from a stale snapshot.
+    revision: u64,
 }
 
 impl ElfContext {
@@ -415,6 +419,7 @@ impl ElfContext {
             symbol_index: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
             got_imports: HashMap::new(),
+            revision: 0,
         }
     }
 
@@ -838,6 +843,7 @@ impl ElfContext {
             symbol_index: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
             got_imports,
+            revision: 1,
         };
         ctx.scan_dynamic_jni();
         Ok(ctx)
@@ -1574,6 +1580,12 @@ impl ElfContext {
     /// validation). Call this immediately before such a write.
     pub fn push_undo(&mut self, address: u64, original: Vec<u8>) {
         self.undo_stack.push((address, original));
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Changes whenever the in-memory image changes (patch or undo).
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Number of reversible patches currently recorded.
@@ -1585,6 +1597,7 @@ impl ElfContext {
     /// the stack is empty or the address no longer maps.
     pub fn undo_last(&mut self) -> Option<u64> {
         let (address, original) = self.undo_stack.pop()?;
+        self.revision = self.revision.wrapping_add(1);
         let offset = self.vaddr_to_offset(address)? as usize;
         if offset + original.len() > self.raw.len() {
             return None;

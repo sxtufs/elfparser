@@ -178,6 +178,13 @@ pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
 }
 
 pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
+    // Prefer the native backend when it is present and configured; the
+    // in-house engine stays as the fallback for other architectures and for
+    // hosts without the shared object.
+    let fn_range = find_function_range(ctx, address);
+    if let Some(text) = crate::ghidra::decompile(ctx, fn_range.start, &fn_range.name) {
+        return text;
+    }
     self::structuring::decompile_to_c_structured(ctx, address)
 }
 

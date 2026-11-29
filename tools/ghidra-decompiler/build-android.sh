@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build libghidra_decomp.so for Android arm64.
+# Cross-build libnative_rt.so for Android arm64.
 #   NDK=/path/to/android-ndk SLEIGH_BUILD=/path/to/sleigh/build-arm64 ./build-android.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,5 +12,5 @@ CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clan
 "$CXX" -std=c++11 -O2 -fPIC -I"$D" -I"$SLEIGH_BUILD/include" -c adapter.cc -o adapter_arm64.o
 "$CXX" -shared -O2 -fPIC adapter_arm64.o \
   -Wl,--whole-archive "$SLEIGH_BUILD/libdecomp.a" -Wl,--no-whole-archive \
-  -Wl,-z,max-page-size=16384 -lz -o libghidra_decomp_arm64.so
-echo "built $PWD/libghidra_decomp_arm64.so"
+  -Wl,-z,max-page-size=16384 -lz -o libnative_rt.so
+echo "built $PWD/libnative_rt.so"
