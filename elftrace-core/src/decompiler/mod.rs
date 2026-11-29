@@ -152,9 +152,9 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 /// Every caller (JNI mode 1, MCP `linear`) reaches the native backend first,
 /// the same way [`decompile_to_c_structured`] does, so a listing never changes
 /// engine just because the caller asked for the non-structured style. The
-/// in-house engine answers only when the backend cannot: files it does not
-/// take (arm32, x86), a host without its shared object, or an address it
-/// refuses to decode.
+/// in-house engine answers only when the backend cannot: an architecture it does
+/// not take, a host without its shared object, or an address it refuses to
+/// decode.
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     let range = find_function_range(ctx, address);
     if let Some(text) = crate::ghidra::decompile(ctx, range.start, &range.name) {

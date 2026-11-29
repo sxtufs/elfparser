@@ -4,23 +4,29 @@ Proves that Ghidra's decompiler (`libdecomp` + Sleigh, Apache-2.0) can decompile
 an AArch64 `.so` from a plain `<binaryimage>` XML, in-process, and cross-build
 for Android arm64.
 
-Status: the host path is verified end to end on **AArch64, x86-64 and i386**,
-`elftrace-core/src/ghidra.rs` routes decompilation through the library when it is
-present, and the arm64 build ships in the APK
+Status: the host path is verified end to end on **AArch64, ARM32 (ARM and
+Thumb), x86-64 and i386**, `elftrace-core/src/ghidra.rs` routes decompilation
+through the library when it is present, and the arm64 build ships in the APK
 (`app/src/main/jniLibs/arm64-v8a/libnative_rt.so`) with the processor specs under
-`app/src/main/assets/sleigh/`. It has not been run on a device yet. ARM32 stays
-on the in-house engine: Sleigh needs per-address Thumb/ARM context (`TMode`),
-which the flat `<binaryimage>` cannot carry, so a Thumb-heavy `armeabi-v7a` `.so`
-would decompile worse than our own lifter.
+`app/src/main/assets/sleigh/`. It has not been run on a device yet.
+
+ARM32 gets its instruction mode from the decompiler's context database, not from
+the XML: `ghidra_set_context("TMode", 1, lo, hi)` is called for each Thumb range
+right after `ghidra_open`. A Thumb function is marked by bit 0 of `st_value`; a
+stripped image marks nothing, so the Rust side also walks direct calls from every
+known entry — `bl` keeps the mode, `blx` switches it — and names whatever it
+reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
 
 ## Layout
 
 - `elf2xml.py` — ELF -> `<binaryimage>` XML (PT_LOAD segments as bytechunks,
   `.dynsym` functions as symbols).
-- `adapter.cc` — C API over `libdecomp`: `ghidra_open(xml)`,
-  `ghidra_set_signature(name, ret, kinds, n)`, `ghidra_decompile_addr(addr, name)`,
+- `adapter.cc` — C API over `libdecomp`: `ghidra_open(home, xml)`,
+  `ghidra_set_signature(name, ret, kinds, n)`,
+  `ghidra_set_context(name, value, lo, hi)`, `ghidra_decompile_addr(addr, name)`,
   `ghidra_close()`. Adapted from Ghidra's `consolemain.cc` / `ifacedecomp.cc`.
-- `driver.cc` — host benchmark/CLI: load one XML, decompile `addr:name` pairs.
+- `driver.cc` — host benchmark/CLI: load one XML, decompile `addr:name` pairs,
+  with `--ctx name:value:lo:hi` for ARM32's `TMode`.
 - `build-host.sh`, `build-android.sh` — reproducible builds.
 
 ## Prerequisites
@@ -100,10 +106,10 @@ would decompile worse than our own lifter.
   ones in `.plt` at `16 * (i + 1)` — and the stub's entry is 4 bytes before the
   `jmp` when an `endbr64`/`endbr32` prefixes it. `call rel32` (`e8`) targets get
   `sub_<addr>`.
-- The XML is a flat image, so `build_xml` applies the relocations a loader
-  would: `.rela.dyn` / `.rela.plt` (64-bit) and `.rel.dyn` / `.rel.plt` (i386,
-  addend read back from the image word) — `RELATIVE` and `ABS` pointers, plus
-  `GLOB_DAT`/`JUMP_SLOT` slots pointed at the import's stub. Without them a
+- The XML is a flat image, so `build_image` applies the relocations a loader
+  would: `.rela.dyn` / `.rela.plt` (64-bit) and `.rel.dyn` / `.rel.plt` (i386 and
+  ARM32, addend read back from the image word) — `RELATIVE` and `ABS` pointers,
+  plus `GLOB_DAT`/`JUMP_SLOT` slots pointed at the import's stub. Without them a
   switch table or string pointer in `.data.rel.ro` reads as a pointer to
   nothing.
 - Prototypes cannot travel in the XML: the `binaryimage` format carries only
@@ -127,11 +133,22 @@ would decompile worse than our own lifter.
   `std::exception`: catching only `std::exception` turns every real refusal
   into an empty message ("error: decompiler threw"). Catch both.
 
+- ARM32 has no language-level default mode. `TMode` is a context register, and
+  `ghidra_set_context("TMode", 1, lo, hi)` sets it through
+  `ContextDatabase::setVariableRegion` after the image is open; the XML cannot
+  carry it. Ranges come from bit 0 of each function symbol's `st_value`, and for
+  a stripped image from a walk that follows `bl` (same mode) and `blx` (other
+  mode) out of every known entry. Setting a range costs one map insert, so the
+  whole image is covered before the first decompile.
+- A Thumb symbol's `st_value` has bit 0 set. Emitting it raw names the halfword
+  after the function, so the address is masked; the bit is what decides the
+  mode. `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function
+  pointer is marked in a jump table.
+
 ## Not done
 
 - Running the arm64 `.so` on a device/emulator (no GPU and no device here).
-- ARM32 through this backend: Sleigh needs per-address Thumb/ARM context, and
-  the `binaryimage` format has no context channel. i386 and both 64-bit
-  architectures are covered.
+- `ARM:LE:32:v8` (32-bit armv8): only `ARM7_le.sla` ships, which is what
+  `armeabi-v7a` binaries name. A v8 32-bit image would need `ARM8_le.sla`.
 - Removing the in-house lifter/codegen once the on-device output is compared
   against it; it is still the fallback when the library is absent.

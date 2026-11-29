@@ -8,7 +8,8 @@
 //! decompilation.
 //!
 //! Environment:
-//! - `ELFTRACE_SLEIGH_HOME` — directory holding `AARCH64.sla` (required).
+//! - `ELFTRACE_SLEIGH_HOME` — directory holding the Sleigh specs, `AARCH64.sla`
+//!   among them (required).
 //! - `ELFTRACE_CACHE_DIR` — writable directory for the generated XML
 //!   (defaults to the process temp dir).
 //!
@@ -16,6 +17,7 @@
 //! hands the same two directories in through [`set_paths`]; those win over the
 //! environment, which stays in use for host builds and tests.
 
+use crate::disasm::detail_branch_target;
 use crate::elf_parser::ElfContext;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
@@ -28,11 +30,16 @@ const LIB_NAME: &str = "libnative_rt.so";
 type OpenFn = unsafe extern "C" fn(*const c_char, *const c_char) -> c_int;
 type DecompileFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
 type SignatureFn = unsafe extern "C" fn(*const c_char, c_int, *const c_int, c_int) -> c_int;
+type ContextFn = unsafe extern "C" fn(*const c_char, i64, u64, u64) -> c_int;
 
 struct Backend {
     open: OpenFn,
     decompile: DecompileFn,
     signature: Option<SignatureFn>,
+    /// Sets a context register (ARM32's `TMode`) over an address range. Absent
+    /// in a shared object built before ARM32 support, which then simply has no
+    /// Thumb decoding.
+    context: Option<ContextFn>,
 }
 
 /// Signatures the file itself cannot carry, keyed by exact symbol name. Kinds
@@ -150,6 +157,7 @@ fn backend() -> Option<&'static Backend> {
             let open_sym = libc::dlsym(handle, c"ghidra_open".as_ptr());
             let decomp_sym = libc::dlsym(handle, c"ghidra_decompile_addr".as_ptr());
             let sig_sym = libc::dlsym(handle, c"ghidra_set_signature".as_ptr());
+            let ctx_sym = libc::dlsym(handle, c"ghidra_set_context".as_ptr());
             if open_sym.is_null() || decomp_sym.is_null() {
                 return None;
             }
@@ -162,6 +170,13 @@ fn backend() -> Option<&'static Backend> {
                 } else {
                     Some(std::mem::transmute::<*mut std::ffi::c_void, SignatureFn>(
                         sig_sym,
+                    ))
+                },
+                context: if ctx_sym.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*mut std::ffi::c_void, ContextFn>(
+                        ctx_sym,
                     ))
                 },
             })
@@ -213,7 +228,7 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     if loaded.as_deref() == Some(key.as_str()) {
         return Some(());
     }
-    let xml = build_xml(ctx)?;
+    let (xml, thumb_ranges) = build_image(ctx)?;
     let dir = cache_dir()?;
     let file = dir.join("decomp_image.xml");
     std::fs::write(&file, xml).ok()?;
@@ -222,6 +237,18 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     let rc = unsafe { (be.open)(c_home.as_ptr(), c_xml.as_ptr()) };
     if rc != 0 {
         return None;
+    }
+    // The XML carries bytes and names only; ARM32's instruction mode lives in
+    // the decompiler's context database, which has to be told after the image
+    // is open and before anything is decompiled.
+    if let Some(set_context) = be.context {
+        if let Ok(name) = CString::new("TMode") {
+            for (lo, hi) in thumb_ranges {
+                unsafe {
+                    set_context(name.as_ptr(), 1, lo, hi);
+                }
+            }
+        }
     }
     *loaded = Some(key);
     seed_import_signatures(ctx, be);
@@ -260,6 +287,7 @@ fn arch_id(arch: object::Architecture) -> Option<&'static str> {
     use object::Architecture::*;
     match arch {
         Aarch64 => Some("AARCH64:LE:64:v8A"),
+        Arm => Some("ARM:LE:32:v7"),
         X86_64 => Some("x86:LE:64:default"),
         I386 => Some("x86:LE:32:default"),
         _ => None,
@@ -352,7 +380,7 @@ fn relocation_patches(
     // Import slots (GLOB_DAT/JUMP_SLOT) are in `.rela.plt`/`.rel.plt`; the rest
     // in `.rela.dyn`/`.rel.dyn`. 64-bit sections are RELA (24 bytes, addend
     // explicit); i386 uses REL (8 bytes, addend lives in the image).
-    let sections: Vec<(Vec<u8>, bool)> = if arch == I386 {
+    let sections: Vec<(Vec<u8>, bool)> = if matches!(arch, I386 | Arm) {
         [".rel.dyn", ".rel.plt"]
             .iter()
             .filter_map(|name| obj.section_by_name(name))
@@ -410,6 +438,18 @@ fn relocation_patches(
                     // R_386_RELATIVE already holds its link-time value.
                     _ => None,
                 },
+                Arm => match rtype {
+                    // R_ARM_ABS32: addend is already the stored word. A Thumb
+                    // entry keeps bit 0, which is what marks it Thumb.
+                    2 => symbol().map(|s| {
+                        s.address()
+                            .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
+                    }),
+                    // R_ARM_GLOB_DAT | R_ARM_JUMP_SLOT
+                    21 | 22 => stub().or_else(|| symbol().map(|s| s.address() & !1)),
+                    // R_ARM_RELATIVE already holds its link-time value.
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(value) = value {
@@ -434,9 +474,199 @@ fn image_u32(obj: &object::File, addr: u64) -> Option<u32> {
     None
 }
 
-/// Build the `<binaryimage>` XML the backend's loader reads. AArch64 and x86-64
-/// have a Sleigh spec; anything else returns `None` so the caller falls back.
-fn build_xml(ctx: &ElfContext) -> Option<String> {
+/// Executable regions as `(base address, bytes)`, for the ARM32 walker.
+fn exec_regions(obj: &object::File) -> Vec<(u64, Vec<u8>)> {
+    use object::{Object, ObjectSection, ObjectSegment};
+    let mut out: Vec<(u64, Vec<u8>)> = obj
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text)
+        .filter_map(|s| Some((s.address(), s.data().ok()?.to_vec())))
+        .filter(|(_, d)| !d.is_empty())
+        .collect();
+    if out.is_empty() {
+        for seg in obj.segments() {
+            let exec = matches!(seg.flags(), object::SegmentFlags::Elf { p_flags, .. }
+                if p_flags.0 & object::elf::PF_X.0 != 0);
+            if !exec {
+                continue;
+            }
+            if let Ok(d) = seg.data() {
+                if !d.is_empty() {
+                    out.push((seg.address(), d.to_vec()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn region_at(regions: &[(u64, Vec<u8>)], addr: u64) -> Option<&[u8]> {
+    for (base, data) in regions {
+        let len = data.len() as u64;
+        if addr >= *base && addr < base + len {
+            return Some(&data[(addr - base) as usize..]);
+        }
+    }
+    None
+}
+
+fn in_regions(regions: &[(u64, Vec<u8>)], addr: u64) -> bool {
+    regions
+        .iter()
+        .any(|(base, d)| addr >= *base && addr < base + d.len() as u64)
+}
+
+fn arm_cs(thumb: bool) -> Option<capstone::Capstone> {
+    use capstone::arch::arm::{ArchExtraMode, ArchMode};
+    use capstone::prelude::*;
+    let mut cs = Capstone::new()
+        .arm()
+        .mode(if thumb {
+            ArchMode::Thumb
+        } else {
+            ArchMode::Arm
+        })
+        .extra_mode([ArchExtraMode::V8].iter().copied())
+        .build()
+        .ok()?;
+    cs.set_detail(true).ok()?;
+    Some(cs)
+}
+
+/// An ARM32 image has no single instruction mode: `.symtab`/`.dynsym` mark a
+/// Thumb function with the low bit of `st_value`, and a stripped image marks
+/// nothing. Follow direct calls from every known entry — `bl` keeps the mode,
+/// `blx` switches it — so the decompiler can be told each address's `TMode`.
+struct Arm32CodeModes {
+    /// Call targets that carried no symbol.
+    discovered: Vec<(u64, bool)>,
+    /// Thumb ranges for the backend's context database.
+    thumb_ranges: Vec<(u64, u64)>,
+}
+
+fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
+    use object::{Object, ObjectSymbol};
+    use std::collections::{BTreeMap, VecDeque};
+
+    let mut sizes: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    let mut modes: BTreeMap<u64, bool> = BTreeMap::new();
+    for sym in obj.dynamic_symbols().chain(obj.symbols()) {
+        if !sym.is_definition() || sym.kind() != object::SymbolKind::Text {
+            continue;
+        }
+        let raw = sym.address();
+        if raw == 0 {
+            continue;
+        }
+        let addr = raw & !1;
+        // A symbol's bit wins over anything the walk infers.
+        modes.insert(addr, raw & 1 != 0);
+        if sym.size() > 0 {
+            sizes.insert(addr, sym.size());
+        }
+    }
+    let regions = exec_regions(obj);
+    let mut queue: VecDeque<(u64, bool, u64)> = modes
+        .iter()
+        .map(|(&a, &t)| (a, t, *sizes.get(&a).unwrap_or(&0)))
+        .collect();
+    let mut discovered: Vec<(u64, bool)> = Vec::new();
+    let mut seen: std::collections::HashSet<(u64, bool)> =
+        queue.iter().map(|(a, t, _)| (*a, *t)).collect();
+    let mut budget = 400_000usize;
+    let (Some(mut cs_arm), Some(mut cs_thumb)) = (arm_cs(false), arm_cs(true)) else {
+        return Arm32CodeModes {
+            discovered,
+            thumb_ranges: Vec::new(),
+        };
+    };
+
+    while let Some((start, thumb, size)) = queue.pop_front() {
+        let Some(text) = region_at(&regions, start) else {
+            continue;
+        };
+        // An unsized function is walked for at most one page, and any walk stops
+        // at a return or an unconditional branch: past that is data or the next
+        // function, and decoding it as code invents call targets.
+        let limit = if size > 0 {
+            (size as usize).min(text.len())
+        } else {
+            text.len().min(4096)
+        };
+        let mut dot = 0usize;
+        while dot + 2 <= limit && budget > 0 {
+            let cs = if thumb { &mut cs_thumb } else { &mut cs_arm };
+            let at = start + dot as u64;
+            let Ok(insns) = cs.disasm_count(&text[dot..limit], at, 1) else {
+                break;
+            };
+            let Some(insn) = insns.iter().next() else {
+                break;
+            };
+            budget -= 1;
+            let mnem = insn.mnemonic().unwrap_or("");
+            let ops = insn.op_str().unwrap_or("");
+            dot += insn.bytes().len().max(2);
+            if mnem.starts_with("bl") {
+                if let Some(target) = detail_branch_target(cs, insn) {
+                    // `bl` stays in the caller's mode; `blx` is how ARMv7 code
+                    // switches between ARM and Thumb.
+                    let mode = if mnem.starts_with("blx") {
+                        !thumb
+                    } else {
+                        thumb
+                    };
+                    let target = target & !1;
+                    if in_regions(&regions, target) && seen.insert((target, mode)) {
+                        queue.push_back((target, mode, 0));
+                        discovered.push((target, mode));
+                    }
+                }
+            }
+            let returns = (mnem.starts_with("bx") && ops.starts_with("lr"))
+                || (mnem.starts_with("pop") && ops.contains("pc"))
+                || (mnem.starts_with("ldr") && ops.contains("pc"))
+                || mnem.starts_with("udf")
+                || mnem.starts_with("undef")
+                || mnem == "b"
+                || mnem == "b.w";
+            if returns {
+                break;
+            }
+        }
+    }
+    for (addr, thumb) in &discovered {
+        modes.entry(*addr).or_insert(*thumb);
+    }
+    let all: Vec<(u64, bool)> = modes.iter().map(|(&a, &t)| (a, t)).collect();
+    let mut thumb_ranges = Vec::new();
+    for (i, (start, thumb)) in all.iter().enumerate() {
+        if !thumb {
+            continue;
+        }
+        // Bound the range at the next entry so Thumb mode never leaks into a
+        // following ARM function, and at the symbol's size when it is known.
+        let mut end = all.get(i + 1).map(|(a, _)| *a).unwrap_or(*start + 4);
+        if let Some(size) = sizes.get(start) {
+            if *size > 0 && start + size < end {
+                end = start + size;
+            }
+        }
+        if end <= *start {
+            end = *start + 4;
+        }
+        thumb_ranges.push((*start, end));
+    }
+    Arm32CodeModes {
+        discovered,
+        thumb_ranges,
+    }
+}
+
+/// Build the `<binaryimage>` XML the backend's loader reads, plus the Thumb
+/// address ranges ARM32 needs in the decompiler's context database. A machine
+/// with no Sleigh spec returns `None` so the caller falls back.
+fn build_image(ctx: &ElfContext) -> Option<(String, Vec<(u64, u64)>)> {
     use object::{Object, ObjectSegment, ObjectSymbol};
 
     let obj = object::File::parse(&*ctx.raw).ok()?;
@@ -501,10 +731,17 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
             continue;
         }
-        named.insert(sym.address());
+        // ARM32 marks a Thumb function with bit 0 of st_value; an odd symbol
+        // offset would name the halfword after the function, so drop the bit.
+        let addr = if arch == object::Architecture::Arm && sym.kind() == object::SymbolKind::Text {
+            sym.address() & !1
+        } else {
+            sym.address()
+        };
+        named.insert(addr);
         xml.push_str(&format!(
             "  <symbol space=\"ram\" offset=\"0x{:x}\" name=\"{}\"/>\n",
-            sym.address(),
+            addr,
             escape(name)
         ));
     }
@@ -612,6 +849,18 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
             _ => {}
         }
     }
+    // ARM32: the same walk names discovered call targets and yields the Thumb
+    // ranges the backend's context database needs.
+    let mut thumb_ranges: Vec<(u64, u64)> = Vec::new();
+    if arch == object::Architecture::Arm {
+        let modes = arm32_code_modes(&obj);
+        for (addr, _) in modes.discovered {
+            if seen.insert(addr) {
+                extra.push((addr, format!("sub_{:08X}", addr)));
+            }
+        }
+        thumb_ranges = modes.thumb_ranges;
+    }
     extra.sort_unstable_by_key(|(addr, _)| *addr);
     for (addr, name) in extra {
         xml.push_str(&format!(
@@ -621,7 +870,7 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
         ));
     }
     xml.push_str("</binaryimage>\n");
-    Some(xml)
+    Some((xml, thumb_ranges))
 }
 
 fn escape(s: &str) -> String {
@@ -693,8 +942,83 @@ mod tests {
             "i386 stub names: {:?}",
             stubs.iter().map(|(_, n)| n).collect::<Vec<_>>()
         );
-        // ARM32 has no language id: its Thumb regions need per-address TMode
-        // context the flat image cannot carry, so it stays on the in-house engine.
-        assert_eq!(arch_id(object::Architecture::Arm), None);
+        // ARM32 uses the v7 language; its Thumb regions travel through the
+        // context database rather than the XML, which is asserted below.
+        assert_eq!(arch_id(object::Architecture::Arm), Some("ARM:LE:32:v7"));
+    }
+
+    fn arm32_addresses(path: &str) -> (u64, u64) {
+        let bytes = std::fs::read(path).expect("arm32 fixture");
+        let obj = object::File::parse(&*bytes).expect("parse fixture");
+        use object::{Object, ObjectSymbol};
+        let (mut arm, mut thumb) = (0, 0);
+        for sym in obj.dynamic_symbols() {
+            match sym.name().unwrap_or("") {
+                "arm_entry" => {
+                    assert_eq!(sym.address() & 1, 0, "ARM code is halfword-aligned");
+                    arm = sym.address();
+                }
+                "thumb_entry" => {
+                    assert_ne!(sym.address() & 1, 0, "Thumb code sets st_value bit 0");
+                    thumb = sym.address() & !1;
+                }
+                _ => {}
+            }
+        }
+        assert!(arm != 0 && thumb != 0, "fixture lost its exports");
+        (arm, thumb)
+    }
+
+    #[test]
+    fn arm32_image_masks_thumb_bits_and_marks_thumb_ranges() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/arm32_sample.so"
+        );
+        let (arm, thumb) = arm32_addresses(path);
+        let ctx = ElfContext::open(path).expect("open fixture");
+        let (xml, thumb_ranges) = build_image(&ctx).expect("arm32 image");
+        assert!(xml.contains("arch=\"ARM:LE:32:v7\""), "wrong language");
+        // A Thumb symbol is planted at its even address: the odd st_value would
+        // name the halfword after the function.
+        assert!(xml.contains(&format!("offset=\"0x{:x}\" name=\"thumb_entry\"", thumb)));
+        assert!(!xml.contains(&format!("offset=\"0x{:x}\"", thumb + 1)));
+        assert!(
+            thumb_ranges
+                .iter()
+                .any(|(lo, hi)| *lo <= thumb && thumb < *hi),
+            "thumb_entry has no TMode range: {thumb_ranges:?}"
+        );
+        assert!(
+            !thumb_ranges.iter().any(|(lo, hi)| *lo <= arm && arm < *hi),
+            "arm_entry was marked Thumb: {thumb_ranges:?}"
+        );
+    }
+
+    #[test]
+    fn arm32_stripped_image_is_walked_for_modes_and_names() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/arm32_stripped.so"
+        );
+        let bytes = std::fs::read(path).expect("stripped fixture");
+        let obj = object::File::parse(&*bytes).expect("parse fixture");
+        use object::{Object, ObjectSection};
+        assert!(
+            obj.sections().all(|s| s.name() != Ok(".symtab")),
+            "the fixture still carries .symtab, so the walk is not what is tested"
+        );
+        let ctx = ElfContext::open(path).expect("open fixture");
+        let (xml, thumb_ranges) = build_image(&ctx).expect("arm32 image");
+        // The hidden Thumb helper has no symbol at all: it is only reachable as
+        // a `bl` target from the exported Thumb function.
+        assert!(
+            xml.contains("name=\"sub_"),
+            "the mode walk discovered no call targets"
+        );
+        assert!(
+            thumb_ranges.len() >= 2,
+            "the hidden Thumb helper got no TMode range: {thumb_ranges:?}"
+        );
     }
 }

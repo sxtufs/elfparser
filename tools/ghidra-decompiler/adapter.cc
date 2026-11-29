@@ -93,6 +93,14 @@ public:
     return true;
   }
 
+  /// Set a context register (ARM32's `TMode`) over `[lo, hi)`.
+  void setContext(const std::string &name, long long value, uintb lo, uintb hi) {
+    if (conf == (Architecture *)0 || conf->context == (ContextDatabase *)0) return;
+    Address first(conf->getDefaultCodeSpace(), lo);
+    Address last(conf->getDefaultCodeSpace(), hi);
+    conf->context->setVariableRegion(name, first, last, (uintm)value);
+  }
+
   void note(const std::string &text) { log << text << "\n"; }
 
   bool decompile(uintb addr, const std::string &name, std::string &out) {
@@ -184,6 +192,18 @@ extern "C" int ghidra_set_signature(const char *name, int ret, const int *params
     return 0;
   } catch (...) {
     if (engine) engine->note("signature: unknown exception");
+    return -1;
+  }
+}
+
+extern "C" int ghidra_set_context(const char *name, long long value,
+                                 unsigned long long lo, unsigned long long hi) {
+  try {
+    if (!engine) return -1;
+    engine->setContext(std::string(name), value, lo, hi);
+    return 0;
+  } catch (...) {
+    if (engine) engine->note("context: unknown exception");
     return -1;
   }
 }

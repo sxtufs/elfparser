@@ -357,7 +357,7 @@ fn parse_imm_target(ops: &str) -> Option<u64> {
 /// Immediate target of a direct branch or call, taken from Capstone's operand
 /// detail. Register-indirect forms (`br x8`, `jmp rax`) carry no immediate and
 /// return `None`, as do architectures whose detail exposes no immediate here.
-fn detail_branch_target(cs: &Capstone, insn: &Insn) -> Option<u64> {
+pub(crate) fn detail_branch_target(cs: &Capstone, insn: &Insn) -> Option<u64> {
     let detail = cs.insn_detail(insn).ok()?;
     for op in detail.arch_detail().operands() {
         match op {
