@@ -144,7 +144,7 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   `PrototypePieces` directly from base types: `0` = `void *`, `1` = `int`,
   `2` = `long`. `ghidra.rs::known_signature` uses it for `JNI_OnLoad` /
   `JNI_OnUnload`, turning `xunknown4 JNI_OnLoad(int8 *param_1)` into
-  `int4 JNI_OnLoad(void *p1,void *p2)`. Signatures must be applied inside
+  `int JNI_OnLoad(void *p1,void *p2)`. Signatures must be applied inside
   `Engine::decompile`, after `addFunction`: `Scope::addFunction` builds a fresh
   `Funcdata`, so a prototype set on an earlier one is discarded.
 - Signatures whose shape a contract fixes are also seeded before any decompile:
@@ -171,6 +171,10 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   function, ARM code that decodes to `halt_unimplemented`, and the caller fell
   back to the in-house engine instead of showing Thumb C. A Thumb pointer the
   image walk never visited gets a range on demand, up to the next symbol.
+  The mask is **ARM32 only**: an odd i386 or x86-64 address is a real address,
+  and masking it decompiled the byte before the function (`compute` at `0x1029`
+  came back as `0x1028`, one byte of the previous instruction, and the listing
+  was an empty `void compute(void) { return; }`).
 - A Thumb symbol's `st_value` has bit 0 set. Emitting it raw names the halfword
   after the function, so the address is masked; the bit is what decides the
   mode. `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function
@@ -190,6 +194,16 @@ pane headers (`/* CONTROL FLOW GRAPH: name */`, `/* N blocks · ... */`) and its
 either prefix (`//` or `/* … */`), so older text still renders. Only the
 `jni_bridge.rs` `// Error:` / `// panic` strings remain line comments, because
 they replace the whole reply before any decompilation happened.
+
+## C types
+
+Ghidra's printer emits sleigh's own base-type names, which are not C: `int4`,
+`uint8`, `xunknown4`, `undefined8`, and `(code *)` for a function pointer. The
+adapter renames them on the way out (`int`, `unsigned long long`, …,
+`(void (*)(void))`), so the pane shows compilable-looking pseudocode and a seeded
+`JNI_OnLoad` prototype reads `int JNI_OnLoad(void *p1,void *p2)` rather than
+`int4 …`. 8-byte types become `long long`, not `long`: `long` is 4 bytes on
+i386 and ARM32, where the listing would then claim the wrong width.
 
 ## Not done
 

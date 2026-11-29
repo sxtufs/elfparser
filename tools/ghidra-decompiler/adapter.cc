@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <cctype>
 #include <map>
 #include <utility>
 #include <vector>
@@ -22,6 +23,60 @@ class Engine {
 public:
   Engine() : conf((Architecture *)0) {}
   ~Engine() { if (conf) delete conf; }
+
+  // The sleigh XML architecture names its base types with sleigh's own
+  // spellings (`int4`, `uint8`, `xunknown8`) and the C printer writes them out
+  // literally, so the listing is valid pseudocode but not valid C. Renaming the
+  // core types does not help: `cacheCoreTypes` keeps whichever type of a given
+  // size/meta-type it meets first, so the sleigh ones usually win. Rewrite the
+  // finished listing instead, whole identifiers only.
+  static std::string toC(const std::string &in) {
+    static const char *const pairs[][2] = {
+        {"int1", "char"},        {"int2", "short"},
+        // 8-byte sleigh types are `long` only on LP64; i386 and ARM32 have a
+        // 4-byte `long`, so `long long` is the one that keeps the width.
+        {"int4", "int"},         {"int8", "long long"},
+        {"uint1", "unsigned char"},   {"uint2", "unsigned short"},
+        {"uint4", "unsigned int"},    {"uint8", "unsigned long long"},
+        {"xunknown1", "unsigned char"},  {"xunknown2", "unsigned short"},
+        {"xunknown4", "unsigned int"},   {"xunknown8", "unsigned long long"},
+        {"undefined1", "unsigned char"}, {"undefined2", "unsigned short"},
+        {"undefined4", "unsigned int"},  {"undefined8", "unsigned long long"},
+        {"undefined", "unsigned char"},
+    };
+    std::string out;
+    out.reserve(in.size() + 64);
+    size_t i = 0;
+    while (i < in.size()) {
+      // A call through a computed address prints as `(*(code *)0xADDR)(...)`;
+      // `code` is sleigh's function-pointer type and not a C type at all.
+      if (in.compare(i, 8, "(code *)") == 0) {
+        out += "(void (*)(void))";
+        i += 8;
+        continue;
+      }
+      unsigned char ch = (unsigned char)in[i];
+      if (isalnum(ch) || ch == '_') {
+        size_t j = i;
+        while (j < in.size() && (isalnum((unsigned char)in[j]) || in[j] == '_')) ++j;
+        std::string word = in.substr(i, j - i);
+        bool replaced = false;
+        for (size_t k = 0; k < sizeof(pairs) / sizeof(pairs[0]); ++k) {
+          if (word == pairs[k][0]) {
+            out += pairs[k][1];
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) out += word;
+        i = j;
+        continue;
+      }
+      out += in[i];
+      ++i;
+    }
+    return out;
+  }
 
   bool load(const std::string &xmlpath) {
     if (conf) { delete conf; conf = (Architecture *)0; }
@@ -124,7 +179,7 @@ public:
       std::ostringstream os;
       conf->print->setOutputStream(&os);
       conf->print->docFunction(fd);
-      out = os.str();
+      out = toC(os.str());
       return true;
     } catch (LowlevelError &e) {
       out = std::string("/* error: ") + e.explain + " */";

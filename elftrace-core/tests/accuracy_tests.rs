@@ -1,4 +1,5 @@
 use elftrace::decompiler::decompile_to_c;
+use elftrace::decompiler::decompile_to_c_in_house;
 use elftrace::decompiler::ir::{IrExpr, IrType};
 use elftrace::elf_parser::ElfContext;
 
@@ -66,7 +67,7 @@ fn test_item1_arm64_negative_displacements() {
         return;
     }
     let ctx = ElfContext::open(fixture_path).expect("open fx_a64_item1.so");
-    let c_code = decompile_to_c(&ctx, 0x258);
+    let c_code = decompile_to_c_in_house(&ctx, 0x258);
     println!("=== ITEM 1 AARCH64 DECOMPILED ===\n{}", c_code);
 
     // Negative offsets must NOT collapse to 0
@@ -104,7 +105,7 @@ fn test_item3_compile_gate_accuracy_fixtures() {
                         && !sym.sym.starts_with('_')
                         && !sym.sym.starts_with('$')
                     {
-                        let c_code = decompile_to_c(&ctx, sym.value);
+                        let c_code = decompile_to_c_in_house(&ctx, sym.value);
                         assert_compiles(&c_code, &format!("{}_{}_{}", arch, opt, sym.sym));
                         tested += 1;
                     }
@@ -1075,7 +1076,7 @@ fn test_class_b_integer_calls_cast_to_fn_ptr() {
             return;
         }
     };
-    let c = elftrace::decompiler::decompile_to_c(&ctx, addr);
+    let c = elftrace::decompiler::decompile_to_c_in_house(&ctx, addr);
     assert!(
         !c.contains("= 0x6ec594(") && !c.contains(" 0x6ec594("),
         "Raw integer call target found. Expected ((void(*)())0x6ec594)(...). Got:
@@ -1203,7 +1204,7 @@ fn test_self_compile_gate() {
         .iter()
         .filter(|s| s.size > 0 && (s.sym.starts_with("Java_") || s.sym == "JNI_OnLoad"))
     {
-        let c_code = elftrace::decompiler::decompile_to_c(&ctx, sym.value);
+        let c_code = elftrace::decompiler::decompile_to_c_in_house(&ctx, sym.value);
         let compile_ok = try_compile(&c_code);
         let is_known = KNOWN_FAILURES
             .iter()
@@ -1731,7 +1732,7 @@ fn test_batch_e_cpp_demangle_fallback() {
 /// three compile-blocking patterns (`v0.2d`, bare `xN()` calls, C++ demangle).
 #[test]
 fn test_batch_e_assemble_patch_compiles_clean() {
-    use elftrace::decompiler::decompile_to_c;
+    use elftrace::decompiler::decompile_to_c_in_house;
 
     let so = match std::env::var("ELFTRACE_SELF_SO").ok().or_else(|| {
         for p in [
@@ -1759,7 +1760,7 @@ fn test_batch_e_assemble_patch_compiles_clean() {
             return;
         }
     };
-    let c = decompile_to_c(&ctx, addr);
+    let c = decompile_to_c_in_house(&ctx, addr);
 
     assert!(
         !c.contains("v0.2d"),

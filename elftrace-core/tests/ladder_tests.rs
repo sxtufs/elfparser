@@ -10,7 +10,7 @@
 //!
 //! If none exist the tests SKIP (return), matching the other fixture tests.
 
-use elftrace::decompiler::{decompile_to_c, decompile_to_c_structured};
+use elftrace::decompiler::{decompile_to_c_in_house, decompile_to_c_structured_in_house};
 use elftrace::elf_parser::ElfContext;
 
 fn fixture_path() -> Option<std::path::PathBuf> {
@@ -57,14 +57,14 @@ fn test_poweramp_jni_onload_baseline() {
         .expect("JNI_OnLoad symbol");
     let addr = sym.value;
 
-    let linear = decompile_to_c(&ctx, addr);
+    let linear = decompile_to_c_in_house(&ctx, addr);
     assert!(!linear.is_empty(), "linear decompile must be non-empty");
     assert!(
         linear.contains("JNI_OnLoad"),
         "linear output must name the function"
     );
 
-    let structured = decompile_to_c_structured(&ctx, addr);
+    let structured = decompile_to_c_structured_in_house(&ctx, addr);
     assert!(
         !structured.is_empty(),
         "structured decompile must be non-empty"
@@ -189,7 +189,7 @@ fn test_poweramp_jni_onload_shared_tail_inlined() {
         .find(|s| s.sym == "JNI_OnLoad")
         .expect("JNI_OnLoad symbol");
 
-    let structured = decompile_to_c_structured(&ctx, sym.value);
+    let structured = decompile_to_c_structured_in_house(&ctx, sym.value);
     let tail_gotos = count_occurrences(&structured, "goto loc_00209610;");
     assert!(
         tail_gotos <= 1,
@@ -228,7 +228,7 @@ fn test_poweramp_jni_onload_return_value_synthesized() {
         .find(|s| s.sym == "JNI_OnLoad")
         .expect("JNI_OnLoad symbol");
 
-    let structured = decompile_to_c_structured(&ctx, sym.value);
+    let structured = decompile_to_c_structured_in_house(&ctx, sym.value);
 
     // Most error sites now return inline instead of jumping to the log tail.
     let log_tail_gotos = count_occurrences(&structured, "goto loc_0020960c;");

@@ -169,6 +169,17 @@ pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     decompile_linear_in_house(ctx, address)
 }
 
+/// The in-house engine on its own, with the native backend skipped.
+///
+/// It still ships as the fallback for an architecture the backend does not take
+/// and for a host without its shared object, so its output has to be reachable
+/// and testable on a machine that does have the backend: the self-compile gate
+/// and the cast/comment assertions are contracts on this engine's listing, which
+/// is written to compile, not on Ghidra's pseudocode.
+pub fn decompile_to_c_in_house(ctx: &ElfContext, address: u64) -> String {
+    decompile_linear_in_house(ctx, address)
+}
+
 fn decompile_linear_in_house(ctx: &ElfContext, address: u64) -> String {
     let fn_range = find_function_range(ctx, address);
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
@@ -210,6 +221,12 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     if let Some(text) = crate::ghidra::decompile(ctx, address, &fn_range.name) {
         return text;
     }
+    decompile_to_c_structured_in_house(ctx, address)
+}
+
+/// The in-house structurer alone, with the native backend skipped — the same
+/// contract `decompile_to_c_in_house` carries for the linear listing.
+pub fn decompile_to_c_structured_in_house(ctx: &ElfContext, address: u64) -> String {
     self::structuring::decompile_to_c_structured(ctx, address)
 }
 
@@ -318,7 +335,10 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     };
 
     if offset >= ctx.raw.len() {
-        return format!("{}\n", codegen::c_comment("Error: offset out of file bounds"));
+        return format!(
+            "{}\n",
+            codegen::c_comment("Error: offset out of file bounds")
+        );
     }
 
     if !ctx.is_executable_address(fn_range.start) {
@@ -348,7 +368,12 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         fn_range.thumb,
     ) {
         Ok(c) => c.data,
-        Err(e) => return format!("{}\n", codegen::c_comment(&format!("Disassembly error: {}", e))),
+        Err(e) => {
+            return format!(
+                "{}\n",
+                codegen::c_comment(&format!("Disassembly error: {}", e))
+            )
+        }
     };
 
     if insns.is_empty() {

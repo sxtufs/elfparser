@@ -193,15 +193,28 @@ pub fn available() -> bool {
 /// for a Thumb pointer the walk never reached can still get a range.
 static THUMB_RANGES: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 
+/// Serialises every call into the backend: one `Engine`, one image, and no
+/// thread safety inside libdecomp.
+static DECOMP_LOCK: Mutex<()> = Mutex::new(());
+
 /// Decompile one function through the backend. `None` means "not available or
 /// the backend refused" and the caller should fall back to the in-house engine.
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
+    // One `Engine` per process holds one image with its own mutable state, and
+    // libdecomp makes no thread-safety promise: two threads inside it at once
+    // corrupt the symbol table and segfault. The Android app and the test
+    // harness both call in from several threads, so the whole backend call —
+    // load, context, signature, decompile — is serialised here.
+    let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let be = backend()?;
     let home = sleigh_home()?;
     // ARM32 pointers carry the Thumb bit: passing one decompiles the halfword
     // after the function as ARM code, which is what `halt_unimplemented` in a
-    // Thumb function's listing means. The bit itself says the mode.
-    let thumb_pointer = address & 1 != 0;
+    // Thumb function's listing means. The bit itself says the mode. Other
+    // architectures have no mode bit — an odd i386 or x86-64 address is a real
+    // address, and masking it decompiles the byte before the function.
+    let arm32 = ctx.get_info().map(|i| i.e_machine == 40).unwrap_or(false);
+    let thumb_pointer = arm32 && address & 1 != 0;
     let address = if thumb_pointer { address & !1 } else { address };
     ensure_loaded(ctx, be, &home)?;
     if thumb_pointer {

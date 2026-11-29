@@ -895,7 +895,7 @@ fn test_inline_shared_joins_unit() {
 /// inlining. Poweramp JNI_OnLoad: 11 gotos -> 4.
 #[test]
 fn test_shared_exit_tails_become_helper_functions() {
-    use elftrace::decompiler::decompile_to_c_structured;
+    use elftrace::decompiler::decompile_to_c_structured_in_house;
     use elftrace::elf_parser::ElfContext;
 
     let rel = "test_fixtures/accuracy/libpowerampcore.so";
@@ -904,7 +904,7 @@ fn test_shared_exit_tails_become_helper_functions() {
         return;
     };
     let ctx = ElfContext::open(&path).unwrap();
-    let code = decompile_to_c_structured(&ctx, 0x209478); // JNI_OnLoad
+    let code = decompile_to_c_structured_in_house(&ctx, 0x209478); // JNI_OnLoad
 
     // Helper functions were extracted.
     assert!(

@@ -105,7 +105,10 @@ impl<'a> CodeGenerator<'a> {
         let mut out = String::new();
 
         // 1. Header (Ghidra-style block comments)
-        out.push_str(&format!("{}\n", c_comment(&format!("Function: {}", func.name))));
+        out.push_str(&format!(
+            "{}\n",
+            c_comment(&format!("Function: {}", func.name))
+        ));
         out.push_str(&format!(
             "{}\n\n",
             c_comment(&format!(
@@ -1024,7 +1027,10 @@ impl<'a> CodeGenerator<'a> {
 
         if let Some(ref d) = demangled_str {
             out.push_str(&format!("{}\n", c_comment(&format!("Data Symbol: {}", d))));
-            out.push_str(&format!("{}\n", c_comment(&format!("Mangled:     {}", name))));
+            out.push_str(&format!(
+                "{}\n",
+                c_comment(&format!("Mangled:     {}", name))
+            ));
         } else {
             out.push_str(&format!(
                 "{}\n",
