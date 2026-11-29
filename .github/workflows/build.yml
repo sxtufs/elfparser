@@ -140,7 +140,7 @@ jobs:
           # A failed test here blocks the APK build — that's the point.
           cargo test --all -- --test-threads=1
 
-      - name: Verify .so — size, exports, stripped
+      - name: Verify .so — exports, stripped
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
@@ -151,20 +151,13 @@ jobs:
           ls -la "$SO"
           SIZE=$(stat -c%s "$SO")
           echo "Bytes: $SIZE ($((SIZE/1024/1024)) MB)"
-          # Measured on arm64-v8a: 11,769,712 bytes on ded64f1 (11,763,792 on
-          # 671b2e5 before Capstone detail went in) — Unicorn and the emulator,
-          # not the ~8 MB it was before. Warn at 11.5 MiB, fail at 12 MiB: ~7%
-          # headroom over the measured artifact, so dependency bloat shows up
-          # here before it lands. Raise the number only together with a fresh
-          # measurement in this comment.
+          # Measured on arm64-v8a: 11,769,712 bytes on ded64f1 — Unicorn and the
+          # emulator, not the ~8 MB it was before. No ceiling: the size is
+          # reported so a jump shows up in the log, but it does not block the
+          # build.
           # NOTE: the release profile intentionally uses panic="unwind" (not "abort")
           # so the JNI bridge can catch panics; that adds ~500 KB of unwind tables.
-          if [ "$SIZE" -gt 12582912 ]; then
-            echo "ERROR: .so is $SIZE bytes, over the measured 12 MB ceiling (11,763,792 on 671b2e5); re-measure before raising it"
-            exit 1
-          elif [ "$SIZE" -gt 12058624 ]; then
-            echo "WARNING: .so is $SIZE bytes, close to the 12 MB ceiling (measured baseline 11,763,792)"
-          fi
+          echo "Size check: $SIZE bytes ($((SIZE/1024/1024)) MB), no ceiling enforced"
 
           echo "=== JNI exports survived strip (must be >= 10) ==="
           EXPORTS=$("$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \

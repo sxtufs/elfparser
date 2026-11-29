@@ -323,7 +323,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "decompile",
-            "description": "Decompile the function containing an address to pseudo-C. style: structured (default, real if/while/switch), linear (per-block C), disassembly (annotated listing), flowchart (text graph).",
+            "description": "Decompile the function containing an address to pseudo-C. style: structured (default, real if/while/switch), linear (non-structured; both styles use the same engine chain, so they differ only where the backend cannot serve the file), disassembly (annotated listing), flowchart (text graph).",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address inside the function"),
