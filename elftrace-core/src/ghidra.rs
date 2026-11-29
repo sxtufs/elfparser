@@ -239,7 +239,9 @@ fn build_xml(ctx: &ElfContext) -> Option<String> {
             let target = addr.wrapping_add_signed((off as i64) * 4);
             if is_call {
                 if target != 0 && in_image(target) && seen.insert(target) {
-                    extra.push((target, format!("sub_{:x}", target)));
+                    // Same spelling the disassembly sheet, flowchart and XREFs
+                    // use for an unnamed function.
+                    extra.push((target, format!("sub_{:08X}", target)));
                 }
                 continue;
             }
