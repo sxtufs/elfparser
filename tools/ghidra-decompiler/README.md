@@ -140,6 +140,11 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   a stripped image from a walk that follows `bl` (same mode) and `blx` (other
   mode) out of every known entry. Setting a range costs one map insert, so the
   whole image is covered before the first decompile.
+- A Thumb pointer carries bit 0, so `ghidra::decompile` masks it and treats the
+  bit as the mode. Without that, the address names the halfword after the
+  function, ARM code that decodes to `halt_unimplemented`, and the caller fell
+  back to the in-house engine instead of showing Thumb C. A Thumb pointer the
+  image walk never visited gets a range on demand, up to the next symbol.
 - A Thumb symbol's `st_value` has bit 0 set. Emitting it raw names the halfword
   after the function, so the address is masked; the bit is what decides the
   mode. `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function

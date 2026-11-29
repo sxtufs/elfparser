@@ -47,6 +47,10 @@ pub(crate) fn c_string_literal(s: &str) -> String {
 }
 
 pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
+    // ARM32 function pointers carry the Thumb bit; it names the mode, not a
+    // byte inside the function, so every lookup works on the aligned address.
+    let is_arm = matches!(ctx.get_info(), Ok(info) if info.e_machine == 40);
+    let address = if is_arm { address & !1 } else { address };
     // 1. Exact match first
     if let Some(sym) = ctx.syms_map.get(&address) {
         if !sym.sym.starts_with('$') {
@@ -157,7 +161,9 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 /// decode.
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     let range = find_function_range(ctx, address);
-    if let Some(text) = crate::ghidra::decompile(ctx, range.start, &range.name) {
+    // Pass the address as the caller gave it: an odd one is a Thumb pointer, and
+    // the backend reads the bit as the mode before normalising.
+    if let Some(text) = crate::ghidra::decompile(ctx, address, &range.name) {
         return text;
     }
     decompile_linear_in_house(ctx, address)
@@ -198,7 +204,7 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     // in-house engine stays as the fallback for other architectures and for
     // hosts without the shared object.
     let fn_range = find_function_range(ctx, address);
-    if let Some(text) = crate::ghidra::decompile(ctx, fn_range.start, &fn_range.name) {
+    if let Some(text) = crate::ghidra::decompile(ctx, address, &fn_range.name) {
         return text;
     }
     self::structuring::decompile_to_c_structured(ctx, address)
@@ -532,5 +538,33 @@ mod c_string_tests {
     #[test]
     fn control_chars_become_fixed_width_octal() {
         assert_eq!(c_string_literal("a\tb\nc\u{1}"), "\"a\\tb\\nc\\001\"");
+    }
+}
+
+#[cfg(test)]
+mod arm32_pointer_tests {
+    use super::find_function_range;
+    use crate::elf_parser::ElfContext;
+
+    #[test]
+    fn thumb_pointer_resolves_to_the_aligned_function() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/arm32_sample.so"
+        );
+        let ctx = ElfContext::open(path).expect("open fixture");
+        let bytes = std::fs::read(path).expect("read fixture");
+        let obj = object::File::parse(&*bytes).expect("parse fixture");
+        use object::{Object, ObjectSymbol};
+        let raw = obj
+            .dynamic_symbols()
+            .find(|s| s.name() == Ok("thumb_entry"))
+            .map(|s| s.address())
+            .expect("thumb_entry export");
+        assert_ne!(raw & 1, 0, "a Thumb export sets st_value bit 0");
+        let range = find_function_range(&ctx, raw);
+        assert_eq!(range.start, raw & !1);
+        assert_eq!(range.name, "thumb_entry");
+        assert!(range.thumb);
     }
 }

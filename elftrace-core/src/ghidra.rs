@@ -189,12 +189,24 @@ pub fn available() -> bool {
     backend().is_some()
 }
 
+/// TMode ranges applied to the image the backend currently holds, so a request
+/// for a Thumb pointer the walk never reached can still get a range.
+static THUMB_RANGES: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
 /// Decompile one function through the backend. `None` means "not available or
 /// the backend refused" and the caller should fall back to the in-house engine.
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     let be = backend()?;
     let home = sleigh_home()?;
+    // ARM32 pointers carry the Thumb bit: passing one decompiles the halfword
+    // after the function as ARM code, which is what `halt_unimplemented` in a
+    // Thumb function's listing means. The bit itself says the mode.
+    let thumb_pointer = address & 1 != 0;
+    let address = if thumb_pointer { address & !1 } else { address };
     ensure_loaded(ctx, be, &home)?;
+    if thumb_pointer {
+        mark_thumb(ctx, be, address);
+    }
     let c_name = CString::new(name).ok()?;
     if let (Some(sig), Some((ret, kinds))) = (be.signature, known_signature(name)) {
         unsafe {
@@ -222,6 +234,42 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     Some(text)
 }
 
+/// Give one address a Thumb range on demand. The image's own walk covers every
+/// entry it reached; this covers a Thumb pointer the caller supplied from
+/// elsewhere (an xref, a literal pool, a vtable) whose function the walk never
+/// visited. The range stops at the next known symbol so it cannot leak into a
+/// following ARM function.
+fn mark_thumb(ctx: &ElfContext, be: &Backend, address: u64) {
+    let Some(set_context) = be.context else {
+        return;
+    };
+    let covered = match THUMB_RANGES.lock() {
+        Ok(ranges) => ranges
+            .iter()
+            .any(|(lo, hi)| address >= *lo && address < *hi),
+        Err(_) => true,
+    };
+    if covered {
+        return;
+    }
+    let end = ctx
+        .next_symbol_start(address)
+        .filter(|next| *next > address)
+        .unwrap_or(address + 256)
+        .min(address + 4096);
+    if end <= address {
+        return;
+    }
+    if let Ok(name) = CString::new("TMode") {
+        unsafe {
+            set_context(name.as_ptr(), 1, address, end);
+        }
+    }
+    if let Ok(mut ranges) = THUMB_RANGES.lock() {
+        ranges.push((address, end));
+    }
+}
+
 fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     let key = format!("{}#{}", ctx.path, ctx.revision());
     let mut loaded = LOADED.lock().ok()?;
@@ -243,12 +291,15 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     // is open and before anything is decompiled.
     if let Some(set_context) = be.context {
         if let Ok(name) = CString::new("TMode") {
-            for (lo, hi) in thumb_ranges {
+            for &(lo, hi) in &thumb_ranges {
                 unsafe {
                     set_context(name.as_ptr(), 1, lo, hi);
                 }
             }
         }
+    }
+    if let Ok(mut ranges) = THUMB_RANGES.lock() {
+        *ranges = thumb_ranges;
     }
     *loaded = Some(key);
     seed_import_signatures(ctx, be);
