@@ -68,6 +68,14 @@ a device yet.
   `JNI.decompileStructured`). The adapter now catches everything and reports
   `ghidra_open` failure, after which the Rust side falls back to the in-house
   engine.
+- `ghidra_open` builds a **fresh `Engine` per image**: `Engine::load` keeps the
+  first image it was given, so opening a second file in the same process used to
+  decompile its addresses against the first file's bytes ("WARNING: Control flow
+  encountered bad instruction data"). Regress with a two-image driver:
+  decompile file A, then file B, and check neither output contains
+  `halt_baddata`.
+- Output containing `halt_baddata` counts as a backend refusal in `ghidra.rs`, so
+  the app shows the in-house text instead of a one-line stub.
 
 ## Not done
 

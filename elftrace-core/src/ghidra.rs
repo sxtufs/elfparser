@@ -111,6 +111,11 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     {
         return None;
     }
+    // The backend answered, but with an address it could not decode (an address
+    // outside the image, or a stub). That is not better than the in-house text.
+    if text.contains("halt_baddata") {
+        return None;
+    }
     Some(text)
 }
 

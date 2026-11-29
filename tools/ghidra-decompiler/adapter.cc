@@ -88,6 +88,11 @@ extern "C" int ghidra_open(const char *home, const char *xmlpath) {
       started = true;
     }
     if (!engine) engine = new Engine();
+    // Engine::load never replaces the image it already holds, so a second file
+    // would be decompiled against the first one's bytes (the "bad instruction
+    // data" output). Start from a fresh engine per image instead.
+    delete engine;
+    engine = new Engine();
     return engine->load(xmlpath) ? 0 : -1;
   } catch (...) {
     startFailed = true;
