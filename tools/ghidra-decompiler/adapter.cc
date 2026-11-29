@@ -30,6 +30,11 @@ public:
       if (capa == (ArchitectureCapability *)0) return false;
       conf = capa->buildArchitecture(xmlpath, "default", &log);
       conf->init(store);
+      // libdecomp aborts a function after four undecodable bytes. Real ARM/Thumb
+      // code carries literal pools and straddling data, so the flow hits bad
+      // bytes and the whole listing is lost. Raise the limit so Ghidra emits an
+      // artificial halt there instead and the decoded body survives.
+      conf->max_baddata = 2000;
       if (capa->getName() == "xml") conf->readLoaderSymbols();
       return true;
     } catch (std::exception &e) {

@@ -91,8 +91,18 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   encountered bad instruction data"). Regress with a two-image driver:
   decompile file A, then file B, and check neither output contains
   `halt_baddata`.
-- Output containing `halt_baddata` counts as a backend refusal in `ghidra.rs`, so
-  the app shows the in-house text instead of a one-line stub.
+- `ghidra.rs` keeps a listing that carries `halt_baddata` as long as it has a
+  body; only a bare stub (`halt_baddata` and nothing else) counts as a backend
+  refusal and falls back to the in-house text. Discarding every baddata listing
+  was what made `libdiscord.so` decompile through the in-house engine on most
+  calls, though Ghidra had returned the body.
+- libdecomp aborts a function after four undecodable bytes (`max_baddata` in
+  `Architecture`, default 4). Thumb literal pools and straddling data trip that
+  on real Android binaries, and the whole listing is replaced by
+  `error: Bad instruction count exceeded`. `Engine::load` sets `max_baddata` to
+  2000, so the bad byte becomes an artificial halt and the decoded body
+  survives. On `libdiscord.so`, 40 sampled exports went from 22 to 40 through
+  the backend.
 - The image XML names every direct call target (`ghidra.rs::build_xml`): the
   `bti c; b <plt>` import stubs LLD puts in `.text`, plus `sub_<addr>` for
   stripped locals. Without them Ghidra turns `bl` into a branch, prints
@@ -139,7 +149,9 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   carry it. Ranges come from bit 0 of each function symbol's `st_value`, and for
   a stripped image from a walk that follows `bl` (same mode) and `blx` (other
   mode) out of every known entry. Setting a range costs one map insert, so the
-  whole image is covered before the first decompile.
+  whole image is covered before the first decompile. A range runs to the next
+  entry, never to `st_size`: the size cuts shared epilogues and tail branches
+  into the other mode, and the listing then stops at `halt_baddata`.
 - A Thumb pointer carries bit 0, so `ghidra::decompile` masks it and treats the
   bit as the mode. Without that, the address names the halfword after the
   function, ARM code that decodes to `halt_unimplemented`, and the caller fell

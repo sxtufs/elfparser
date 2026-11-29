@@ -226,12 +226,32 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     {
         return None;
     }
-    // The backend answered, but with an address it could not decode (an address
-    // outside the image, or a stub). That is not better than the in-house text.
-    if text.contains("halt_baddata") {
+    // The backend answered, but with an address it could not decode (a stub, an
+    // address outside the image, code in the other instruction mode). A body
+    // that decoded and only met bad data in a dead tail is the opposite: far
+    // better than the in-house text, and the warning stays visible in it.
+    if text.contains("halt_baddata") && !has_body(&text) {
         return None;
     }
     Some(text)
+}
+
+/// True when the listing holds a statement beyond the signature, the locals,
+/// the braces, comments and a `halt_*()` call — i.e. the decompiler actually
+/// decoded the function.
+fn has_body(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        !line.is_empty()
+            && !line.starts_with("/*")
+            && !line.starts_with("//")
+            && line != "{"
+            && line != "}"
+            && !line.starts_with("halt_")
+            // skip the signature: a `)` that is not a call's `);`
+            && (!line.ends_with(')') || line.ends_with(");"))
+            // skip a local declaration: a statement with no call in it
+            && (!line.ends_with(';') || line.contains('('))
+    })
 }
 
 /// Give one address a Thumb range on demand. The image's own walk covers every
@@ -696,13 +716,11 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
             continue;
         }
         // Bound the range at the next entry so Thumb mode never leaks into a
-        // following ARM function, and at the symbol's size when it is known.
+        // following ARM function. `st_size` is not used as the bound: Ghidra
+        // follows a tail branch or a shared epilogue past it, and stopping at
+        // the size cuts that code into the default mode, which is the classic
+        // "bad instruction data" listing.
         let mut end = all.get(i + 1).map(|(a, _)| *a).unwrap_or(*start + 4);
-        if let Some(size) = sizes.get(start) {
-            if *size > 0 && start + size < end {
-                end = start + size;
-            }
-        }
         if end <= *start {
             end = *start + 4;
         }
