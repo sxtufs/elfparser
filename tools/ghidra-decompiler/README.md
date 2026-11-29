@@ -98,6 +98,12 @@ a device yet.
   `int4 JNI_OnLoad(void *p1,void *p2)`. Signatures must be applied inside
   `Engine::decompile`, after `addFunction`: `Scope::addFunction` builds a fresh
   `Funcdata`, so a prototype set on an earlier one is discarded.
+- Signatures whose shape a contract fixes are also seeded before any decompile:
+  `ghidra.rs` sends the JNI entry points and a short libc/bionic table for the
+  image's PLT stubs (`signal`, `prctl`, `memcpy`, `mmap`, `pthread_*`, …), so a
+  caller's body stops inventing arguments (`signal(8,(void *)0x1)` instead of
+  `signal(8,1)`). Variadic imports are left alone, and a `Java_*` method keeps
+  its derived prototype: its arity lives in the dex, not the `.so`.
 - libdecomp throws `LowlevelError`, which does **not** derive from
   `std::exception`: catching only `std::exception` turns every real refusal
   into an empty message ("error: decompiler threw"). Catch both.

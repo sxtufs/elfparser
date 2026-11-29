@@ -46,6 +46,63 @@ fn known_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
     match name {
         "JNI_OnLoad" => Some((1, ON_LOAD)),
         "JNI_OnUnload" => Some((0, ON_LOAD)),
+        _ => libc_signature(name),
+    }
+}
+
+/// Imported libc / bionic calls whose argument counts are fixed by their
+/// contract. Without these a caller's listing invents arguments — `signal(8,1)`
+/// instead of `signal(8,(void *)0x1)` — because the image carries no prototypes
+/// for the PLT stubs. Variadic functions (`__android_log_print`, `snprintf`,
+/// `execl`) are deliberately absent: locking them to a fixed arity hides real
+/// arguments.
+fn libc_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
+    const NONE: &[c_int] = &[];
+    const PTR1: &[c_int] = &[0];
+    const PTR2: &[c_int] = &[0, 0];
+    const PTR_INT: &[c_int] = &[0, 1];
+    const PTR_LEN: &[c_int] = &[0, 2];
+    const PTR_PTR_LEN: &[c_int] = &[0, 0, 2];
+    const PTR_LEN_INT: &[c_int] = &[0, 2, 1];
+    const BUF_LEN: &[c_int] = &[1, 0, 2];
+    const PRCTL: &[c_int] = &[1, 2, 2, 2, 2];
+    const MMAP: &[c_int] = &[0, 2, 1, 1, 1, 2];
+    const QSORT: &[c_int] = &[0, 2, 2, 0];
+    match name {
+        "signal" => Some((0, &[1, 0])),
+        "prctl" => Some((1, PRCTL)),
+        "malloc" => Some((0, &[2])),
+        "calloc" => Some((0, &[2, 2])),
+        "realloc" => Some((0, PTR_LEN)),
+        "free" | "__cxa_finalize" => Some((0, PTR1)),
+        "__stack_chk_fail" | "abort" => Some((0, NONE)),
+        "memcpy" | "memmove" => Some((0, PTR_PTR_LEN)),
+        "memset" => Some((0, &[0, 1, 2])),
+        "memcmp" => Some((1, PTR_PTR_LEN)),
+        "strlen" => Some((2, PTR1)),
+        "strcmp" => Some((1, PTR2)),
+        "strncmp" => Some((1, PTR_PTR_LEN)),
+        "strdup" => Some((0, PTR1)),
+        "mmap" => Some((0, MMAP)),
+        "munmap" => Some((1, PTR_LEN)),
+        "mprotect" => Some((1, PTR_LEN_INT)),
+        "open" => Some((1, &[0, 1, 1])),
+        "close" => Some((1, &[1])),
+        "read" | "write" => Some((2, BUF_LEN)),
+        "lseek" => Some((2, &[1, 2, 1])),
+        "pthread_create" => Some((1, &[0, 0, 0, 0])),
+        "pthread_join" => Some((1, &[2, 0])),
+        "pthread_mutex_lock" | "pthread_mutex_unlock" => Some((1, PTR1)),
+        "pthread_mutex_init" => Some((1, PTR2)),
+        "dlopen" => Some((0, PTR_INT)),
+        "dlsym" => Some((0, PTR2)),
+        "dlclose" => Some((1, PTR1)),
+        "dlerror" => Some((0, NONE)),
+        "getenv" => Some((0, PTR1)),
+        "atoi" | "usleep" | "sleep" => Some((1, PTR1)),
+        "nanosleep" => Some((1, PTR2)),
+        "clock_gettime" => Some((1, PTR_INT)),
+        "qsort" => Some((0, QSORT)),
         _ => None,
     }
 }
@@ -167,7 +224,25 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
         return None;
     }
     *loaded = Some(key);
+    seed_import_signatures(ctx, be);
     Some(())
+}
+
+/// Lock the known libc prototypes onto the image's import stubs, so a caller's
+/// body is decompiled against the real arity instead of a derived one.
+fn seed_import_signatures(ctx: &ElfContext, be: &Backend) {
+    let Some(sig) = be.signature else { return };
+    for (_, name) in ctx.plt_stubs() {
+        let Some((ret, kinds)) = libc_signature(name) else {
+            continue;
+        };
+        let Ok(c_name) = CString::new(name) else {
+            continue;
+        };
+        unsafe {
+            sig(c_name.as_ptr(), ret, kinds.as_ptr(), kinds.len() as c_int);
+        }
+    }
 }
 
 fn cache_dir() -> Option<PathBuf> {

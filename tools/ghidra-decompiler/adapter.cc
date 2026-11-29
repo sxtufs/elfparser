@@ -42,26 +42,36 @@ public:
   // The loader carries no datatypes, so a signature the caller knows can only
   // arrive as kinds, never as a C declaration: parsing C needs a populated
   // type factory an XML image does not have. Kinds are 0 = void *, 1 = int
-  // (4 bytes), 2 = long (8 bytes). Signatures are kept and applied to the
-  // Funcdata the decompile itself creates, because addFunction rebuilds that
-  // object and would drop a prototype set earlier.
+  // (4 bytes), 2 = long (8 bytes). A signature is applied twice: by name when
+  // it arrives, so calls that resolve the callee early already see it, and
+  // again on the Funcdata the decompile creates, because addFunction rebuilds
+  // that object and would drop a prototype set earlier.
   void setSignature(const std::string &name, int ret, const std::vector<int> &kinds) {
     signatures[name] = std::make_pair(ret, kinds);
+    if (!conf) return;
+    try {
+      PrototypePieces pieces;
+      buildPieces(name, ret, kinds, pieces);
+      conf->setPrototype(pieces);
+    } catch (LowlevelError &e) {
+      // Import absent from this image: the decompile path still applies it.
+      (void)e;
+    } catch (std::exception &e) {
+      (void)e;
+    }
   }
 
-  bool applySignature(Funcdata *fd, const std::string &name) {
-    std::map<std::string, std::pair<int, std::vector<int> > >::iterator it = signatures.find(name);
-    if (it == signatures.end()) return false;
+  void buildPieces(const std::string &name, int ret, const std::vector<int> &kinds,
+                   PrototypePieces &pieces) {
     TypeFactory *types = conf->types;
-    PrototypePieces pieces;
+    pieces.name = name;
     pieces.model = conf->defaultfp;
     pieces.firstVarArgSlot = -1;
-    switch (it->second.first) {
+    switch (ret) {
     case 1: pieces.outtype = types->getBase(4, TYPE_INT); break;
     case 2: pieces.outtype = types->getBase(8, TYPE_INT); break;
     default: pieces.outtype = types->getTypeVoid(); break;
     }
-    const std::vector<int> &kinds = it->second.second;
     for (size_t i = 0; i < kinds.size(); ++i) {
       Datatype *t;
       switch (kinds[i]) {
@@ -72,6 +82,13 @@ public:
       pieces.intypes.push_back(t);
       pieces.innames.push_back("p" + std::to_string(i + 1));
     }
+  }
+
+  bool applySignature(Funcdata *fd, const std::string &name) {
+    std::map<std::string, std::pair<int, std::vector<int> > >::iterator it = signatures.find(name);
+    if (it == signatures.end()) return false;
+    PrototypePieces pieces;
+    buildPieces(name, it->second.first, it->second.second, pieces);
     fd->getFuncProto().setPieces(pieces);
     return true;
   }
