@@ -124,20 +124,25 @@ public:
   void buildPieces(const std::string &name, int ret, const std::vector<int> &kinds,
                    PrototypePieces &pieces) {
     TypeFactory *types = conf->types;
+    // Pointer and `long` widths belong to the image's architecture, not the
+    // host: an 8-byte void * on a 32-bit ARM image makes every argument a
+    // 64-bit value (CONCAT44, `>> 0x20`, unaff registers) and the body unreadable.
+    int4 psz = types->getSizeOfPointer();
+    if (psz != 4 && psz != 8) psz = 8;
     pieces.name = name;
     pieces.model = conf->defaultfp;
     pieces.firstVarArgSlot = -1;
     switch (ret) {
     case 1: pieces.outtype = types->getBase(4, TYPE_INT); break;
-    case 2: pieces.outtype = types->getBase(8, TYPE_INT); break;
+    case 2: pieces.outtype = types->getBase(psz, TYPE_INT); break;
     default: pieces.outtype = types->getTypeVoid(); break;
     }
     for (size_t i = 0; i < kinds.size(); ++i) {
       Datatype *t;
       switch (kinds[i]) {
       case 1: t = types->getBase(4, TYPE_INT); break;
-      case 2: t = types->getBase(8, TYPE_INT); break;
-      default: t = types->getTypePointer(8, types->getTypeVoid(), 8); break;
+      case 2: t = types->getBase(psz, TYPE_INT); break;
+      default: t = types->getTypePointer(psz, types->getTypeVoid(), psz); break;
       }
       pieces.intypes.push_back(t);
       pieces.innames.push_back("p" + std::to_string(i + 1));
