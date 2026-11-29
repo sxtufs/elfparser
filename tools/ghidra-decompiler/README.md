@@ -4,8 +4,11 @@ Proves that Ghidra's decompiler (`libdecomp` + Sleigh, Apache-2.0) can decompile
 an AArch64 `.so` from a plain `<binaryimage>` XML, in-process, and cross-build
 for Android arm64.
 
-Status: host path verified end to end; arm64 `.so` links but has not been run on
-a device. Nothing in the app or `elftrace-core` uses this yet.
+Status: the host path is verified end to end, `elftrace-core/src/ghidra.rs`
+routes decompilation through the library when it is present, and the arm64
+build ships in the APK (`app/src/main/jniLibs/arm64-v8a/libnative_rt.so`) with
+its processor spec under `app/src/main/assets/sleigh/`. It has not been run on
+a device yet.
 
 ## Layout
 
@@ -42,11 +45,26 @@ a device. Nothing in the app or `elftrace-core` uses this yet.
 - `libpowerampcore.so` (4.6 MB, 17 exported functions): 5.76 ms/function,
   one-time XML load ~0.5 s. The same 17 functions in our own engine average
   ~2.3 ms, but leak raw registers and `goto`s.
-- arm64 `libdecomp.a` PIC build ~12 MB; linked `libnative_rt.so` (neutral shipped name, no "ghidra" in the filename)
-  6.3 MB unstripped, plus `AARCH64.sla` 474 KB.
+- arm64 `libdecomp.a` PIC build ~12 MB; linked `libnative_rt.so` (neutral shipped
+  name, no "ghidra" in the filename) 11.5 MB with static libc++, **5.7 MB
+  stripped** — that stripped binary is what `jniLibs` holds.
+
+## Shipping in the APK
+
+- `libnative_rt.so` is linked with `-static-libstdc++`: the app ships only
+  `libelftrace.so` and this library, so nothing would provide `libc++_shared.so`.
+- The backend needs four files in its spec directory, not just the `.sla`:
+  `AARCH64.sla`, `AARCH64.ldefs`, `AARCH64.cspec`, `AARCH64.pspec`. With only
+  the `.sla` present, `ghidra_open` throws and the process aborts.
+- `MainActivity.installDecompilerBackend()` unpacks the assets copy to
+  `filesDir/sleigh` and calls `JNIBridge.setBackendDirs(...)`; the Rust side
+  (`ghidra::set_paths`) prefers those paths over `ELFTRACE_SLEIGH_HOME` /
+  `ELFTRACE_CACHE_DIR`, which stay in use for host builds and tests.
+- CI cannot rebuild the library (it needs `libdecomp.a` from the cross-built
+  sleigh tree), so the binary is committed with a `.gitignore` exception.
 
 ## Not done
 
 - Running the arm64 `.so` on a device/emulator (no GPU and no device here).
-- Rust-side XML generation, `dlopen` bridge, asset delivery of the `.sla`,
-  swapping the single decompiler call site, removing our lifter/codegen.
+- Removing the in-house lifter/codegen once the on-device output is compared
+  against it; it is still the fallback when the library is absent.

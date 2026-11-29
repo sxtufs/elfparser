@@ -22,10 +22,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.ui.screens.*
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        installDecompilerBackend()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
 
@@ -180,6 +183,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * The native decompiler backend needs two directories that only the app can
+     * name: the processor spec (shipped as an asset, unpacked once) and a
+     * writable scratch dir for the image it decompiles. Rust reads neither from
+     * the environment on Android, so they are handed over here.
+     */
+    private fun installDecompilerBackend() {
+        Thread {
+            val specDir = java.io.File(filesDir, "sleigh")
+            val spec = java.io.File(specDir, "AARCH64.sla")
+            if (!spec.exists()) {
+                runCatching {
+                    specDir.mkdirs()
+                    assets.open("sleigh/AARCH64.sla").use { input ->
+                        spec.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            JNIBridge.setBackendDirs(
+                if (spec.exists()) specDir.absolutePath else null,
+                cacheDir.absolutePath
+            )
+        }.start()
     }
 }
 

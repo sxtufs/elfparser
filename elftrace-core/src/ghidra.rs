@@ -11,6 +11,10 @@
 //! - `ELFTRACE_SLEIGH_HOME` — directory holding `AARCH64.sla` (required).
 //! - `ELFTRACE_CACHE_DIR` — writable directory for the generated XML
 //!   (defaults to the process temp dir).
+//!
+//! Android cannot set either variable before the process starts, so the app
+//! hands the same two directories in through [`set_paths`]; those win over the
+//! environment, which stays in use for host builds and tests.
 
 use crate::elf_parser::ElfContext;
 use std::ffi::{CStr, CString};
@@ -36,6 +40,30 @@ unsafe impl Sync for Backend {}
 
 static BACKEND: OnceLock<Option<Backend>> = OnceLock::new();
 static LOADED: Mutex<Option<String>> = Mutex::new(None);
+
+/// `(sleigh home, cache dir)` supplied by the app over JNI.
+static PATHS: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
+
+/// Point the backend at the directories the app owns. Called once at startup on
+/// Android, where neither environment variable can be set beforehand.
+pub fn set_paths(sleigh_home: Option<String>, cache_dir: Option<String>) {
+    if let Ok(mut paths) = PATHS.lock() {
+        *paths = (sleigh_home, cache_dir);
+    }
+}
+
+fn sleigh_home() -> Option<String> {
+    if let Ok(paths) = PATHS.lock() {
+        if let Some(home) = paths.0.clone() {
+            return Some(home);
+        }
+    }
+    std::env::var("ELFTRACE_SLEIGH_HOME").ok()
+}
+
+fn path_cache_dir() -> Option<String> {
+    PATHS.lock().ok().and_then(|p| p.1.clone())
+}
 
 fn backend() -> Option<&'static Backend> {
     BACKEND
@@ -67,7 +95,7 @@ pub fn available() -> bool {
 /// the backend refused" and the caller should fall back to the in-house engine.
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     let be = backend()?;
-    let home = std::env::var("ELFTRACE_SLEIGH_HOME").ok()?;
+    let home = sleigh_home()?;
     ensure_loaded(ctx, be, &home)?;
     let c_name = CString::new(name).ok()?;
     let text = unsafe {
@@ -107,8 +135,8 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    let dir = match std::env::var("ELFTRACE_CACHE_DIR") {
-        Ok(d) if !d.is_empty() => PathBuf::from(d),
+    let dir = match path_cache_dir().or_else(|| std::env::var("ELFTRACE_CACHE_DIR").ok()) {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => std::env::temp_dir(),
     };
     std::fs::create_dir_all(&dir).ok()?;
@@ -171,4 +199,24 @@ fn escape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Both assertions live in one test: the paths are process-global, so two
+    // tests would race each other's `set_paths`.
+    #[test]
+    fn app_paths_win_and_unset_paths_fall_back_to_the_temp_dir() {
+        set_paths(
+            Some("/data/app/sleigh".to_string()),
+            Some("/data/app/cache".to_string()),
+        );
+        assert_eq!(sleigh_home().as_deref(), Some("/data/app/sleigh"));
+        assert_eq!(path_cache_dir().as_deref(), Some("/data/app/cache"));
+
+        set_paths(None, None);
+        assert_eq!(cache_dir(), Some(std::env::temp_dir()));
+    }
 }

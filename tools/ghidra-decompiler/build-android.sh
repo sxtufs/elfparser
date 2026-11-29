@@ -10,7 +10,11 @@ CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clan
 
 # The archive must have been configured with CMAKE_POSITION_INDEPENDENT_CODE=ON.
 "$CXX" -std=c++11 -O2 -fPIC -I"$D" -I"$SLEIGH_BUILD/include" -c adapter.cc -o adapter_arm64.o
+# Static libc++: the app ships only libelftrace.so and this library, so a
+# libc++_shared.so dependency would be satisfied by nothing at dlopen time.
 "$CXX" -shared -O2 -fPIC adapter_arm64.o \
   -Wl,--whole-archive "$SLEIGH_BUILD/libdecomp.a" -Wl,--no-whole-archive \
-  -Wl,-z,max-page-size=16384 -lz -o libnative_rt.so
+  -Wl,-z,max-page-size=16384 -static-libstdc++ -lz -o libnative_rt.so
+# The archive carries its debug info; un-stripped this is 11.5 MB.
+"$(dirname "$CXX")/llvm-strip" --strip-unneeded libnative_rt.so
 echo "built $PWD/libnative_rt.so"

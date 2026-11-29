@@ -436,6 +436,30 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpImportDir0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setBackendDirs0(
+    mut env: JNIEnv,
+    _class: JClass,
+    sleigh_home: JString,
+    cache_dir: JString,
+) {
+    let home = if sleigh_home.is_null() {
+        None
+    } else {
+        env.get_string(&sleigh_home)
+            .ok()
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    let cache = if cache_dir.is_null() {
+        None
+    } else {
+        env.get_string(&cache_dir)
+            .ok()
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    crate::ghidra::set_paths(home, cache);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_save0(
     mut env: JNIEnv,
     _class: JClass,
