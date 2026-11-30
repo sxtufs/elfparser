@@ -227,6 +227,26 @@ pub fn available() -> bool {
 /// for a Thumb pointer the walk never reached can still get a range.
 static THUMB_RANGES: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 
+/// True when the 16 bytes at `address` are the Thumb import veneer the linker
+/// emits for out-of-range `bl` to the PLT (`movw/movt r12; add r12,pc; bx r12`),
+/// so a refusal there means "trampoline, no body", not "bad code".
+fn is_thumb_veneer(ctx: &ElfContext, address: u64) -> bool {
+    let Some(word) = ctx.raw.get(address as usize..address as usize + 16) else {
+        return false;
+    };
+    let w: Vec<u32> = word
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let (w0, w1, w2) = (w[0], w[1], w[2]);
+    (w0 & 0x0000_FFF0) == 0x0000_F240
+        && (w0 >> 24) & 0xF == 0xC
+        && (w1 & 0x0000_FFF0) == 0x0000_F2C0
+        && (w1 >> 24) & 0xF == 0xC
+        && (w2 & 0xFFFF) == 0x44FC
+        && (w2 >> 16) == 0x4760
+}
+
 /// Serialises every call into the backend: one `Engine`, one image, and no
 /// thread safety inside libdecomp.
 static DECOMP_LOCK: Mutex<()> = Mutex::new(());
@@ -269,8 +289,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         libc::free(ptr as *mut libc::c_void);
         s
     };
-    if text.trim_start().starts_with("/* error") || text.trim_start().starts_with("/* load failed")
-    {
+    if text.trim_start().starts_with("/* error") || text.trim_start().starts_with("/* load failed") {
         return None;
     }
     // The backend answered, but with an address it could not decode (a stub, an
@@ -278,6 +297,64 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // that decoded and only met bad data in a dead tail is the opposite: far
     // better than the in-house text, and the warning stays visible in it.
     if text.contains("halt_baddata") && !has_body(&text) {
+        // An ARM32 export can sit on a Thumb import veneer: .dynsym names the
+        // trampoline, and the function the name really points at lives at a
+        // sibling address. Follow that shared name once before giving up.
+        if arm32 && is_thumb_veneer(ctx, address) {
+            let here = &ctx.syms_map[&address];
+            let sibling = ctx
+                .syms_map
+                .values()
+                .find(|s| s.sym == here.sym && s.value != address && s.value != 0)
+                .map(|s| s.value);
+            if let Some(real) = sibling {
+                if let Ok(c_real) = CString::new(
+                    ctx.syms_map
+                        .get(&real)
+                        .map(|s| s.sym.as_str())
+                        .unwrap_or(""),
+                ) {
+                    let ptr = unsafe { (be.decompile)(real, c_real.as_ptr()) };
+                    if !ptr.is_null() {
+                        let retry = unsafe {
+                            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                            libc::free(ptr as *mut libc::c_void);
+                            s
+                        };
+                        if has_body(&retry)
+                            && !(retry.trim_start().starts_with("/* error")
+                                || retry.trim_start().starts_with("/* load failed"))
+                        {
+                            return Some(retry);
+                        }
+                    }
+                }
+            }
+        }
+        // An even ARM32 address that refuses as ARM is usually a Thumb function
+        // the image walk never reached, so no TMode range covers it. Retry once
+        // as Thumb before giving the address to the in-house engine.
+        if arm32 && !thumb_pointer {
+            mark_thumb(ctx, be, address);
+            if let Ok(ranges) = THUMB_RANGES.lock() {
+                if ranges.iter().any(|(lo, hi)| address >= *lo && address < *hi) {
+                    let ptr = unsafe { (be.decompile)(address, c_name.as_ptr()) };
+                    if !ptr.is_null() {
+                        let retry = unsafe {
+                            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                            libc::free(ptr as *mut libc::c_void);
+                            s
+                        };
+                        if !(retry.trim_start().starts_with("/* error")
+                            || retry.trim_start().starts_with("/* load failed"))
+                            && has_body(&retry)
+                        {
+                            return Some(retry);
+                        }
+                    }
+                }
+            }
+        }
         return None;
     }
     Some(text)
@@ -376,12 +453,25 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
 /// Lock the known libc prototypes onto the image's import stubs, so a caller's
 /// body is decompiled against the real arity instead of a derived one.
 fn seed_import_signatures(ctx: &ElfContext, be: &Backend) {
+    use object::Object;
     let Some(sig) = be.signature else { return };
-    for (_, name) in ctx.plt_stubs() {
+    let mut names: Vec<String> = ctx.plt_stubs().map(|(_, n)| n.to_string()).collect();
+    // x86 stubs live in `.plt`/`.plt.sec` with no symbol table entry, so the
+    // context's relocation scan does not decode them; they only come from the
+    // byte-pattern scan `build_image` also uses.
+    if let Ok(obj) = object::File::parse(&*ctx.raw) {
+        if matches!(
+            obj.architecture(),
+            object::Architecture::X86_64 | object::Architecture::I386
+        ) {
+            names.extend(x86_plt_stubs(&obj).into_iter().map(|(_, n)| n));
+        }
+    }
+    for name in &names {
         let Some((ret, kinds)) = libc_signature(name) else {
             continue;
         };
-        let Ok(c_name) = CString::new(name) else {
+        let Ok(c_name) = CString::new(name.as_str()) else {
             continue;
         };
         unsafe {
