@@ -11,7 +11,8 @@
             manualindexfile="../manuals/x86.idx"
             id="x86:LE:32:default">
     <description>Intel/AMD 32-bit x86</description>
-    <compiler name="default" spec="x86win.cspec" id="default"/>
+    <compiler name="gcc" spec="x86gcc.cspec" id="gcc"/>
+    <compiler name="default" spec="x86gcc.cspec" id="default"/>
     <external_name tool="gnu" name="i386:intel"/>
     <external_name tool="IDA-PRO" name="metapc"/>
   </language>
@@ -25,7 +26,9 @@
             manualindexfile="../manuals/x86.idx"
             id="x86:LE:64:default">
     <description>Intel/AMD 64-bit x86</description>
-    <compiler name="default" spec="x86-64-win.cspec" id="default"/>
+    <compiler name="gcc" spec="x86-64-gcc.cspec" id="gcc"/>
+    <compiler name="windows" spec="x86-64-win.cspec" id="windows"/>
+    <compiler name="default" spec="x86-64-gcc.cspec" id="default"/>
     <external_name tool="gnu" name="i386:x86-64:intel"/>
     <external_name tool="IDA-PRO" name="metapc"/>
   </language>
