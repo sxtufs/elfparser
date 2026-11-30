@@ -648,7 +648,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 val cleanHex = searchQuery.trim().removePrefix("0x").removePrefix("0X")
                 info.syms.filter { sym ->
                     val matchesTab = when (symFilter) {
-                        "funcs" -> sym.value != 0L
+                        "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
                         "jni" -> sym.isJni
                         else -> true
                     }

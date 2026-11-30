@@ -46,7 +46,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
 
     val functions = remember(info, filter) {
         val all = info?.syms.orEmpty()
-            .filter { it.value != 0L }
+            .filter { it.value != 0L && info!!.isExecutable(it.value) }
             .distinctBy { it.value }
             .sortedBy { it.value }
         if (filter.isBlank()) all

@@ -30,7 +30,15 @@ data class ElfInfo(
     val syms: List<SymsDTO> = emptyList(),
     val segments: List<ElfSegmentDTO> = emptyList(),
     val sections: List<ElfSectionDTO> = emptyList()
-)
+) {
+    /** Address inside a section the loader may execute (flags carry `X`). When
+     *  the image carries no executable section flags to judge by, treat every
+     *  address as a candidate rather than emptying the list. */
+    fun isExecutable(address: Long): Boolean {
+        val exec = sections.filter { it.flags.contains('X') }
+        return exec.isEmpty() || exec.any { address >= it.vaddr && address < it.vaddr + it.size }
+    }
+}
 
 data class SymsDTO(
     val sym: String = "",

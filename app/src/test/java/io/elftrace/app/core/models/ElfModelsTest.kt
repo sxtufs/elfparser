@@ -36,6 +36,27 @@ class ElfModelsTest {
         assertFalse(SymsDTO(sym = "pthread_create").isJni)
     }
 
+    // --- ElfInfo.isExecutable --------------------------------------------
+
+    @Test
+    fun `isExecutable admits code sections and rejects data sections`() {
+        val info = ElfInfo(
+            sections = listOf(
+                ElfSectionDTO(name = ".text", flags = "AX", vaddr = 0x1000, size = 0x200),
+                ElfSectionDTO(name = ".rodata", flags = "A-", vaddr = 0x2000, size = 0x100)
+            )
+        )
+        assertTrue(info.isExecutable(0x1000))
+        assertTrue(info.isExecutable(0x11ff))
+        assertFalse(info.isExecutable(0x1200))
+        assertFalse(info.isExecutable(0x2000))
+    }
+
+    @Test
+    fun `isExecutable keeps every candidate when no section flags are known`() {
+        assertTrue(ElfInfo().isExecutable(0x1234))
+    }
+
     // --- Instruction.bytesHex -------------------------------------------
 
     @Test
