@@ -2097,3 +2097,53 @@ fn test_same_path_switches_image() {
     }
     assert!(compared > 0, "no second-image address decompiled directly");
 }
+
+/// Opening several libraries in a row through the one cache path must leave the
+/// bridge on the last image each time, including returning to an earlier file.
+#[test]
+fn test_many_opens_through_one_path() {
+    let files = [
+        "tests/fixtures/arm32_sample.so",
+        "tests/fixtures/x86_sample.so",
+        "tests/fixtures/arm32_stripped.so",
+        "tests/fixtures/x86_sample32.so",
+        "tests/fixtures/emu_sample.so",
+        "tests/fixtures/arm32_sample.so",
+    ];
+    if !elftrace::ghidra::available() || files.iter().any(|f| !std::path::Path::new(f).exists()) {
+        eprintln!("SKIP: fixtures or native backend unavailable");
+        return;
+    }
+    let shared = std::env::temp_dir().join("elftrace_shared_many.so");
+    // Pass 1: the addresses that decompile when the file is opened alone.
+    // (Bodies are not compared verbatim: Ghidra names a call's target lazily,
+    // so the same function can render a stub name on one pass and the resolved
+    // import on the next. Whether the image itself is right is what matters.)
+    let mut expected: Vec<(usize, Vec<u64>)> = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let direct = ElfContext::open(f).unwrap();
+        let addrs: Vec<u64> = direct
+            .syms_map
+            .values()
+            .filter(|s| s.size > 0)
+            .map(|s| s.value)
+            .take(8)
+            .filter(|&ad| elftrace::ghidra::decompile(&direct, ad, "probe").is_some())
+            .collect();
+        expected.push((i, addrs));
+    }
+    // Pass 2: the same addresses through the single cache path, in order.
+    for (i, f) in files.iter().enumerate() {
+        std::fs::copy(f, &shared).unwrap();
+        let reused = ElfContext::open(shared.to_str().unwrap()).unwrap();
+        let addrs = &expected[i].1;
+        assert!(!addrs.is_empty(), "{f} produced no comparable body");
+        for &ad in addrs {
+            assert!(
+                elftrace::ghidra::decompile(&reused, ad, "probe").is_some(),
+                "{f}: 0x{ad:x} decompiles alone but fell back after the images opened before it"
+            );
+        }
+    }
+    let _ = std::fs::remove_file(&shared);
+}
