@@ -592,6 +592,9 @@ impl ElfContext {
                 // Decode .plt stubs for AArch64 and ARM32 to map each GOT slot (r_offset)
                 // to its exact PLT stub address.
                 let mut got_to_stub: HashMap<u64, u64> = HashMap::new();
+                // Thumb veneers that branch to an ARM PLT stub; named after the
+                // stub once the relocations give the stubs their import names.
+                let mut thumb_thunks: Vec<(u64, u64)> = Vec::new();
                 if e_machine == 183 {
                     for &(region_va, plt_bytes) in &plt_regions {
                         let mut off = 0usize;
@@ -642,7 +645,16 @@ impl ElfContext {
                         }
                     }
                 } else if e_machine == 40 {
-                    for &(region_va, plt_bytes) in &plt_regions {
+                    // Thumb veneers live in .text, not .plt, so scan both.
+                    let text_section = obj_file.section_by_name(".text");
+                    let mut scan: Vec<(u64, &[u8])> =
+                        plt_regions.iter().map(|&(a, b)| (a, b)).collect();
+                    if let Some(text) = text_section {
+                        if let Ok(bytes) = text.data() {
+                            scan.push((text.address(), bytes));
+                        }
+                    }
+                    for &(region_va, plt_bytes) in &scan {
                         let mut off = 0usize;
                         while off + 12 <= plt_bytes.len() {
                             let w0 =
@@ -665,8 +677,34 @@ impl ElfContext {
                                     .wrapping_add(imm1)
                                     .wrapping_add(imm2);
                                 got_to_stub.entry(got_addr).or_insert(pc);
+                            } else if (w0 & 0x0000_FFF0) == 0x0000_F240
+                                && (w0 >> 24) & 0xF == 0xC
+                                && (w1 >> 24) & 0xF == 0xC
+                                && (w2 & 0xFFFF) == 0x44FC
+                                && (w2 >> 16) == 0x4760
+                            {
+                                // Thumb long thunk: movw r12,#lo; movt r12,#hi;
+                                // add r12,pc; bx r12 — the veneer LLVM emits for
+                                // a Thumb call to an import. It branches to the
+                                // ARM PLT stub named for the import.
+                                let pc = region_va + off as u64;
+                                let h1 = (w0 & 0xFFFF) as u64;
+                                let h2 = (w0 >> 16) as u64;
+                                let h3 = (w1 & 0xFFFF) as u64;
+                                let h4 = (w1 >> 16) as u64;
+                                let lo = ((h1 & 0xF) << 12)
+                                    | (((h1 >> 10) & 1) << 11)
+                                    | (((h2 >> 12) & 0x7) << 8)
+                                    | (h2 & 0xFF);
+                                let hi = ((h3 & 0xF) << 12)
+                                    | (((h3 >> 10) & 1) << 11)
+                                    | (((h4 >> 12) & 0x7) << 8)
+                                    | (h4 & 0xFF);
+                                let add_pc = (pc + 12) & !3;
+                                let target = add_pc.wrapping_add(lo).wrapping_add(hi << 16);
+                                thumb_thunks.push((pc, target));
                             }
-                            off += 4;
+                            off += 2;
                         }
                     }
                 } else if e_machine == 62 {
@@ -777,6 +815,18 @@ impl ElfContext {
                                     jni_method: None,
                                     json: None,
                                 });
+                                for &(thunk, target) in &thumb_thunks {
+                                    if target != stub_addr {
+                                        continue;
+                                    }
+                                    if let Some(base) = syms_map.get(&stub_addr).cloned() {
+                                        syms_map.entry(thunk).or_insert(SymsDTO {
+                                            value: thunk,
+                                            thumb: true,
+                                            ..base
+                                        });
+                                    }
+                                }
                             }
                         }
                     }

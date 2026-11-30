@@ -6,7 +6,7 @@ use elftrace::ghidra;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 2 {
+    if args.len() < 2 || args.len() > 3 {
         eprintln!("usage: survey <file.so> [max]");
         std::process::exit(2);
     }
@@ -34,12 +34,21 @@ fn main() {
 
     let mut ghidra_ok = 0usize;
     let mut fallbacks: Vec<(u64, String)> = Vec::new();
+    let mut first_call: Option<std::time::Duration> = None;
     for s in &syms {
-        if ghidra::decompile(&ctx, s.value, &s.sym).is_none() {
-            fallbacks.push((s.value, s.sym.clone()));
-        } else {
-            ghidra_ok += 1;
+        let t0 = std::time::Instant::now();
+        let ok = ghidra::decompile(&ctx, s.value, &s.sym).is_some();
+        if first_call.is_none() {
+            first_call = Some(t0.elapsed());
         }
+        if ok {
+            ghidra_ok += 1;
+        } else {
+            fallbacks.push((s.value, s.sym.clone()));
+        }
+    }
+    if let Some(d) = first_call {
+        println!("first_call_ms={}", d.as_millis());
     }
     for (addr, name) in &fallbacks {
         eprintln!("  fallback: {:#x} {}", addr, name);
