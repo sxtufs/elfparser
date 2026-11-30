@@ -289,7 +289,8 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         libc::free(ptr as *mut libc::c_void);
         s
     };
-    if text.trim_start().starts_with("/* error") || text.trim_start().starts_with("/* load failed") {
+    if text.trim_start().starts_with("/* error") || text.trim_start().starts_with("/* load failed")
+    {
         return None;
     }
     // The backend answered, but with an address it could not decode (a stub, an
@@ -337,7 +338,10 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         if arm32 && !thumb_pointer {
             mark_thumb(ctx, be, address);
             if let Ok(ranges) = THUMB_RANGES.lock() {
-                if ranges.iter().any(|(lo, hi)| address >= *lo && address < *hi) {
+                if ranges
+                    .iter()
+                    .any(|(lo, hi)| address >= *lo && address < *hi)
+                {
                     let ptr = unsafe { (be.decompile)(address, c_name.as_ptr()) };
                     if !ptr.is_null() {
                         let retry = unsafe {
