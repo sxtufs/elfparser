@@ -419,7 +419,7 @@ fn mark_thumb(ctx: &ElfContext, be: &Backend, address: u64) {
 }
 
 fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
-    let key = format!("{}#{}", ctx.path, ctx.revision());
+    let key = format!("{}#{}#{}", ctx.path, ctx.revision(), ctx.image_id());
     let mut loaded = LOADED.lock().ok()?;
     if loaded.as_deref() == Some(key.as_str()) {
         return Some(());

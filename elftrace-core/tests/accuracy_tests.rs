@@ -2045,3 +2045,55 @@ fn test_decompiler_rejects_riscv_and_unknown_arch() {
         );
     }
 }
+
+/// The app copies every opened ELF to one fixed cache path, so two different
+/// libraries share `path` and start at revision 1. The bridge must still load
+/// the new bytes instead of decompiling them against the previous image.
+#[test]
+fn test_same_path_switches_image() {
+    let a = std::path::Path::new("tests/fixtures/arm32_sample.so");
+    let b = std::path::Path::new("tests/fixtures/x86_sample.so");
+    if !a.exists() || !b.exists() || !elftrace::ghidra::available() {
+        eprintln!("SKIP: fixtures or native backend unavailable");
+        return;
+    }
+    let shared = std::env::temp_dir().join("elftrace_shared_input.so");
+
+    std::fs::copy(a, &shared).unwrap();
+    let first = ElfContext::open(shared.to_str().unwrap()).unwrap();
+    let warm: Vec<u64> = first
+        .syms_map
+        .values()
+        .filter(|s| s.size > 0)
+        .map(|s| s.value)
+        .take(8)
+        .collect();
+    assert!(warm
+        .iter()
+        .any(|&ad| elftrace::ghidra::decompile(&first, ad, "probe").is_some()));
+
+    std::fs::copy(b, &shared).unwrap();
+    let second = ElfContext::open(shared.to_str().unwrap()).unwrap();
+    let direct = ElfContext::open(b.to_str().unwrap()).unwrap();
+    let candidates: Vec<u64> = direct
+        .syms_map
+        .values()
+        .filter(|s| s.size > 0)
+        .map(|s| s.value)
+        .take(8)
+        .collect();
+    let mut compared = 0;
+    for &ad in &candidates {
+        let reused = elftrace::ghidra::decompile(&second, ad, "probe");
+        let own = elftrace::ghidra::decompile(&direct, ad, "probe");
+        if own.is_none() {
+            continue;
+        }
+        assert_eq!(
+            reused, own,
+            "0x{ad:x} of the second image must decompile from its own bytes, not the previously loaded one"
+        );
+        compared += 1;
+    }
+    assert!(compared > 0, "no second-image address decompiled directly");
+}

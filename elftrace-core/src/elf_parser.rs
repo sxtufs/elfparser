@@ -398,6 +398,21 @@ pub struct ElfContext {
     /// caches its loaded image per revision, so patched bytes are never read
     /// from a stale snapshot.
     revision: u64,
+    /// Content fingerprint of the image at open time. The file picker copies
+    /// every ELF to one fixed cache path (`input_target.so`), so `path` alone
+    /// cannot tell two libraries apart and the bridge would keep serving the
+    /// previously opened one.
+    image_id: u64,
+}
+
+/// FNV-1a over the image bytes: a cheap identity for the loaded snapshot.
+fn content_id(raw: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in raw {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 impl ElfContext {
@@ -419,6 +434,7 @@ impl ElfContext {
             undo_stack: Vec::new(),
             got_imports: HashMap::new(),
             revision: 0,
+            image_id: 0,
         }
     }
 
@@ -884,6 +900,7 @@ impl ElfContext {
             }
         }
 
+        let image_id = content_id(&raw);
         let mut ctx = Self {
             path: path.to_string(),
             raw,
@@ -893,6 +910,7 @@ impl ElfContext {
             undo_stack: Vec::new(),
             got_imports,
             revision: 1,
+            image_id,
         };
         ctx.scan_dynamic_jni();
         Ok(ctx)
@@ -1644,6 +1662,11 @@ impl ElfContext {
     /// Changes whenever the in-memory image changes (patch or undo).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Fingerprint of the image bytes at open time, independent of its path.
+    pub fn image_id(&self) -> u64 {
+        self.image_id
     }
 
     /// Number of reversible patches currently recorded.
