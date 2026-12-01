@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CallMade
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -175,6 +176,21 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Hierarchy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
+                FilledIconButton(
+                    onClick = { showEmulateDialog = true },
+                    modifier = Modifier.size(32.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.bg
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Run function",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 IconButton(
@@ -383,22 +399,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         ) {
                             Text("Find XREFs", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    // Run the function being viewed on the Unicorn emulator.
-                    OutlinedButton(
-                        onClick = {
-                            showEmulateDialog = true
-                            selectedInsn = null
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.fillMaxWidth().height(42.dp)
-                    ) {
-                        Text("Run Function", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
 
                     Spacer(Modifier.height(10.dp))
