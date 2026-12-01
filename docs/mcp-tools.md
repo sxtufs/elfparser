@@ -115,6 +115,17 @@ handle and record `class.name+signature` (`java/lang/String.length()I`).
 these read through the handle: nothing is instantiated or called, so a later call
 that needs the real object is still refused by name.
 
+Array slots use a zeroed 1 MiB arena mapped beside the image. `New<Type>Array`
+and `NewObjectArray` return a handle and reserve `len × element size` guest
+bytes; `GetArrayLength` answers from the record; `Get<Type>ArrayElements`
+returns the array's own memory and writes `JNI_FALSE` to `isCopy` (so a write
+through it lands in the array, and the release has nothing to copy back); the
+`Get/Set<Type>ArrayRegion` pair copies between that memory and a guest buffer,
+refusing a range past the end, a null array or an unreadable buffer by name.
+References are the caller's own values: `NewGlobalRef`, `NewLocalRef`,
+`DeleteGlobalRef`, `DeleteLocalRef` and `EnsureLocalCapacity` keep or drop
+nothing, and `IsSameObject` compares the two handles.
+
 The `printf` family (`printf`, `sprintf`, `snprintf`, `vsprintf`, `vsnprintf`
 and the `__*_chk` forms) is served over guest memory rather than stubbed with
 `ret`: `%d`/`%i`, `%u`, `%x`/`%X`, `%o`, `%p`, `%c`, `%s`, `%f`/`%e`/`%g` (and

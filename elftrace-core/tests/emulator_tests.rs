@@ -1012,3 +1012,69 @@ fn a_run_that_wait_for_the_process_lock_says_so() {
         "eight threads starting together must leave at least one run waiting"
     );
 }
+
+#[test]
+fn array_slots_serve_guest_memory_and_references_stay_the_callers() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_arrays",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(
+            run.return_value, 4,
+            "{file}: the write through GetIntArrayElements landed in the array"
+        );
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no report"));
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+        let served = jni
+            .served
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        for expected in [
+            "NewIntArray (4 elements)",
+            "GetIntArrayElements",
+            "SetByteArrayRegion (1+3)",
+            "GetByteArrayRegion (1+3)",
+            "NewGlobalRef",
+            "IsSameObject",
+        ] {
+            assert!(
+                served.contains(expected),
+                "{file}: {expected} missing from {served}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_array_region_past_the_end_is_refused_by_name() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_bad_region",
+            EmulationOptions::default(),
+        );
+        assert!(!run.returned, "{file}: a copy past the array must stop");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.clone())
+            .unwrap_or_else(|| panic!("{file}: no refusal recorded"));
+        assert!(
+            refused.contains("GetByteArrayRegion") && refused.contains("past"),
+            "{file}: {refused}"
+        );
+    }
+}

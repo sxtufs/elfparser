@@ -132,3 +132,86 @@ jint Java_elftrace_probe_bad_string(jptr env, jptr self) {
     back = utf_chars(env, (jptr) 0x1234, &is_copy);
     return back ? 1 : 0;
 }
+
+/* Array slots and references. An int array is written through the pointer
+   GetIntArrayElements hands back (the array's own memory, isCopy=false); a byte
+   array round-trips through the region calls; a global ref is the same handle
+   and IsSameObject says so. The arena starts zeroed, so untouched elements are
+   0. Returns p[3] after writing 1..4. */
+jint Java_elftrace_probe_arrays(jptr env, jptr self) {
+    jptr (*new_int)(jptr, jint);
+    jint (*array_len)(jptr, jptr);
+    jint *(*int_elems)(jptr, jptr, unsigned char *);
+    void (*release_int)(jptr, jptr, jint *, jint);
+    jptr (*new_byte)(jptr, jint);
+    void (*set_byte_region)(jptr, jptr, jint, jint, const unsigned char *);
+    void (*get_byte_region)(jptr, jptr, jint, jint, unsigned char *);
+    jptr (*global_ref)(jptr, jptr);
+    void (*delete_global)(jptr, jptr);
+    jptr (*local_ref)(jptr, jptr);
+    jint (*same_object)(jptr, jptr, jptr);
+    unsigned char src[3];
+    unsigned char back[3];
+    unsigned char is_copy = 1;
+    jptr ints;
+    jptr bytes;
+    jptr ref;
+    jint *p;
+
+    (void)self;
+    new_int = (jptr (*)(jptr, jint))entry(env, 179);
+    array_len = (jint (*)(jptr, jptr))entry(env, 171);
+    int_elems = (jint * (*)(jptr, jptr, unsigned char *)) entry(env, 187);
+    release_int = (void (*)(jptr, jptr, jint *, jint))entry(env, 195);
+    new_byte = (jptr (*)(jptr, jint))entry(env, 176);
+    set_byte_region = (void (*)(jptr, jptr, jint, jint, const unsigned char *))entry(env, 208);
+    get_byte_region = (void (*)(jptr, jptr, jint, jint, unsigned char *))entry(env, 200);
+    global_ref = (jptr (*)(jptr, jptr))entry(env, 21);
+    delete_global = (void (*)(jptr, jptr))entry(env, 22);
+    local_ref = (jptr (*)(jptr, jptr))entry(env, 25);
+    same_object = (jint (*)(jptr, jptr, jptr))entry(env, 24);
+
+    ints = new_int(env, 4);
+    if (!ints || array_len(env, ints) != 4) return -1;
+    p = int_elems(env, ints, &is_copy);
+    if (!p || is_copy) return -2;
+    if (p[0] != 0 || p[3] != 0) return -3;
+    p[0] = 1;
+    p[1] = 2;
+    p[2] = 3;
+    p[3] = 4;
+    release_int(env, ints, p, 0);
+
+    bytes = new_byte(env, 8);
+    if (!bytes || array_len(env, bytes) != 8) return -4;
+    src[0] = 7;
+    src[1] = 8;
+    src[2] = 9;
+    set_byte_region(env, bytes, 1, 3, src);
+    get_byte_region(env, bytes, 1, 3, back);
+    if (back[0] != 7 || back[1] != 8 || back[2] != 9) return -5;
+    get_byte_region(env, bytes, 0, 1, back);
+    if (back[0] != 0) return -6;
+
+    ref = global_ref(env, ints);
+    if (ref != ints || local_ref(env, ints) != ints) return -7;
+    if (!same_object(env, ints, ref) || same_object(env, ints, bytes)) return -8;
+    delete_global(env, ref);
+    return p[3];
+}
+
+/* A region past the end of the array: the host must refuse and name the call,
+   not copy out of the arena. */
+jint Java_elftrace_probe_bad_region(jptr env, jptr self) {
+    jptr (*new_byte)(jptr, jint);
+    void (*get_byte_region)(jptr, jptr, jint, jint, unsigned char *);
+    unsigned char back[4];
+    jptr bytes;
+
+    (void)self;
+    new_byte = (jptr (*)(jptr, jint))entry(env, 176);
+    get_byte_region = (void (*)(jptr, jptr, jint, jint, unsigned char *))entry(env, 200);
+    bytes = new_byte(env, 2);
+    get_byte_region(env, bytes, 1, 4, back);
+    return 1;
+}

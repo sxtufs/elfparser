@@ -1769,8 +1769,21 @@ struct JniCalls {
     classes: Vec<String>,
     /// Method and field names `GetMethodID`/`GetFieldID` handed out.
     members: Vec<String>,
+    /// Arrays handed out, indexed by handle.
+    arrays: Vec<JniArray>,
+    /// Bump allocator for array elements inside the arena mapped at load.
+    array_next: u64,
+    array_end: u64,
     /// Things worth reporting that are not a call count.
     notes: Vec<String>,
+}
+
+/// One array: its length, element width, and the guest memory holding the
+/// elements. The elements are the guest's own bytes, never a host copy.
+struct JniArray {
+    len: u64,
+    elem: u64,
+    data: u64,
 }
 
 /// First handle value for a guest string. Distinct from any mapped address and
@@ -1782,6 +1795,24 @@ const JNI_STRING_HANDLE_BASE: u64 = 0xE1F0_0000;
 const JNI_CLASS_HANDLE_BASE: u64 = 0xE1F0_1000;
 /// First handle for a `jmethodID` or `jfieldID`.
 const JNI_MEMBER_HANDLE_BASE: u64 = 0xE1F0_2000;
+/// First handle for an array.
+const JNI_ARRAY_HANDLE_BASE: u64 = 0xE1F0_3000;
+/// Element size of a Java array type, in jni.h's slot order (Boolean through
+/// Double): `New<Type>Array`, `Get<Type>ArrayElements` and the region calls all
+/// follow the same order, so one table names and sizes them.
+const JNI_ARRAY_TYPES: [(&str, u64); 8] = [
+    ("Boolean", 1),
+    ("Byte", 1),
+    ("Char", 2),
+    ("Short", 2),
+    ("Int", 4),
+    ("Long", 8),
+    ("Float", 4),
+    ("Double", 8),
+];
+/// Guest memory an array's elements live in: zeroed, so a fresh array reads as
+/// the zeros a real JVM would hand out.
+const JNI_ARRAY_ARENA: u64 = 1 << 20;
 const JNI_HANDLE_LIMIT: u64 = 0xEFF;
 const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 
@@ -1814,6 +1845,11 @@ fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
 /// Name the interface entry a refusal is about, so the message says which call
 /// the emulator could not make honestly.
 fn jni_slot_name(table: JniTable, slot: u64) -> String {
+    if table == JniTable::Env {
+        if let Some(name) = jni_array_slot_name(slot) {
+            return name;
+        }
+    }
     let name = match (table, slot) {
         (JniTable::Env, 4) => "GetVersion",
         (JniTable::Env, 5) => "DefineClass",
@@ -1821,7 +1857,11 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 14) => "ThrowNew",
         (JniTable::Env, 15) => "ExceptionOccurred",
         (JniTable::Env, 21) => "NewGlobalRef",
+        (JniTable::Env, 22) => "DeleteGlobalRef",
         (JniTable::Env, 23) => "DeleteLocalRef",
+        (JniTable::Env, 24) => "IsSameObject",
+        (JniTable::Env, 25) => "NewLocalRef",
+        (JniTable::Env, 26) => "EnsureLocalCapacity",
         (JniTable::Env, 31) => "GetObjectClass",
         (JniTable::Env, 33) => "GetMethodID",
         (JniTable::Env, 34) => "CallObjectMethod",
@@ -1850,6 +1890,31 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         }
     };
     format!("{} (slot {})", name, slot)
+}
+
+/// Name one of the array slots, which follow jni.h's order in groups of eight.
+fn jni_array_slot_name(slot: u64) -> Option<String> {
+    let (index, group) = match slot {
+        171 => return Some("GetArrayLength (slot 171)".to_string()),
+        172 => return Some("NewObjectArray (slot 172)".to_string()),
+        173 => return Some("GetObjectArrayElement (slot 173)".to_string()),
+        174 => return Some("SetObjectArrayElement (slot 174)".to_string()),
+        175..=182 => (slot - 175, "New"),
+        183..=190 => (slot - 183, "GetElements"),
+        191..=198 => (slot - 191, "ReleaseElements"),
+        199..=206 => (slot - 199, "GetRegion"),
+        207..=214 => (slot - 207, "SetRegion"),
+        _ => return None,
+    };
+    let ty = JNI_ARRAY_TYPES[index as usize].0;
+    let name = match group {
+        "New" => format!("New{}Array", ty),
+        "GetElements" => format!("Get{}ArrayElements", ty),
+        "ReleaseElements" => format!("Release{}ArrayElements", ty),
+        "GetRegion" => format!("Get{}ArrayRegion", ty),
+        _ => format!("Set{}ArrayRegion", ty),
+    };
+    Some(format!("{} (slot {})", name, slot))
 }
 
 /// Write a pointer through argument `index` (an out-parameter such as
@@ -1949,6 +2014,85 @@ fn service_jni(
             "ReleaseStringUTFChars (nothing to free: the pointer is the guest's own)".to_string(),
             0,
         ),
+        // Arrays live in a zeroed arena mapped at load. Elements are the guest's
+        // own memory, so a write through `Get<Type>ArrayElements` is visible to
+        // the array without a copy-back, and no values are invented.
+        (JniTable::Env, 171) => {
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            (format!("GetArrayLength ({})", array.len), array.len)
+        }
+        (JniTable::Env, 172) => {
+            let len = call_arg(uc, guest, 2);
+            let width = if guest.kind().is_32bit() { 4 } else { 8 };
+            let handle = jni_new_array(calls, len, width, "NewObjectArray")?;
+            (format!("NewObjectArray ({} elements)", len), handle)
+        }
+        (JniTable::Env, 175..=182) => {
+            let (ty, width) = JNI_ARRAY_TYPES[(slot - 175) as usize];
+            let len = call_arg(uc, guest, 1);
+            let handle = jni_new_array(calls, len, width, &format!("New{}Array", ty))?;
+            (format!("New{}Array ({} elements)", ty, len), handle)
+        }
+        (JniTable::Env, 183..=190) => {
+            let ty = JNI_ARRAY_TYPES[(slot - 183) as usize].0;
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            // `isCopy`: the pointer is the array's own memory, not a copy.
+            if call_arg(uc, guest, 2) != 0 {
+                write_bool_arg(uc, guest, 2, false)?;
+            }
+            (
+                format!("Get{}ArrayElements (the array's own memory)", ty),
+                array.data,
+            )
+        }
+        (JniTable::Env, 191..=198) => {
+            let ty = JNI_ARRAY_TYPES[(slot - 191) as usize].0;
+            (
+                format!(
+                    "Release{}ArrayElements (nothing to copy: the pointer is the array itself)",
+                    ty
+                ),
+                0,
+            )
+        }
+        (JniTable::Env, 199..=206) => {
+            let (ty, _) = JNI_ARRAY_TYPES[(slot - 199) as usize];
+            let handle = call_arg(uc, guest, 1);
+            let start = call_arg(uc, guest, 2);
+            let count = call_arg(uc, guest, 3);
+            let buf = call_arg(uc, guest, 4);
+            jni_array_region(uc, calls, handle, start, count, buf, true, ty)?;
+            (format!("Get{}ArrayRegion ({}+{})", ty, start, count), 0)
+        }
+        (JniTable::Env, 207..=214) => {
+            let (ty, _) = JNI_ARRAY_TYPES[(slot - 207) as usize];
+            let handle = call_arg(uc, guest, 1);
+            let start = call_arg(uc, guest, 2);
+            let count = call_arg(uc, guest, 3);
+            let buf = call_arg(uc, guest, 4);
+            jni_array_region(uc, calls, handle, start, count, buf, false, ty)?;
+            (format!("Set{}ArrayRegion ({}+{})", ty, start, count), 0)
+        }
+        // References are the caller's own values: keeping or dropping one is a
+        // bookkeeping no-op, and nothing is read through the handle.
+        (JniTable::Env, 21) => {
+            let handle = call_arg(uc, guest, 1);
+            (format!("NewGlobalRef ({:#x})", handle), handle)
+        }
+        (JniTable::Env, 22) => (
+            format!("DeleteGlobalRef ({:#x})", call_arg(uc, guest, 1)),
+            0,
+        ),
+        (JniTable::Env, 23) => (format!("DeleteLocalRef ({:#x})", call_arg(uc, guest, 1)), 0),
+        (JniTable::Env, 24) => (
+            "IsSameObject".to_string(),
+            u64::from(call_arg(uc, guest, 1) == call_arg(uc, guest, 2)),
+        ),
+        (JniTable::Env, 25) => {
+            let handle = call_arg(uc, guest, 1);
+            (format!("NewLocalRef ({:#x})", handle), handle)
+        }
+        (JniTable::Env, 26) => ("EnsureLocalCapacity".to_string(), 0),
         // A class handle is a name in a registry, not an object: nothing is
         // read through it, so handing one out cannot invent state.
         (JniTable::Env, 6) => {
@@ -2066,6 +2210,105 @@ fn guest_c_str(uc: &Unicorn<'_, ()>, at: u64, called: &str) -> Result<String, St
         ));
     }
     Ok(String::from_utf8_lossy(&read_span(uc, at, len)).into_owned())
+}
+
+/// Look up an array handle this run handed out.
+fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
+    if handle == 0 {
+        return Err(
+            "JNI array operation is not available: the array argument was null".to_string(),
+        );
+    }
+    if (JNI_ARRAY_HANDLE_BASE..JNI_ARRAY_HANDLE_BASE + JNI_HANDLE_LIMIT).contains(&handle) {
+        if let Some(array) = calls.arrays.get((handle - JNI_ARRAY_HANDLE_BASE) as usize) {
+            return Ok(array);
+        }
+    }
+    Err(format!(
+        "JNI array operation is not available: {:#x} is not an array this run created",
+        handle
+    ))
+}
+
+/// Give a new array a zeroed block of the arena and a handle.
+fn jni_new_array(calls: &mut JniCalls, len: u64, elem: u64, called: &str) -> Result<u64, String> {
+    let index = calls.arrays.len() as u64;
+    if index > JNI_HANDLE_LIMIT {
+        return Err(format!(
+            "JNI {} is not available: too many arrays in one run",
+            called
+        ));
+    }
+    let bytes = len.checked_mul(elem).ok_or_else(|| {
+        format!(
+            "JNI {} is not available: {} elements of {} bytes overflow",
+            called, len, elem
+        )
+    })?;
+    let fits = calls
+        .array_next
+        .checked_add(bytes)
+        .map(|end| end <= calls.array_end)
+        .unwrap_or(false);
+    if !fits {
+        return Err(format!(
+            "JNI {} is not available: a {} element array does not fit the emulator's {} KiB array arena",
+            called,
+            len,
+            JNI_ARRAY_ARENA / 1024
+        ));
+    }
+    let data = calls.array_next;
+    // The arena is mapped once and never reused, so it is still zeroed here.
+    calls.array_next += bytes;
+    calls.arrays.push(JniArray { len, elem, data });
+    Ok(JNI_ARRAY_HANDLE_BASE | index)
+}
+
+/// Copy one `Get/Set<Type>ArrayRegion` between the array and a guest buffer,
+/// refusing a range past the end or a buffer the guest cannot read or write.
+#[allow(clippy::too_many_arguments)]
+fn jni_array_region(
+    uc: &mut Unicorn<'_, ()>,
+    calls: &JniCalls,
+    handle: u64,
+    start: u64,
+    count: u64,
+    buf: u64,
+    from_array: bool,
+    ty: &str,
+) -> Result<(), String> {
+    let array = jni_array(calls, handle)?;
+    let op = if from_array { "Get" } else { "Set" };
+    let end = start.checked_add(count).ok_or_else(|| {
+        format!(
+            "JNI {}{}ArrayRegion is not available: {}+{} overflows",
+            op, ty, start, count
+        )
+    })?;
+    if end > array.len || buf == 0 && count != 0 {
+        return Err(format!(
+            "JNI {}{}ArrayRegion is not available: elements {}+{} run past the end of an array of {} (buffer {:#x})",
+            op,
+            ty,
+            start,
+            count,
+            array.len,
+            buf
+        ));
+    }
+    let bytes = count * array.elem;
+    let at = array.data + start * array.elem;
+    let (src, dst) = if from_array { (at, buf) } else { (buf, at) };
+    let data = read_span(uc, src, bytes);
+    if data.len() as u64 != bytes {
+        return Err(format!(
+            "JNI {}{}ArrayRegion is not available: {} bytes at {:#x} are unreadable",
+            op, ty, bytes, src
+        ));
+    }
+    uc.mem_write(dst, &data)
+        .map_err(|e| format!("JNI {}{}ArrayRegion cannot write {:#x}: {}", op, ty, dst, e))
 }
 
 /// Name a class handle the run was given, or say it is not one of ours.
@@ -2552,6 +2795,11 @@ pub fn emulate_function(
     // pointer faults at a small address before it does anything else. The block
     // is zeroed, so the canary reads as 0 and every canary check compares equal.
     let tls_base = align_up(jni_end);
+    // JNI array elements: zeroed, so a fresh array reads as the zeros a real
+    // JVM hands out, and the guest writes into its own bytes.
+    let array_base = align_up(tls_base + PAGE);
+    emu.mem_map(array_base, JNI_ARRAY_ARENA, Prot::READ | Prot::WRITE)
+        .map_err(|e| format!("Failed to map the JNI array arena: {}", e))?;
     emu.mem_map(tls_base, PAGE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map the thread-local block: {}", e))?;
     let tls = match guest {
@@ -2771,7 +3019,11 @@ pub fn emulate_function(
     // Answer calls into the JNI dispatch tables: the `JavaVM` a `JNI_OnLoad`
     // asks for and the `JNIEnv` a `Java_*` native is handed, so the interface
     // calls they make are answered instead of faulting at null.
-    let jni_calls = Rc::new(RefCell::new(JniCalls::default()));
+    let jni_calls = Rc::new(RefCell::new(JniCalls {
+        array_next: array_base,
+        array_end: array_base + JNI_ARRAY_ARENA,
+        ..JniCalls::default()
+    }));
     {
         let jni_calls = Rc::clone(&jni_calls);
         let jni_state = Rc::clone(&state);
