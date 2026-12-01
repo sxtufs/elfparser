@@ -88,7 +88,11 @@ natives (a `JNIEnv`), in the real JNI shape. That table answers only
 that needs a real object stops the run with `stop_reason: "jni_unsupported"` and
 names the interface entry. A branch into an import stub
 slot that no relocation owns stops the run with `bad_branch` at that address
-instead of executing padding. Runs are serialised inside one process (Unicorn
+instead of executing padding. `abort`, `__stack_chk_fail`, `__assert2`,
+`__android_log_assert`, `_exit` and `quick_exit` stop the run with
+`stop_reason: "aborted"` and a note naming the call, because on a device the
+process ends there and the code after it is unreachable. Runs are serialised
+inside one process (Unicorn
 cannot execute two instances at once); a run that had to wait for another says
 so in its warnings. On ARM32 a pointer to a Thumb import stub carries its low
 bit, so the ARM PLT switches back to Thumb instead of running `bx lr` as ARM.
@@ -122,6 +126,8 @@ returns the array's own memory and writes `JNI_FALSE` to `isCopy` (so a write
 through it lands in the array, and the release has nothing to copy back); the
 `Get/Set<Type>ArrayRegion` pair copies between that memory and a guest buffer,
 refusing a range past the end, a null array or an unreadable buffer by name.
+`GetObjectArrayElement`/`SetObjectArrayElement` store and return the caller's
+own handles; a zeroed element reads as null.
 References are the caller's own values: `NewGlobalRef`, `NewLocalRef`,
 `DeleteGlobalRef`, `DeleteLocalRef` and `EnsureLocalCapacity` keep or drop
 nothing, and `IsSameObject` compares the two handles.

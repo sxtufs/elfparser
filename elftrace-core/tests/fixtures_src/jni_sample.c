@@ -215,3 +215,37 @@ jint Java_elftrace_probe_bad_region(jptr env, jptr self) {
     get_byte_region(env, bytes, 1, 4, back);
     return 1;
 }
+
+/* Object-array elements: the host stores the caller's own handles and hands
+   them back; a fresh element reads as 0 (null). Returns 7. */
+jint Java_elftrace_probe_object_array(jptr env, jptr self) {
+    jptr (*new_array)(jptr, jint, jptr, jptr);
+    jptr (*get)(jptr, jptr, jint);
+    void (*set)(jptr, jptr, jint, jptr);
+    jptr array;
+
+    (void)self;
+    new_array = (jptr (*)(jptr, jint, jptr, jptr))entry(env, 172);
+    get = (jptr (*)(jptr, jptr, jint))entry(env, 173);
+    set = (void (*)(jptr, jptr, jint, jptr))entry(env, 174);
+
+    array = new_array(env, 3, 0, 0);
+    if (!array) return -1;
+    if (get(env, array, 0) != 0) return -2;
+    set(env, array, 1, (jptr)0x1234);
+    if (get(env, array, 1) != (jptr)0x1234) return -3;
+    set(env, array, 1, 0);
+    if (get(env, array, 1) != 0) return -4;
+    return 7;
+}
+
+/* A call that ends the process on a device: the emulator must stop there and
+   say so, not run the code the compiler put after it. */
+extern void abort(void);
+
+jint Java_elftrace_probe_abort(jptr env, jptr self) {
+    (void)env;
+    (void)self;
+    abort();
+    return 1;
+}

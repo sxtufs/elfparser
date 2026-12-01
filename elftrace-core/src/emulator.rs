@@ -241,7 +241,7 @@ pub struct Emulation {
     /// True when the function executed `ret` and reached the trap return.
     pub returned: bool,
     /// `returned`, `instruction_limit`, `timeout`, `unmapped_access`,
-    /// `jni_unsupported`, `bad_branch` or `error`.
+    /// `jni_unsupported`, `bad_branch`, `aborted` or `error`.
     pub stop_reason: String,
     pub fault: Option<Fault>,
     /// x0 after the run (the AAPCS64 return value).
@@ -354,6 +354,9 @@ struct HookState {
     fault: Option<Fault>,
     /// Address of a stub slot that no relocation owns, when the run stopped there.
     bad_branch: Option<u64>,
+    /// Name of a call that never returns on a device (`abort`, stack protector,
+    /// asserts): the guest would have ended the process there.
+    aborted: Option<String>,
 }
 
 /// Whether `target` starts a Thumb function. ARM32 code pointers carry the
@@ -516,6 +519,20 @@ enum AllocCall {
 /// Upper bound on one serviced memory transfer: a garbage length must not turn
 /// into a gigabyte read.
 const MAX_STUB_XFER: u64 = 0x10_0000;
+
+/// Imports that never return: the function they name ends the process. Running
+/// their stub as a normal call would execute code written as unreachable.
+fn is_terminating_import(name: &str) -> bool {
+    matches!(
+        name,
+        "abort"
+            | "__stack_chk_fail"
+            | "__assert2"
+            | "__android_log_assert"
+            | "_exit"
+            | "quick_exit"
+    )
+}
 
 fn allocator_import(name: &str) -> Option<AllocCall> {
     Some(match name {
@@ -2022,10 +2039,41 @@ fn service_jni(
             (format!("GetArrayLength ({})", array.len), array.len)
         }
         (JniTable::Env, 172) => {
-            let len = call_arg(uc, guest, 2);
+            let len = call_arg(uc, guest, 1);
             let width = if guest.kind().is_32bit() { 4 } else { 8 };
             let handle = jni_new_array(calls, len, width, "NewObjectArray")?;
             (format!("NewObjectArray ({} elements)", len), handle)
+        }
+        (JniTable::Env, 173) => {
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            let index = call_arg(uc, guest, 2);
+            let at = jni_object_element(array, index)?;
+            let bytes = read_span(uc, at, array.elem);
+            let value = match bytes.len() as u64 {
+                4 => u32::from_le_bytes(bytes.try_into().unwrap()) as u64,
+                8 => u64::from_le_bytes(bytes.try_into().unwrap()),
+                _ => {
+                    return Err(format!(
+                        "JNI GetObjectArrayElement is not available: {:#x} elements at {:#x} are unreadable",
+                        array.elem, at
+                    ))
+                }
+            };
+            (format!("GetObjectArrayElement ({})", index), value)
+        }
+        (JniTable::Env, 174) => {
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            let index = call_arg(uc, guest, 2);
+            let handle = call_arg(uc, guest, 3);
+            let at = jni_object_element(array, index)?;
+            let bytes: Vec<u8> = if array.elem == 4 {
+                (handle as u32).to_le_bytes().to_vec()
+            } else {
+                handle.to_le_bytes().to_vec()
+            };
+            uc.mem_write(at, &bytes)
+                .map_err(|e| format!("JNI SetObjectArrayElement cannot write {:#x}: {}", at, e))?;
+            (format!("SetObjectArrayElement ({})", index), 0)
         }
         (JniTable::Env, 175..=182) => {
             let (ty, width) = JNI_ARRAY_TYPES[(slot - 175) as usize];
@@ -2228,6 +2276,17 @@ fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
         "JNI array operation is not available: {:#x} is not an array this run created",
         handle
     ))
+}
+
+/// Address of one element of an object array, bounds-checked.
+fn jni_object_element(array: &JniArray, index: u64) -> Result<u64, String> {
+    if index >= array.len {
+        return Err(format!(
+            "JNI object array element is not available: index {} of an array of {}",
+            index, array.len
+        ));
+    }
+    Ok(array.data + index * array.elem)
 }
 
 /// Give a new array a zeroed block of the arena and a handle.
@@ -3006,6 +3065,17 @@ pub fn emulate_function(
             };
             let mut st = calls.borrow_mut();
             *st.by_slot.entry(slot).or_insert(0) += 1;
+            if is_terminating_import(name) {
+                // These never return on a device. Letting one fall through would
+                // run code written as unreachable and can loop until the cap.
+                st.notes.push(format!(
+                    "the guest called {}; on a device the process would have ended here",
+                    name
+                ));
+                st.aborted = Some(name.to_string());
+                let _ = uc.emu_stop();
+                return;
+            }
             if let Some(call) = allocator_import(name) {
                 let mut heap = heap.borrow_mut();
                 service_allocator(uc, guest, &mut heap, call, &mut st.notes);
@@ -3321,6 +3391,8 @@ pub fn emulate_function(
                 ("unmapped_access".to_string(), false)
             } else if state.borrow().bad_branch.is_some() {
                 ("bad_branch".to_string(), false)
+            } else if state.borrow().aborted.is_some() {
+                ("aborted".to_string(), false)
             } else if pc == trap {
                 ("returned".to_string(), true)
             } else {

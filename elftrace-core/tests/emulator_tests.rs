@@ -1078,3 +1078,63 @@ fn an_array_region_past_the_end_is_refused_by_name() {
         );
     }
 }
+
+#[test]
+fn object_array_elements_store_the_callers_own_handles() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_object_array",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(
+            run.return_value, 7,
+            "{file}: an element set to the caller's handle reads back, a cleared one is null"
+        );
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no report"));
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+        let served = jni
+            .served
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        for expected in [
+            "NewObjectArray (3 elements)",
+            "GetObjectArrayElement (0)",
+            "SetObjectArrayElement (1)",
+        ] {
+            assert!(
+                served.contains(expected),
+                "{file}: {expected} missing from {served}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_that_never_returns_stops_the_run_by_name() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_abort",
+            EmulationOptions::default(),
+        );
+        assert!(!run.returned, "{file}: abort never returns");
+        assert_eq!(run.stop_reason, "aborted", "{file}");
+        let note = run
+            .stub_notes
+            .iter()
+            .find(|n| n.contains("abort"))
+            .unwrap_or_else(|| panic!("{file}: no note names abort: {:?}", run.stub_notes));
+        assert!(note.contains("would have ended"), "{file}: {note}");
+    }
+}
