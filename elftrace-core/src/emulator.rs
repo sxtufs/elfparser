@@ -588,24 +588,53 @@ fn print_import(name: &str) -> Option<PrintCall> {
 /// Where a formatted call's remaining arguments come from.
 enum VarArgs {
     /// Registers then stack words: a direct call's `...`.
-    Direct { guest: Guest, index: usize },
+    Direct {
+        guest: Guest,
+        index: usize,
+        fp: usize,
+        stack: u64,
+    },
     /// x86-64 System V `va_list`: `gp_offset`, overflow area, register save area.
     X64 { ap: u64 },
-    /// AArch64 `va_list`: stack pointer, register save top, signed register offset.
+    /// AArch64 `va_list`: the general and vector register save areas plus the
+    /// next overflow stack word.
     Arm64 {
         stack: u64,
         gr_top: u64,
         gr_offs: i64,
+        vr_top: u64,
+        vr_offs: i64,
     },
     /// ARM32 and i386: the list is a pointer to the next stack word.
-    Words { ptr: u64 },
+    Words { ptr: u64, align8: bool },
 }
 
 impl VarArgs {
     fn next(&mut self, uc: &mut Unicorn<'_, ()>) -> u64 {
         match self {
-            VarArgs::Direct { guest, index } => {
-                let value = call_arg(uc, *guest, *index);
+            VarArgs::Direct {
+                guest,
+                index,
+                stack,
+                ..
+            } => {
+                let value = match guest {
+                    // The integer bank is separate from the vector bank, so an
+                    // overflow argument's stack slot is counted on its own.
+                    Guest::Arm64 if *index >= 8 => {
+                        let sp = uc.reg_read(RegisterARM64::SP).unwrap_or(0);
+                        let value = read_u64(uc, sp + *stack);
+                        *stack += 8;
+                        value
+                    }
+                    Guest::X86_64 if *index >= 6 => {
+                        let sp = uc.reg_read(RegisterX86::RSP).unwrap_or(0) + 8;
+                        let value = read_u64(uc, sp + *stack);
+                        *stack += 8;
+                        value
+                    }
+                    _ => call_arg(uc, *guest, *index),
+                };
                 *index += 1;
                 value
             }
@@ -627,6 +656,7 @@ impl VarArgs {
                 stack,
                 gr_top,
                 gr_offs,
+                ..
             } => {
                 if *gr_offs < 0 {
                     let value = read_u64(uc, (*gr_top as i64 + *gr_offs) as u64);
@@ -638,12 +668,116 @@ impl VarArgs {
                     value
                 }
             }
-            VarArgs::Words { ptr } => {
+            VarArgs::Words { ptr, .. } => {
                 let value = read_u32(uc, *ptr) as u64;
                 *ptr += 4;
                 value
             }
         }
+    }
+
+    /// One `double` argument for `%f`/`%e`/`%g`: the vector bank per ABI, then
+    /// the overflow area (word pairs for the 32-bit ABIs).
+    fn next_f64(&mut self, uc: &mut Unicorn<'_, ()>) -> f64 {
+        let bits = match self {
+            VarArgs::Direct {
+                guest,
+                index,
+                fp,
+                stack,
+            } => {
+                let value = match *guest {
+                    Guest::Arm64 if *fp < 8 => fp_reg(uc, RegisterARM64::Q0 as i32 + *fp as i32),
+                    Guest::Arm64 => {
+                        let sp = uc.reg_read(RegisterARM64::SP).unwrap_or(0);
+                        let value = read_u64(uc, sp + *stack);
+                        *stack += 8;
+                        value
+                    }
+                    Guest::X86_64 if *fp < 8 => fp_reg(uc, RegisterX86::XMM0 as i32 + *fp as i32),
+                    Guest::X86_64 => {
+                        let sp = uc.reg_read(RegisterX86::RSP).unwrap_or(0) + 8;
+                        let value = read_u64(uc, sp + *stack);
+                        *stack += 8;
+                        value
+                    }
+                    // AAPCS32: the double needs two consecutive core registers;
+                    // with fewer free it starts the stack area on an even word
+                    // (clang stores it there even when two registers remain).
+                    Guest::Arm32 { .. } => {
+                        let sp = uc.reg_read(RegisterARM::SP).unwrap_or(0);
+                        // AAPCS rounds NCRN up to an even number for a double.
+                        if *index < 4 {
+                            *index = (*index + 1) & !1;
+                        }
+                        if *index + 1 < 4 {
+                            let lo = call_arg(uc, *guest, *index);
+                            let hi = call_arg(uc, *guest, *index + 1);
+                            *index += 2;
+                            lo | (hi << 32)
+                        } else {
+                            let mut word = (*index).saturating_sub(4);
+                            if word % 2 == 1 {
+                                word += 1;
+                            }
+                            let value = read_u64(uc, sp + 4 * word as u64);
+                            *index = 4 + word + 2;
+                            value
+                        }
+                    }
+                    // cdecl: the double is two contiguous words, no padding.
+                    Guest::X86_32 => {
+                        let lo = call_arg(uc, *guest, *index);
+                        let hi = call_arg(uc, *guest, *index + 1);
+                        *index += 2;
+                        lo | (hi << 32)
+                    }
+                };
+                *fp += 1;
+                value
+            }
+            VarArgs::X64 { ap } => {
+                let fp_offset = read_u32(uc, *ap + 4);
+                if fp_offset < 176 {
+                    // `fp_offset` is already measured from the register save
+                    // area's start; the first vector slot sits at 48.
+                    let reg_save = read_u64(uc, *ap + 16);
+                    let value = read_u64(uc, reg_save + fp_offset as u64);
+                    let _ = uc.mem_write(*ap + 4, &(fp_offset + 16).to_le_bytes());
+                    value
+                } else {
+                    let overflow = read_u64(uc, *ap + 8);
+                    let value = read_u64(uc, overflow);
+                    let _ = uc.mem_write(*ap + 8, &(overflow + 8).to_le_bytes());
+                    value
+                }
+            }
+            VarArgs::Arm64 {
+                stack,
+                vr_top,
+                vr_offs,
+                ..
+            } => {
+                if *vr_offs < 0 {
+                    let value = read_u64(uc, (*vr_top as i64 + *vr_offs) as u64);
+                    *vr_offs += 16;
+                    value
+                } else {
+                    let value = read_u64(uc, *stack);
+                    *stack += 8;
+                    value
+                }
+            }
+            VarArgs::Words { ptr, align8 } => {
+                if *align8 && *ptr % 8 != 0 {
+                    *ptr += 4;
+                }
+                let value = read_u64(uc, *ptr);
+                *ptr += 8;
+                value
+            }
+        };
+        f64::from_bits(bits)
     }
 }
 
@@ -652,6 +786,8 @@ fn varargs(uc: &Unicorn<'_, ()>, guest: Guest, call: &PrintCall) -> VarArgs {
         return VarArgs::Direct {
             guest,
             index: call.fmt + 1,
+            fp: 0,
+            stack: 0,
         };
     };
     let ap = call_arg(uc, guest, list_index);
@@ -661,8 +797,19 @@ fn varargs(uc: &Unicorn<'_, ()>, guest: Guest, call: &PrintCall) -> VarArgs {
             stack: read_u64(uc, ap),
             gr_top: read_u64(uc, ap + 8),
             gr_offs: read_u32(uc, ap + 24) as i32 as i64,
+            vr_top: read_u64(uc, ap + 16),
+            vr_offs: read_u32(uc, ap + 28) as i32 as i64,
         },
-        Guest::Arm32 { .. } | Guest::X86_32 => VarArgs::Words { ptr: ap },
+        // AAPCS32 aligns a `double` in the overflow area on an even word;
+        // i386 cdecl packs it with no padding.
+        Guest::Arm32 { .. } => VarArgs::Words {
+            ptr: ap,
+            align8: true,
+        },
+        Guest::X86_32 => VarArgs::Words {
+            ptr: ap,
+            align8: false,
+        },
     }
 }
 
@@ -719,6 +866,169 @@ fn pad_number(
         format!("{sign}{prefix}{}{digits}", "0".repeat(pad))
     } else {
         format!("{}{core}", " ".repeat(pad))
+    }
+}
+
+/// One floating conversion, as the C library renders it: sign, digits in the
+/// conversion's own notation, exponent normalised to `+dd`/`-dd`.
+fn fmt_float(
+    value: f64,
+    conv: u8,
+    precision: Option<usize>,
+    plus: bool,
+    space: bool,
+    alt: bool,
+) -> (String, String) {
+    let upper = conv.is_ascii_uppercase();
+    let sign = if value.is_sign_negative() && !value.is_nan() {
+        "-"
+    } else if plus {
+        "+"
+    } else if space {
+        " "
+    } else {
+        ""
+    };
+    if value.is_nan() {
+        return (sign.into(), if upper { "NAN" } else { "nan" }.into());
+    }
+    if value.is_infinite() {
+        return (sign.into(), if upper { "INF" } else { "inf" }.into());
+    }
+    let magnitude = value.abs();
+    let digits = match conv.to_ascii_lowercase() {
+        b'f' => {
+            let p = precision.unwrap_or(6);
+            let text = format!("{magnitude:.p$}");
+            if p == 0 && alt {
+                format!("{text}.")
+            } else {
+                text
+            }
+        }
+        b'e' => exp_body(magnitude, precision.unwrap_or(6), upper),
+        _ => {
+            // %g picks %e when the exponent is below -4 or reaches the
+            // significant-digit count, and drops trailing zeros unless '#'.
+            let p = match precision {
+                // C99: a %g precision of zero is taken as 1.
+                Some(0) => 1,
+                None => 6,
+                Some(p) => p,
+            };
+            let rounded = format!("{magnitude:.prec$e}", prec = p - 1);
+            let x: i32 = rounded
+                .split_once('e')
+                .and_then(|(_, e)| e.parse().ok())
+                .unwrap_or(0);
+            let text = if x < -4 || x >= p as i32 {
+                exp_body(magnitude, p - 1, upper)
+            } else {
+                let decimals = (p as i32 - 1 - x).max(0) as usize;
+                format!("{magnitude:.decimals$}")
+            };
+            if alt {
+                if precision == Some(0) {
+                    format!("{text}.")
+                } else {
+                    text
+                }
+            } else {
+                strip_g_zeros(text)
+            }
+        }
+    };
+    (sign.into(), digits)
+}
+
+/// `%.<p>e` with the exponent spelled the C way.
+fn exp_body(value: f64, p: usize, upper: bool) -> String {
+    let text = format!("{value:.p$e}");
+    let (mant, exp) = text.split_once('e').unwrap_or((&text, "0"));
+    let e: i32 = exp.parse().unwrap_or(0);
+    let (esign, emag) = if e < 0 { ('-', -e) } else { ('+', e) };
+    let letter = if upper { 'E' } else { 'e' };
+    format!("{mant}{letter}{esign}{emag:02}")
+}
+
+fn strip_g_zeros(text: String) -> String {
+    // Only the mantissa carries trailing zeros; the exponent must survive the
+    // trim ("1.00000e-05" is "1e-05", never "1.00000e-05" cut at the tail).
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m.to_string(), Some((text.contains('E'), e.to_string()))),
+        None => (text.clone(), None),
+    };
+    let trimmed = if mantissa.contains('.') {
+        let body = mantissa.trim_end_matches('0').trim_end_matches('.');
+        if body.is_empty() {
+            "0".to_string()
+        } else {
+            body.to_string()
+        }
+    } else {
+        mantissa
+    };
+    match exponent {
+        Some((upper, e)) => format!("{trimmed}{}{e}", if upper { 'E' } else { 'e' }),
+        None => trimmed,
+    }
+}
+
+#[cfg(test)]
+mod float_format_tests {
+    use super::fmt_float;
+
+    /// Every expectation below is glibc `printf` on the same conversion and
+    /// value, so the emulator renders a guest `snprintf` the way the guest
+    /// would have seen it.
+    fn render(value: f64, conv: u8, precision: Option<usize>, alt: bool) -> String {
+        let (sign, digits) = fmt_float(value, conv, precision, false, false, alt);
+        format!("{sign}{digits}")
+    }
+
+    #[test]
+    fn fixed_point_matches_c() {
+        assert_eq!(render(2.25, b'f', None, false), "2.250000");
+        assert_eq!(render(2.25, b'f', Some(0), false), "2");
+        assert_eq!(render(2.0, b'f', Some(0), true), "2.");
+        assert_eq!(render(-3.25, b'f', Some(3), false), "-3.250");
+        assert_eq!(render(-0.0, b'f', None, false), "-0.000000");
+        // 0.95 is below the decimal tie in binary, 0.5 rounds to even.
+        assert_eq!(render(0.95, b'f', Some(1), false), "0.9");
+        assert_eq!(render(0.5, b'f', Some(0), false), "0");
+        assert_eq!(render(0.1, b'f', Some(20), false), "0.10000000000000000555");
+    }
+
+    #[test]
+    fn exponent_matches_c() {
+        assert_eq!(render(1e100, b'e', None, false), "1.000000e+100");
+        assert_eq!(render(2500.0, b'e', Some(2), false), "2.50e+03");
+        assert_eq!(render(0.000123, b'E', None, false), "1.230000E-04");
+    }
+
+    #[test]
+    fn general_matches_c() {
+        assert_eq!(render(1e-5, b'g', None, false), "1e-05");
+        assert_eq!(render(100000.0, b'g', None, false), "100000");
+        assert_eq!(render(0.0001, b'g', None, false), "0.0001");
+        assert_eq!(render(999999.5, b'g', None, false), "1e+06");
+        assert_eq!(render(0.0, b'g', None, false), "0");
+        assert_eq!(render(123456789.0, b'g', None, false), "1.23457e+08");
+        assert_eq!(render(0.1, b'g', None, false), "0.1");
+        // Precision zero is one significant digit, and '#' keeps the point.
+        assert_eq!(render(1234.0, b'g', Some(0), false), "1e+03");
+        assert_eq!(render(2.0, b'g', Some(0), true), "2.");
+        assert_eq!(render(1.5, b'g', Some(3), true), "1.50");
+        assert_eq!(render(1.5, b'g', Some(3), false), "1.5");
+    }
+
+    #[test]
+    fn infinities_stay_spelled_out() {
+        assert_eq!(render(f64::INFINITY, b'f', None, false), "inf");
+        assert_eq!(render(f64::NEG_INFINITY, b'F', None, false), "-INF");
+        assert_eq!(render(f64::NAN, b'f', None, false), "nan");
+        let (sign, digits) = fmt_float(f64::INFINITY, b'f', None, true, false, false);
+        assert_eq!((sign.as_str(), digits.as_str()), ("+", "inf"));
     }
 }
 
@@ -911,6 +1221,12 @@ fn format_guest(
                 let digits = format!("{value:x}");
                 pad_number("", "0x", &digits, width, left, false)
             }
+            b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
+                let value = args.next_f64(uc);
+                let (sign, digits) = fmt_float(value, conv, precision, plus, space, alt);
+                let zero = zero && !digits.starts_with(['n', 'N', 'i', 'I']);
+                pad_number(&sign, "", &digits, width, left, zero)
+            }
             b'c' => {
                 let ch = (args.next(uc) & 0xff) as u8 as char;
                 let text = ch.to_string();
@@ -1072,6 +1388,17 @@ fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
         }
     };
     value.unwrap_or(0)
+}
+
+/// Low 64 bits of a 128-bit vector register (`q0`/`xmm0` hold a double there).
+fn fp_reg(uc: &Unicorn<'_, ()>, reg: i32) -> u64 {
+    uc.reg_read_long(reg)
+        .ok()
+        .and_then(|b| {
+            b.get(..8)
+                .map(|s| u64::from_le_bytes(s.try_into().unwrap()))
+        })
+        .unwrap_or(0)
 }
 
 fn read_u64(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
@@ -1375,7 +1702,17 @@ enum JniTable {
 struct JniCalls {
     served: BTreeMap<String, u64>,
     refused: Option<String>,
+    /// Guest addresses handed out for `NewStringUTF`, indexed by handle.
+    /// A handle is an opaque, unmapped value: the string itself stays the
+    /// guest's own bytes, so no character data is ever copied or invented.
+    strings: Vec<u64>,
 }
+
+/// First handle value for a guest string. Distinct from any mapped address and
+/// from null (so a 32-bit guest keeps all 32 bits of it), and it stays unmapped
+/// so reading through it faults honestly.
+const JNI_STRING_HANDLE_BASE: u64 = 0xE1F0_0000;
+const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 
 /// The dispatch table a JNI entry point takes as its first argument, when
 /// `address` is one: `JNI_OnLoad`/`JNI_OnUnload` take the `JavaVM`, a `Java_*`
@@ -1419,8 +1756,11 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 34) => "CallObjectMethod",
         (JniTable::Env, 94) => "GetFieldID",
         (JniTable::Env, 163) => "NewString",
+        (JniTable::Env, 164) => "GetStringLength",
         (JniTable::Env, 167) => "NewStringUTF",
+        (JniTable::Env, 168) => "GetStringUTFLength",
         (JniTable::Env, 169) => "GetStringUTFChars",
+        (JniTable::Env, 170) => "ReleaseStringUTFChars",
         (JniTable::Env, 171) => "GetArrayLength",
         (JniTable::Env, 184) => "GetByteArrayElements",
         (JniTable::Env, 219) => "GetJavaVM",
@@ -1478,6 +1818,66 @@ fn service_jni(
         (JniTable::Env, 16) => ("ExceptionDescribe".to_string(), 0),
         (JniTable::Env, 17) => ("ExceptionClear".to_string(), 0),
         (JniTable::Env, 228) => ("ExceptionCheck".to_string(), 0),
+        // jni.h slot 167: the string stays the guest's own bytes, so the handle
+        // is opaque and the characters are never copied into a host object.
+        (JniTable::Env, 167) => {
+            let at = call_arg(uc, guest, 1);
+            if at == 0 {
+                return Err("JNI NewStringUTF is not available: the char* argument is null".into());
+            }
+            let len = c_str_len(uc, at);
+            let buf = read_span(uc, at, len);
+            // The whole modified-UTF-8 string must be readable, NUL included.
+            if (buf.len() as u64) < len || read_span(uc, at + len, 1).len() != 1 {
+                return Err(format!(
+                    "JNI NewStringUTF is not available: the char* at {:#x} is unreadable",
+                    at
+                ));
+            }
+            let index = calls.strings.len() as u64;
+            if index >= 0xFFFF {
+                return Err(
+                    "JNI NewStringUTF is not available: too many strings in one run".into(),
+                );
+            }
+            calls.strings.push(at);
+            ("NewStringUTF".to_string(), JNI_STRING_HANDLE_BASE | index)
+        }
+        (JniTable::Env, 168) | (JniTable::Env, 164) => {
+            let handle = call_arg(uc, guest, 1);
+            let at = jni_string_ptr(calls, handle)?;
+            let buf = read_span(uc, at, c_str_len(uc, at));
+            let length = if slot == 168 {
+                // UTF-8 byte count.
+                buf.len() as u64
+            } else {
+                // `GetStringLength` counts UTF-16 units: two for a non-BMP char.
+                String::from_utf8_lossy(&buf)
+                    .chars()
+                    .map(|c| c.len_utf16() as u64)
+                    .sum()
+            };
+            let name = if slot == 168 {
+                "GetStringUTFLength"
+            } else {
+                "GetStringLength"
+            };
+            (name.to_string(), length)
+        }
+        (JniTable::Env, 169) => {
+            let handle = call_arg(uc, guest, 1);
+            let at = jni_string_ptr(calls, handle)?;
+            // `isCopy` is the third argument and is one byte wide; the returned
+            // pointer is the guest's own buffer, so the flag says "not a copy".
+            if call_arg(uc, guest, 2) != 0 {
+                write_bool_arg(uc, guest, 2, false)?;
+            }
+            ("GetStringUTFChars (the guest's own buffer)".to_string(), at)
+        }
+        (JniTable::Env, 170) => (
+            "ReleaseStringUTFChars (nothing to free: the pointer is the guest's own)".to_string(),
+            0,
+        ),
         (JniTable::Env, 219) => {
             write_pointer_arg(uc, guest, 1, vm_handle)?;
             ("GetJavaVM".to_string(), 0)
@@ -1518,6 +1918,38 @@ fn service_jni(
     set_return(uc, guest, value);
     *calls.served.entry(name).or_insert(0) += 1;
     Ok(())
+}
+
+/// Resolve a `jstring` handle to the guest address it stands for. Anything the
+/// run did not create is refused: the emulator has no string objects of its own.
+fn jni_string_ptr(calls: &JniCalls, handle: u64) -> Result<u64, String> {
+    if handle & !JNI_STRING_HANDLE_TAG == JNI_STRING_HANDLE_BASE & !JNI_STRING_HANDLE_TAG {
+        if let Some(at) = calls
+            .strings
+            .get((handle & !JNI_STRING_HANDLE_TAG) as usize)
+        {
+            return Ok(*at);
+        }
+    }
+    Err(format!(
+        "JNI string operation is not available: {:#x} is not a string this run created",
+        handle
+    ))
+}
+
+/// Write one `jboolean` (a single byte) at the address argument `index` holds.
+fn write_bool_arg(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    index: usize,
+    value: bool,
+) -> Result<(), String> {
+    let at = call_arg(uc, guest, index);
+    if at == 0 {
+        return Err(format!("argument {} is a null jboolean*", index));
+    }
+    uc.mem_write(at, &[value as u8])
+        .map_err(|e| format!("writing {} to {:#x} failed: {}", value as u8, at, e))
 }
 
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
@@ -2437,6 +2869,16 @@ pub fn emulate_function(
             }
         }
     };
+    let mut st_notes = st_notes;
+    // Unicorn 2.x's ARM32 translator carries no VFP/NEON decoder, so the first
+    // `vmov`/`vldr` of a real Android image stops the run with an invalid
+    // instruction. Name the limitation instead of leaving it as a bare error.
+    if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
+        st_notes.push(
+            "ARM32: this engine has no VFP/NEON decoder, so floating-point code cannot run"
+                .to_string(),
+        );
+    }
 
     Ok(Emulation {
         function: target,

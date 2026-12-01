@@ -629,6 +629,50 @@ fn the_printf_family_formats_over_guest_memory() {
             "{file}: the clamp is reported: {:?}",
             huge.stub_notes
         );
+
+        // Doubles read from the vector bank or stack word pairs. Unicorn 2.x's
+        // ARM32 translator has no VFP/NEON decoder, so an ARM32 image stops on
+        // its first `vmov`: that is reported by name, never a silent wrong sum.
+        if file == "print_sample_arm32.so" {
+            let float = run("emu_snprintf_float");
+            assert!(
+                !float.returned,
+                "{file}: {}",
+                "with no VFP decoder a float export must not claim a result"
+            );
+            assert!(
+                float.stub_notes.iter().any(|n| n.contains("VFP")),
+                "{file}: the missing VFP decoder is named: {:?}",
+                float.stub_notes
+            );
+            continue;
+        }
+
+        let float = run("emu_snprintf_float");
+        assert!(float.returned, "{file}: {:?}", float.stub_notes);
+        assert_eq!(
+            float.return_value,
+            hash("1.500|2.500000e+00|0.0001"),
+            "{file}: %f/%e/%g text"
+        );
+
+        let list_float = run("emu_vsnprintf_float");
+        assert!(list_float.returned, "{file}: {:?}", list_float.stub_notes);
+        assert_eq!(
+            list_float.return_value,
+            hash("-3.25/1.2e+03/100000"),
+            "{file}: va_list doubles"
+        );
+
+        let printed = run("emu_printf_float");
+        assert!(
+            printed
+                .stub_notes
+                .iter()
+                .any(|n| n.contains("f=2.2 g=1500")),
+            "{file}: printf floats: {:?}",
+            printed.stub_notes
+        );
     }
 }
 
@@ -730,4 +774,69 @@ fn explicit_arguments_win_over_the_jni_table() {
             run.stub_notes
         );
     }
+}
+
+#[test]
+fn a_guest_string_survives_the_round_trip_unchanged() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_string",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        // The guest checks the bytes itself: UTF-8 length 6, UTF-16 length 5,
+        // no copy, the same bytes after release, and answers 6.
+        assert_eq!(run.return_value, 6, "{file}: {:?}", run.stub_notes);
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no JNI report"));
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+        let served: Vec<&str> = jni.served.iter().map(|(name, _)| name.as_str()).collect();
+        for name in [
+            "NewStringUTF",
+            "GetStringUTFLength",
+            "GetStringUTFChars",
+            "GetStringLength",
+        ] {
+            assert!(
+                served.iter().any(|got| got.starts_with(name)),
+                "{file}: {name} in {served:?}"
+            );
+        }
+        assert!(
+            served
+                .iter()
+                .any(|got| got.starts_with("ReleaseStringUTFChars")),
+            "{file}: {served:?}"
+        );
+    }
+}
+
+#[test]
+fn a_string_handle_the_run_did_not_create_is_refused_by_name() {
+    // Passing a plain address where a jstring belongs must stop the run and
+    // name the call, never dereference it as if it were a host object.
+    let file = "jni_sample.so";
+    let run = heap_run(
+        file,
+        "Java_elftrace_probe_bad_string",
+        EmulationOptions::default(),
+    );
+    assert!(!run.returned, "{file}: the run must stop");
+    assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+    let refused = run
+        .jni
+        .as_ref()
+        .and_then(|jni| jni.refused.as_deref())
+        .unwrap_or_else(|| panic!("{file}: no refusal in the report"));
+    assert!(
+        refused.contains("not a string this run created"),
+        "{file}: {refused}"
+    );
 }

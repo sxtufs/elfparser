@@ -60,3 +60,35 @@ long emu_snprintf_huge(void) {
     char *p = (char *)malloc(8);
     return snprintf(p, 8, "%1000000000d", 1);
 }
+
+/* Doubles arrive in the vector bank (arm64, x86-64) or as stack word pairs
+ * (arm32, i386). */
+long emu_snprintf_float(void) {
+    char *p = (char *)malloc(64);
+    int n = snprintf(p, 64, "%.3f|%e|%g", 1.5, 2.5, 0.0001);
+    return hash_of(p, n);
+}
+
+long emu_vsnprintf_float(void) {
+    int n = fmt_into(g_buf, 64, "%.2f/%.1e/%g", -3.25, 1234.0, 100000.0);
+    return hash_of(g_buf, n);
+}
+
+long emu_vsnprintf_f(void) {
+    int n = fmt_into(g_buf, 64, "%.2f", -3.25);
+    return hash_of(g_buf, n);
+}
+
+long emu_vsnprintf_e(void) {
+    int n = fmt_into(g_buf, 64, "%.1e", 1234.0);
+    return hash_of(g_buf, n);
+}
+
+long emu_vsnprintf_g(void) {
+    int n = fmt_into(g_buf, 64, "%g", 100000.0);
+    return hash_of(g_buf, n);
+}
+
+void emu_printf_float(void) {
+    printf("f=%.1f g=%g\n", 2.25, 1500.0);
+}

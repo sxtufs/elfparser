@@ -54,3 +54,52 @@ jint Java_elftrace_probe_version(jptr env, jptr self) {
     if (exception_check(env)) return -1;
     return get_version(env);
 }
+
+/* String slots, the way a native passes a string to Java and reads one back:
+   NewStringUTF (167), GetStringUTFLength (168), GetStringUTFChars (169),
+   ReleaseStringUTFChars (170), GetStringLength (164). The host hands back the
+   guest's own bytes, so the round trip must preserve them exactly. */
+jint Java_elftrace_probe_string(jptr env, jptr self) {
+    jptr (*new_string_utf)(jptr, const char *);
+    jint (*utf_length)(jptr, jptr);
+    const char *(*utf_chars)(jptr, jptr, unsigned char *);
+    void (*release_utf)(jptr, jptr, const char *);
+    jint (*length)(jptr, jptr);
+    jptr str;
+    unsigned char is_copy = 1;
+    const char *back;
+    jint n;
+
+    (void)self;
+    new_string_utf = (jptr (*)(jptr, const char *))entry(env, 167);
+    utf_length = (jint (*)(jptr, jptr))entry(env, 168);
+    utf_chars = (const char *(*)(jptr, jptr, unsigned char *))entry(env, 169);
+    release_utf = (void (*)(jptr, jptr, const char *))entry(env, 170);
+    length = (jint (*)(jptr, jptr))entry(env, 164);
+
+    str = new_string_utf(env, "héllo");
+    if (!str) return -1;
+    n = utf_length(env, str);
+    if (n != 6) return -2;
+    if (length(env, str) != 5) return -3;
+    back = utf_chars(env, str, &is_copy);
+    if (!back || is_copy) return -4;
+    /* Same bytes, and still readable after the release. */
+    if (back[1] != (char)0xC3 || back[2] != (char)0xA9) return -5;
+    release_utf(env, str, back);
+    if (back[0] != 'h' || back[5] != 'o') return -6;
+    return n;
+}
+
+/* A handle this run never created: the host must refuse and name the call
+   instead of dereferencing it as if it owned a string. */
+jint Java_elftrace_probe_bad_string(jptr env, jptr self) {
+    const char *(*utf_chars)(jptr, jptr, unsigned char *);
+    unsigned char is_copy = 1;
+    const char *back;
+
+    (void)self;
+    utf_chars = (const char *(*)(jptr, jptr, unsigned char *))entry(env, 169);
+    back = utf_chars(env, (jptr) 0x1234, &is_copy);
+    return back ? 1 : 0;
+}

@@ -90,13 +90,27 @@ that needs a real class, method or object stops the run with `stop_reason:
 live JVM backs the process (`live_vm`: true in the app, false on the host), so
 an answered `GetEnv` is never mistaken for a real VM.
 
+The string slots (`NewStringUTF`, `GetStringLength`, `GetStringUTFLength`,
+`GetStringUTFChars`, `ReleaseStringUTFChars`) work on the guest's own bytes:
+`NewStringUTF` returns an opaque handle for a string the emulator checked is
+readable, `GetStringUTFChars` hands back that same guest buffer and writes
+`JNI_FALSE` to `isCopy`, and the release frees nothing. A handle the run did not
+create (including a plain address) is refused by name — no character data is
+ever copied or invented.
+
 The `printf` family (`printf`, `sprintf`, `snprintf`, `vsprintf`, `vsnprintf`
 and the `__*_chk` forms) is served over guest memory rather than stubbed with
-`ret`: `%d`/`%i`, `%u`, `%x`/`%X`, `%o`, `%p`, `%c`, `%s` and `%%` with the
-`h`/`hh`/`l`/`ll`/`z`/`t`/`j` lengths, width (including `*`), precision and the
-`-`, `0`, `+`, space and `#` flags. `printf` output is reported as a
+`ret`: `%d`/`%i`, `%u`, `%x`/`%X`, `%o`, `%p`, `%c`, `%s`, `%f`/`%e`/`%g` (and
+the upper-case forms) with the `h`/`hh`/`l`/`ll`/`z`/`t`/`j` lengths, width
+(including `*`), precision and the `-`, `0`, `+`, space and `#` flags. Doubles
+are read from the vector bank on AArch64 and x86-64 and from a word pair on the
+32-bit ABIs. `printf` output is reported as a
 `printf: ...` warning because the emulator has no stdout; a conversion it cannot
 honour is named in the same list and the output stops there instead of printing
 something wrong. The 32-bit `va_list` forms are read as a pointer to the stack
 words, AArch64 as the register-save structure, and x86-64 as the System V
 structure.
+
+On ARM32 the engine has no VFP/NEON decoder, so the first `vmov`/`vldr` of a
+real Android image stops the run with `error: INSN_INVALID` plus a note naming
+that limitation; floating-point ARM32 code cannot be emulated by Unicorn 2.x.
