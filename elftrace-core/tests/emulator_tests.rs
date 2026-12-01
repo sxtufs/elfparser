@@ -930,3 +930,31 @@ fn a_string_handle_the_run_did_not_create_is_refused_by_name() {
         "{file}: {refused}"
     );
 }
+
+#[test]
+fn concurrent_runs_in_one_process_all_reach_their_trap() {
+    // Two Unicorn instances must not execute at once inside a process: the
+    // second start used to return at its entry point without running, which
+    // surfaced as a phantom `instruction_limit` under a parallel test run.
+    let ctx = ElfContext::open(&heap_path("heap_sample.so")).expect("heap fixture parses");
+    let address = function_address(&ctx, "emu_alloc_write");
+    let raw = std::fs::read(heap_path("heap_sample.so")).expect("heap fixture is committed");
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let raw = raw.clone();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..8 {
+                let run = emulate_function(&raw[..], address, &args(&[4]))
+                    .expect("concurrent emulation starts");
+                if run.stop_reason != "returned" {
+                    return format!("stop {} at {:?}", run.stop_reason, run.fault);
+                }
+            }
+            "ok".to_string()
+        }));
+    }
+    for handle in handles {
+        let result = handle.join().expect("worker thread");
+        assert_eq!(result, "ok");
+    }
+}

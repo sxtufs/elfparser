@@ -15,6 +15,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Mutex;
 
 use object::{
     Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
@@ -86,6 +87,13 @@ pub const DEFAULT_MAX_INSTRUCTIONS: u64 = 1_000_000;
 pub const MAX_INSTRUCTIONS_LIMIT: u64 = 20_000_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
+
+/// Unicorn instances cannot run concurrently inside one process: a second
+/// `emu_start` while another is executing returns at once without executing a
+/// single instruction, which used to surface as a phantom `instruction_limit`
+/// whenever two emulations ran on different threads. Runs are serialised here
+/// instead of trusting per-instance isolation.
+static EMULATION_LOCK: Mutex<()> = Mutex::new(());
 
 // ELF relocation types (AArch64) this loader understands.
 const R_AARCH64_ABS64: u32 = 257;
@@ -2332,6 +2340,10 @@ pub fn emulate_function(
             MAX_ARGS
         ));
     }
+
+    // Held for the whole run: Unicorn must not have two instances executing at
+    // once in the same process (see `EMULATION_LOCK`).
+    let _exclusive = EMULATION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let (segs, is_dynamic, kind) = elf_segments(raw)?;
     let obj = object::File::parse(raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
