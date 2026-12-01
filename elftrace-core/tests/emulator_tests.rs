@@ -630,24 +630,8 @@ fn the_printf_family_formats_over_guest_memory() {
             huge.stub_notes
         );
 
-        // Doubles read from the vector bank or stack word pairs. Unicorn 2.x's
-        // ARM32 translator has no VFP/NEON decoder, so an ARM32 image stops on
-        // its first `vmov`: that is reported by name, never a silent wrong sum.
-        if file == "print_sample_arm32.so" {
-            let float = run("emu_snprintf_float");
-            assert!(
-                !float.returned,
-                "{file}: {}",
-                "with no VFP decoder a float export must not claim a result"
-            );
-            assert!(
-                float.stub_notes.iter().any(|n| n.contains("VFP")),
-                "{file}: the missing VFP decoder is named: {:?}",
-                float.stub_notes
-            );
-            continue;
-        }
-
+        // Doubles read from the vector bank or stack word pairs. ARM32 needs
+        // FPEXC.EN set (the emulator does it), and the same text must come out.
         let float = run("emu_snprintf_float");
         assert!(float.returned, "{file}: {:?}", float.stub_notes);
         assert_eq!(

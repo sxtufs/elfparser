@@ -2392,6 +2392,13 @@ pub fn emulate_function(
         );
     }
 
+    if matches!(guest, Guest::Arm32 { .. }) {
+        // AArch32 gates every VFP/NEON instruction on FPEXC.EN, which resets
+        // clear; without it the translator treats `vmov`/`vldr` as undefined.
+        emu.reg_write(RegisterARM::FPEXC, 0x4000_0000u64)
+            .map_err(|e| format!("Failed to enable the ARM32 floating-point unit: {}", e))?;
+    }
+
     let mapped: Vec<(u64, u64)> = runs.iter().map(|(s, e, _)| (*s, *e)).collect();
     let mut stubs = StubTable {
         base: stub_base,
@@ -2870,12 +2877,12 @@ pub fn emulate_function(
         }
     };
     let mut st_notes = st_notes;
-    // Unicorn 2.x's ARM32 translator carries no VFP/NEON decoder, so the first
-    // `vmov`/`vldr` of a real Android image stops the run with an invalid
-    // instruction. Name the limitation instead of leaving it as a bare error.
+    // The ARM32 translator now runs VFP (FPEXC.EN is set when the guest
+    // loads), so an invalid instruction here is a genuinely unsupported
+    // encoding — NEON in this engine's AArch32 decoder, for instance.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
         st_notes.push(
-            "ARM32: this engine has no VFP/NEON decoder, so floating-point code cannot run"
+            "ARM32: the engine rejected this instruction encoding (NEON or another unsupported form)"
                 .to_string(),
         );
     }

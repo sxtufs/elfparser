@@ -111,6 +111,8 @@ something wrong. The 32-bit `va_list` forms are read as a pointer to the stack
 words, AArch64 as the register-save structure, and x86-64 as the System V
 structure.
 
-On ARM32 the engine has no VFP/NEON decoder, so the first `vmov`/`vldr` of a
-real Android image stops the run with `error: INSN_INVALID` plus a note naming
-that limitation; floating-point ARM32 code cannot be emulated by Unicorn 2.x.
+On ARM32 the emulator sets `FPEXC.EN` when the guest loads: AArch32 gates every
+VFP instruction on that bit and Unicorn resets it clear, so without it the first
+`vmov`/`vldr` stopped the run with `error: INSN_INVALID`. With it set, VFP code
+runs and `%f`/`%e`/`%g` produce the same text as the other architectures. NEON
+encodings the engine's AArch32 decoder rejects are still named in a note.
