@@ -343,7 +343,7 @@ struct HookState {
 /// instruction set in bit 0 of `st_value`; `ElfContext::syms_map` masks it off,
 /// so emulation re-reads the raw value. Addresses with no symbol at all (a
 /// recovered `sub_<addr>`) fall back to the same call walk the decompiler uses.
-fn arm32_thumb_mode(obj: &object::File<'_>, target: u64) -> bool {
+fn arm32_thumb_mode(obj: &object::File<'_>, segs: &[SegmentLoad], target: u64) -> bool {
     use object::{Object, ObjectSymbol};
     let from_symbol = obj
         .symbols()
@@ -352,8 +352,33 @@ fn arm32_thumb_mode(obj: &object::File<'_>, target: u64) -> bool {
         .map(|sym| sym.address() & 1 == 1);
     match from_symbol {
         Some(thumb) => thumb,
-        None => crate::ghidra::arm32_discovered_thumb(obj, target).unwrap_or(false),
+        None => {
+            crate::ghidra::arm32_discovered_thumb(obj, target).unwrap_or(false)
+                || thumb_veneer_at(segs, target)
+        }
     }
+}
+
+/// A linker Thumb veneer: `movw ip, #lo; movt ip, #hi; add ip, pc; bx ip`.
+/// It carries no symbol of its own, and its `movw` is a Thumb 32-bit word that
+/// an ARM decoder reads as a coprocessor store, so the mode matters.
+fn thumb_veneer_at(segs: &[SegmentLoad], target: u64) -> bool {
+    let Some(seg) = segs
+        .iter()
+        .find(|s| target >= s.vaddr && target + 12 <= s.vaddr + s.memsz.max(s.data.len() as u64))
+    else {
+        return false;
+    };
+    let at = (target - seg.vaddr) as usize;
+    let Some(bytes) = seg.data.get(at..at + 12) else {
+        return false;
+    };
+    let hw = |i: usize| u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
+    let movw = hw(0) & 0xffe0 == 0xf240;
+    let movt = hw(2) & 0xffe0 == 0xf2c0;
+    let add_pc = hw(4) == 0x44fc;
+    let bx_ip = hw(5) == 0x4760;
+    (movw && movt && add_pc) || (movw && hw(2) == 0x447c && bx_ip)
 }
 
 fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool, ArchKind), String> {
@@ -976,7 +1001,7 @@ fn strip_g_zeros(text: String) -> String {
 
 #[cfg(test)]
 mod float_format_tests {
-    use super::fmt_float;
+    use super::{fmt_float, thumb_veneer_at, Prot, SegmentLoad};
 
     /// Every expectation below is glibc `printf` on the same conversion and
     /// value, so the emulator renders a guest `snprintf` the way the guest
@@ -1029,6 +1054,23 @@ mod float_format_tests {
         assert_eq!(render(f64::NAN, b'f', None, false), "nan");
         let (sign, digits) = fmt_float(f64::INFINITY, b'f', None, true, false, false);
         assert_eq!((sign.as_str(), digits.as_str()), ("+", "inf"));
+    }
+
+    #[test]
+    fn thumb_veneer_is_recognized_by_its_movw_movt_shape() {
+        // movw ip,#0x14ac ; movt ip,#0 ; add ip,pc ; bx ip  (Thumb-2)
+        let mut bytes = Vec::new();
+        for hw in [0xf24cu16, 0x14ac, 0xf2c0, 0x0000, 0x44fc, 0x4760] {
+            bytes.extend_from_slice(&hw.to_le_bytes());
+        }
+        let segs = vec![SegmentLoad {
+            vaddr: 0x1000,
+            memsz: bytes.len() as u64,
+            data: bytes,
+            prot: Prot::ALL,
+        }];
+        assert!(thumb_veneer_at(&segs, 0x1000));
+        assert!(!thumb_veneer_at(&segs, 0x1004));
     }
 }
 
@@ -2196,7 +2238,7 @@ pub fn emulate_function(
     let guest = match kind {
         ArchKind::Arm64 => Guest::Arm64,
         ArchKind::Arm32 => Guest::Arm32 {
-            thumb: address & 1 != 0 || arm32_thumb_mode(&obj, target),
+            thumb: address & 1 != 0 || arm32_thumb_mode(&obj, &segs, target),
         },
         ArchKind::X86_64 => Guest::X86_64,
         ArchKind::X86_32 => Guest::X86_32,
@@ -2666,7 +2708,9 @@ pub fn emulate_function(
             let receiver = heap.borrow_mut().alloc(CONSTRUCT_OBJECT_SIZE);
             let ctor_start = bias
                 + ctor
-                + u64::from(matches!(guest, Guest::Arm32 { .. }) && arm32_thumb_mode(&obj, ctor));
+                + u64::from(
+                    matches!(guest, Guest::Arm32 { .. }) && arm32_thumb_mode(&obj, &segs, ctor),
+                );
             if receiver == 0 {
                 construct_note = Some(format!(
                     "construct_this: no heap space for the {} byte object, so this/self stays null",
