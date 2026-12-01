@@ -124,12 +124,22 @@ fn rejects_a_non_executable_address_with_the_executable_ranges() {
 }
 
 #[test]
-fn rejects_a_non_arm_image() {
-    let host =
-        std::fs::read(std::env::current_exe().expect("test binary")).expect("read test binary");
-    let error = emulate_function(&host, 0x1000, &EmulationOptions::default())
-        .expect_err("the host binary is not AArch64 or ARM32");
-    assert!(error.contains("AArch64 and ARM32 code only"), "{error}");
+fn rejects_an_unsupported_architecture() {
+    // A header-only ELF64 declaring RISC-V: parses, but is no guest we run.
+    let mut elf = vec![0u8; 64];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2; // 64-bit
+    elf[5] = 1; // little-endian
+    elf[6] = 1; // EV_CURRENT
+    elf[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+    elf[18..20].copy_from_slice(&243u16.to_le_bytes()); // EM_RISCV
+    elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+    elf[52..54].copy_from_slice(&64u16.to_le_bytes());
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+    let error = emulate_function(&elf, 0x1000, &EmulationOptions::default())
+        .expect_err("RISC-V is not an emulated guest");
+    assert!(error.contains("code only"), "{error}");
 }
 
 #[test]
@@ -216,4 +226,30 @@ fn arm32_rejects_more_than_four_register_arguments() {
     let error = emulate_function(&ctx.raw[..], address, &args(&[0, 1, 2, 3, 4]))
         .expect_err("AAPCS32 takes four register arguments");
     assert!(error.contains("at most 4"), "{error}");
+}
+
+// ---- x86-64 and i386 fixtures: tests/fixtures/x86_sample{,32}.so ------------
+
+fn x86_run(fixture: &str, name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
+    let path = format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), fixture);
+    let ctx = ElfContext::open(&path).expect("x86 fixture parses as ELF");
+    let address = function_address(&ctx, name);
+    emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+#[test]
+fn emulates_an_x86_64_function_through_the_sysv_abi() {
+    // compute(x, y) = x*3 + 1 + y, with the helper called through the PLT.
+    let run = x86_run("x86_sample.so", "compute", args(&[3, 10]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 20);
+    assert_eq!(run.arg_registers.first(), Some(&20));
+}
+
+#[test]
+fn emulates_an_i386_function_through_the_cdecl_abi() {
+    let run = x86_run("x86_sample32.so", "compute", args(&[3, 10]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 20);
+    assert_eq!(run.arg_registers.first(), Some(&20));
 }
