@@ -639,6 +639,16 @@ fn the_printf_family_formats_over_guest_memory() {
             hash("1.500|2.500000e+00|0.0001"),
             "{file}: %f/%e/%g text"
         );
+        assert_eq!(
+            float.stop_reason, "returned",
+            "{file}: a float export finishes on its own `ret`: {:?}",
+            float.fault
+        );
+        assert!(
+            !float.stub_notes.iter().any(|n| n.contains("VFP")),
+            "{file}: no note claims a missing VFP decoder: {:?}",
+            float.stub_notes
+        );
 
         let list_float = run("emu_vsnprintf_float");
         assert!(list_float.returned, "{file}: {:?}", list_float.stub_notes);
