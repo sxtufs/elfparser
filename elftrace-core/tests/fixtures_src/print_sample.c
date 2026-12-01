@@ -47,3 +47,16 @@ long emu_vsnprintf_hash(void) {
     int n = fmt_into(g_buf, 64, "%d|%s|%c", 12, "ok", 'Z');
     return hash_of(g_buf, n);
 }
+
+/* Non-ASCII must reach the guest as the bytes it came in as, not re-encoded. */
+long emu_snprintf_bytes(void) {
+    char *p = (char *)malloc(16);
+    int n = snprintf(p, 16, "%s", "\xc3\xa9");
+    return n * 1000 + (unsigned char)p[0] * 256 + (unsigned char)p[1];
+}
+
+/* A width of a billion must not turn into a billion-byte buffer. */
+long emu_snprintf_huge(void) {
+    char *p = (char *)malloc(8);
+    return snprintf(p, 8, "%1000000000d", 1);
+}

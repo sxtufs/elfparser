@@ -610,6 +610,25 @@ fn the_printf_family_formats_over_guest_memory() {
             hash("12|ok|Z"),
             "{file}: vsnprintf text"
         );
+
+        // Two source bytes must stay two bytes on the way out.
+        let raw = run("emu_snprintf_bytes");
+        assert!(raw.returned, "{file}: {:?}", raw.stub_notes);
+        assert_eq!(
+            raw.return_value,
+            2 * 1000 + 0xc3 * 256 + 0xa9,
+            "{file}: a byte string is copied, not re-encoded"
+        );
+
+        // A huge width is clamped to one stub transfer instead of allocating it.
+        let huge = run("emu_snprintf_huge");
+        assert!(huge.returned, "{file}: {:?}", huge.stub_notes);
+        assert_eq!(huge.return_value, 0x10_0000, "{file}: width clamped");
+        assert!(
+            huge.stub_notes.iter().any(|n| n.contains("clamped")),
+            "{file}: the clamp is reported: {:?}",
+            huge.stub_notes
+        );
     }
 }
 

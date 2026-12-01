@@ -667,6 +667,36 @@ fn varargs(uc: &Unicorn<'_, ()>, guest: Guest, call: &PrintCall) -> VarArgs {
     }
 }
 
+/// A width or precision larger than one stub transfer would allocate that many
+/// bytes for nothing; cap it and say so.
+fn clamp_span(value: usize, notes: &mut Vec<String>) -> usize {
+    let cap = MAX_STUB_XFER as usize;
+    if value > cap {
+        notes.push(format!(
+            "printf: a width or precision of {value} is clamped to {cap}"
+        ));
+        cap
+    } else {
+        value
+    }
+}
+
+/// The formatter works in characters so padding counts one per column; the
+/// guest wants the original bytes back, so map below U+0100 straight through.
+fn guest_bytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        let code = ch as u32;
+        if code < 0x100 {
+            out.push(code as u8);
+        } else {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
+}
+
 /// One numeric conversion, already reduced to a sign, a prefix and digits.
 fn pad_number(
     sign: &str,
@@ -740,9 +770,9 @@ fn format_guest(
             let star = args.next(uc) as i64;
             if star < 0 {
                 left = true;
-                width = Some(star.unsigned_abs() as usize);
+                width = Some(clamp_span(star.unsigned_abs() as usize, notes));
             } else {
-                width = Some(star as usize);
+                width = Some(clamp_span(star as usize, notes));
             }
         } else {
             let mut value = 0usize;
@@ -757,7 +787,7 @@ fn format_guest(
                 }
             }
             if any {
-                width = Some(value);
+                width = Some(clamp_span(value, notes));
             }
         }
         let mut precision: Option<usize> = None;
@@ -767,7 +797,7 @@ fn format_guest(
                 i += 1;
                 let star = args.next(uc) as i64;
                 if star >= 0 {
-                    precision = Some(star as usize);
+                    precision = Some(clamp_span(star as usize, notes));
                 }
             } else {
                 let mut value = 0usize;
@@ -779,7 +809,7 @@ fn format_guest(
                         break;
                     }
                 }
-                precision = Some(value);
+                precision = Some(clamp_span(value, notes));
             }
         }
         // 0: int, 1: long, 2: long long, 3: size_t/ptrdiff/j; 4: short, 5: char.
@@ -948,7 +978,8 @@ fn service_print(
     let fmt = call_arg(uc, guest, call.fmt);
     let mut args = varargs(uc, guest, call);
     let text = format_guest(uc, fmt, &mut args, notes);
-    let total = text.len() as u64;
+    let bytes = guest_bytes(&text);
+    let total = bytes.len() as u64;
     match call.dst {
         None => notes.push(format!("printf: {text}")),
         Some(dst_index) => {
@@ -957,7 +988,6 @@ fn service_print(
                 Some(index) => call_arg(uc, guest, index),
                 None => u64::MAX,
             };
-            let bytes = text.as_bytes();
             let cap = if limit == u64::MAX {
                 bytes.len()
             } else {
