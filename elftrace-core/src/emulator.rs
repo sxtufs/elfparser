@@ -611,7 +611,7 @@ impl VarArgs {
             }
             VarArgs::X64 { ap } => {
                 let gp = read_u32(uc, *ap);
-                let value = if gp < 48 {
+                if gp < 48 {
                     let reg_save = read_u64(uc, *ap + 16);
                     let value = read_u64(uc, reg_save + gp as u64);
                     let _ = uc.mem_write(*ap, &(gp + 8).to_le_bytes());
@@ -621,8 +621,7 @@ impl VarArgs {
                     let value = read_u64(uc, overflow);
                     let _ = uc.mem_write(*ap + 8, &(overflow + 8).to_le_bytes());
                     value
-                };
-                value
+                }
             }
             VarArgs::Arm64 {
                 stack,
