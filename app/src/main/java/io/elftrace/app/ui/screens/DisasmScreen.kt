@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.CallHierarchy
+import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
 import io.elftrace.app.core.models.PropagatedPatch
@@ -47,6 +48,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val instructions by viewModel.instructions.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
+    val elfInfo by viewModel.elfInfo.collectAsState()
     val undoDepth by viewModel.undoDepth.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -989,6 +991,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     EmulationPanel(
                         address = currentAddr,
                         name = shortTitle,
+                        arch = elfInfo?.emuArch ?: EmuArch.UNKNOWN,
                         emulate = viewModel::emulateFunction,
                         onRunningChange = { emulateRunning = it },
                         onClose = { showEmulateDialog = false },

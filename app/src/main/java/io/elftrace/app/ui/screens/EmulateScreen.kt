@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.LocalELFTraceColors
@@ -206,6 +207,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                 EmulationPanel(
                     address = target.value,
                     name = target.displayName,
+                    arch = info?.emuArch ?: EmuArch.UNKNOWN,
                     emulate = viewModel::emulateFunction
                 )
             }

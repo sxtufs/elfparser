@@ -259,15 +259,21 @@ struct HookState {
     fault: Option<Fault>,
 }
 
-/// Whether `target` starts a Thumb function according to the ELF symbol
-/// tables. ARM32 code pointers carry the instruction set in bit 0 of
-/// `st_value`; `ElfContext::syms_map` masks it off, so emulation re-reads the
-/// raw value and does not silently run Thumb code as ARM.
-fn is_thumb_entry(obj: &object::File<'_>, target: u64) -> bool {
+/// Whether `target` starts a Thumb function. ARM32 code pointers carry the
+/// instruction set in bit 0 of `st_value`; `ElfContext::syms_map` masks it off,
+/// so emulation re-reads the raw value. Addresses with no symbol at all (a
+/// recovered `sub_<addr>`) fall back to the same call walk the decompiler uses.
+fn arm32_thumb_mode(obj: &object::File<'_>, target: u64) -> bool {
     use object::{Object, ObjectSymbol};
-    obj.symbols()
+    let from_symbol = obj
+        .symbols()
         .chain(obj.dynamic_symbols())
-        .any(|sym| sym.address() & !1 == target && sym.address() & 1 == 1)
+        .find(|sym| sym.address() & !1 == target && sym.address() != 0)
+        .map(|sym| sym.address() & 1 == 1);
+    match from_symbol {
+        Some(thumb) => thumb,
+        None => crate::ghidra::arm32_discovered_thumb(obj, target).unwrap_or(false),
+    }
 }
 
 fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool, ArchKind), String> {
@@ -571,7 +577,7 @@ pub fn emulate_function(
     let guest = match kind {
         ArchKind::Arm64 => Guest::Arm64,
         ArchKind::Arm32 => Guest::Arm32 {
-            thumb: address & 1 != 0 || is_thumb_entry(&obj, target),
+            thumb: address & 1 != 0 || arm32_thumb_mode(&obj, target),
         },
         ArchKind::X86_64 => Guest::X86_64,
         ArchKind::X86_32 => Guest::X86_32,

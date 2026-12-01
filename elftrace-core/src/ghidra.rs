@@ -756,6 +756,18 @@ struct Arm32CodeModes {
     thumb_ranges: Vec<(u64, u64)>,
 }
 
+/// Whether an address the ELF symbol tables do not cover was reached as Thumb
+/// by the call walk (`bl` keeps the mode, `blx` switches it). Used by the
+/// emulator for recovered `sub_<addr>` functions.
+pub(crate) fn arm32_discovered_thumb(obj: &object::File, target: u64) -> Option<bool> {
+    let modes = arm32_code_modes(obj);
+    modes
+        .discovered
+        .iter()
+        .find(|(addr, _)| *addr == target)
+        .map(|(_, thumb)| *thumb)
+}
+
 fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
     use object::{Object, ObjectSymbol};
     use std::collections::{BTreeMap, VecDeque};

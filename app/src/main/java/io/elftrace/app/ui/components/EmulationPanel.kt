@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
+import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 
@@ -22,6 +23,7 @@ import io.elftrace.app.ui.theme.LocalELFTraceColors
 fun EmulationPanel(
     address: Long,
     name: String? = null,
+    arch: EmuArch = EmuArch.UNKNOWN,
     emulate: (Long, String, (EmulationReport) -> Unit) -> Unit,
     onRunningChange: (Boolean) -> Unit = {},
     onClose: (() -> Unit)? = null,
@@ -62,7 +64,7 @@ fun EmulationPanel(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Comma-separated x0..x7 values, decimal or 0x hex",
+                text = arch.argumentHint,
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
@@ -143,7 +145,7 @@ fun EmulationPanel(
                     fontSize = 12.sp
                 )
             } else {
-                EmuResultRow("Return", "x0 = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
+                EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
                 EmuResultRow("Stopped", current.stop_reason, colors)
                 current.return_string?.let {
                     EmuResultRow("Return string", "\"$it\"", colors)

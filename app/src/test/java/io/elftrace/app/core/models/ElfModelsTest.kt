@@ -147,3 +147,32 @@ class McpServerAddressTest {
         assertFalse(isCellularInterface("wlan1"))
     }
 }
+
+/** Emulation labels must follow the image's instruction set, not assume arm64. */
+class EmuArchTest {
+    @Test
+    fun `e_machine maps to the instruction set`() {
+        assertEquals(EmuArch.AARCH64, EmuArch.of(183))
+        assertEquals(EmuArch.ARM32, EmuArch.of(40))
+        assertEquals(EmuArch.X86_64, EmuArch.of(62))
+        assertEquals(EmuArch.I386, EmuArch.of(3))
+        assertEquals(EmuArch.UNKNOWN, EmuArch.of(243))
+    }
+
+    @Test
+    fun `return register and argument hint match the abi`() {
+        assertEquals("x0", EmuArch.AARCH64.returnRegister)
+        assertEquals("r0", EmuArch.ARM32.returnRegister)
+        assertEquals("rax", EmuArch.X86_64.returnRegister)
+        assertEquals("eax", EmuArch.I386.returnRegister)
+        assertEquals(4, EmuArch.ARM32.maxArgs)
+        assertTrue(EmuArch.ARM32.argumentHint.contains("r0..r3"))
+        assertTrue(EmuArch.X86_64.argumentHint.contains("rdi"))
+    }
+
+    @Test
+    fun `elf info exposes its instruction set`() {
+        assertEquals(EmuArch.ARM32, ElfInfo(e_machine = 40).emuArch)
+        assertEquals(EmuArch.X86_64, ElfInfo(e_machine = 62).emuArch)
+    }
+}

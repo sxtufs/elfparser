@@ -20,6 +20,25 @@ data class ElfSectionDTO(
     val size: Long = 0
 )
 
+/** Instruction set of the open image, used for emulation register labels. */
+enum class EmuArch(val returnRegister: String, val maxArgs: Int, val argumentHint: String) {
+    AARCH64("x0", 8, "Comma-separated x0..x7 values, decimal or 0x hex"),
+    ARM32("r0", 4, "Comma-separated r0..r3 values (Thumb is detected from the symbol table)"),
+    X86_64("rax", 8, "Comma-separated: rdi, rsi, rdx, rcx, r8, r9, then stack slots"),
+    I386("eax", 8, "Comma-separated stack arguments, first argument first (cdecl)"),
+    UNKNOWN("x0", 8, "Comma-separated argument values, decimal or 0x hex");
+
+    companion object {
+        fun of(eMachine: Int): EmuArch = when (eMachine) {
+            183 -> AARCH64
+            40 -> ARM32
+            62 -> X86_64
+            3 -> I386
+            else -> UNKNOWN
+        }
+    }
+}
+
 data class ElfInfo(
     val e_machine: Int = 0,
     val entry: Long = 0,
@@ -31,6 +50,8 @@ data class ElfInfo(
     val segments: List<ElfSegmentDTO> = emptyList(),
     val sections: List<ElfSectionDTO> = emptyList()
 ) {
+    val emuArch: EmuArch
+        get() = EmuArch.of(e_machine)
     /** Address inside a section the loader may execute (flags carry `X`). When
      *  the image carries no executable section flags to judge by, treat every
      *  address as a candidate rather than emptying the list. */

@@ -253,3 +253,22 @@ fn emulates_an_i386_function_through_the_cdecl_abi() {
     assert_eq!(run.return_value, 20);
     assert_eq!(run.arg_registers.first(), Some(&20));
 }
+
+#[test]
+fn emulates_thumb_code_only_the_call_walk_knows() {
+    // `thumb_local` is hidden and stripped from `.symtab`; only `thumb_entry`
+    // survives in `.dynsym`, so the stripped image has no symbol at 0x378.
+    // The bl-walk the decompiler uses must still mark it Thumb.
+    let sample = arm32_context();
+    let address = function_address(&sample, "thumb_local");
+    assert_eq!(address & 1, 0, "the context masks st_value's Thumb bit");
+    let path = format!(
+        "{}/tests/fixtures/arm32_stripped.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let stripped = ElfContext::open(&path).expect("stripped fixture parses as ELF");
+    let run = emulate_function(&stripped.raw[..], address, &args(&[3]))
+        .unwrap_or_else(|e| panic!("thumb_local: {e}"));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 13);
+}
