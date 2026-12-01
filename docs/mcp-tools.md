@@ -114,5 +114,6 @@ structure.
 On ARM32 the emulator sets `FPEXC.EN` when the guest loads: AArch32 gates every
 VFP instruction on that bit and Unicorn resets it clear, so without it the first
 `vmov`/`vldr` stopped the run with `error: INSN_INVALID`. With it set, VFP code
-runs and `%f`/`%e`/`%g` produce the same text as the other architectures. NEON
-encodings the engine's AArch32 decoder rejects are still named in a note.
+runs and `%f`/`%e`/`%g` produce the same text as the other architectures. The
+engine's AArch32 decoder also executes verified NEON (`vadd.i32`, `vld1.32`);
+an encoding it rejects is reported in a note.

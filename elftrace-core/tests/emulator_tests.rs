@@ -753,6 +753,32 @@ fn a_jni_call_the_host_cannot_make_stops_the_run_by_name() {
 }
 
 #[test]
+fn arm32_neon_vectors_execute_instead_of_being_rejected() {
+    let path = format!(
+        "{}/tests/fixtures/neon_sample_arm32.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = ElfContext::open(&path).expect("neon fixture parses as ELF");
+    let add = function_address(&ctx, "neon_add");
+    let run = emulate_function(&ctx.raw[..], add, &EmulationOptions::default())
+        .unwrap_or_else(|e| panic!("neon_add: {e}"));
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    assert!(
+        !run.stop_reason.contains("INSN_INVALID"),
+        "a vector add must decode: {:?}",
+        run.stub_notes
+    );
+    let load = function_address(&ctx, "neon_load");
+    let load_run = emulate_function(&ctx.raw[..], load, &EmulationOptions::default())
+        .unwrap_or_else(|e| panic!("neon_load: {e}"));
+    assert!(
+        !load_run.stop_reason.contains("INSN_INVALID"),
+        "a vector load must decode: {:?}",
+        load_run.stub_notes
+    );
+}
+
+#[test]
 fn explicit_arguments_win_over_the_jni_table() {
     for file in jni_files() {
         let run = heap_run(file, "JNI_OnLoad", args(&[0x1000]));

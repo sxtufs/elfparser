@@ -2877,12 +2877,11 @@ pub fn emulate_function(
         }
     };
     let mut st_notes = st_notes;
-    // The ARM32 translator now runs VFP (FPEXC.EN is set when the guest
-    // loads), so an invalid instruction here is a genuinely unsupported
-    // encoding — NEON in this engine's AArch32 decoder, for instance.
+    // VFP runs (FPEXC.EN is set at load), so an invalid instruction here is a
+    // genuinely unsupported encoding, or a Thumb veneer entered in ARM mode.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
         st_notes.push(
-            "ARM32: NEON is not in this engine's AArch32 decoder; scalar VFP runs, but this instruction does not"
+            "ARM32: the engine rejected this instruction encoding; it is not VFP, which does run"
                 .to_string(),
         );
     }
