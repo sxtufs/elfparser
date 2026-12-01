@@ -34,6 +34,9 @@ const STACK_SIZE: u64 = 0x4_0000;
 /// Bump heap for the allocator imports, mapped right after the stack.
 const HEAP_SIZE: u64 = 0x10_0000;
 const HEAP_ALIGN: u64 = 16;
+/// Receiver allocated for construct-then-call: one page of zeroed heap, the
+/// caller's allocation a C++ constructor expects in this/self.
+const CONSTRUCT_OBJECT_SIZE: u64 = 0x1000;
 /// One 16-byte slot per imported symbol: `ret` plus padding.
 const STUB_STRIDE: u64 = 16;
 const STUB_SLOTS: u64 = 1024;
@@ -180,6 +183,10 @@ pub struct EmulationOptions {
     pub max_instructions: u64,
     pub timeout_ms: u64,
     pub capture_writes: bool,
+    /// Build the receiver before the call: run the class's argument-less C++
+    /// constructor (the same image, no faked pointer) and pass the object it
+    /// returns as this/self. Only used when `args` and `stack_string` are empty.
+    pub construct_this: bool,
 }
 
 impl Default for EmulationOptions {
@@ -190,6 +197,7 @@ impl Default for EmulationOptions {
             max_instructions: DEFAULT_MAX_INSTRUCTIONS,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             capture_writes: true,
+            construct_this: false,
         }
     }
 }
@@ -231,6 +239,10 @@ pub struct Emulation {
     pub return_string: Option<String>,
     pub skipped_relocations: u64,
     pub stub_imports: usize,
+    /// Object the constructor returned, when `construct_this` built one.
+    pub constructed: Option<u64>,
+    /// Why the constructor was not used, when `construct_this` asked for one.
+    pub construct_note: Option<String>,
 }
 
 impl Emulation {
@@ -1149,96 +1161,101 @@ pub fn emulate_function(
         };
         registers.insert(0, ptr);
     }
-    match guest {
-        Guest::Arm32 { .. } => {
-            const ARMV7_ARGS: [RegisterARM; 4] = [
-                RegisterARM::R0,
-                RegisterARM::R1,
-                RegisterARM::R2,
-                RegisterARM::R3,
-            ];
-            for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
-                emu.reg_write(ARMV7_ARGS[index], *value)
-                    .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
-            }
-            emu.reg_write(RegisterARM::SP, sp)
-                .map_err(|e| format!("Failed to set SP: {}", e))?;
-            emu.reg_write(RegisterARM::LR, trap)
-                .map_err(|e| format!("Failed to set LR: {}", e))?;
-        }
-        Guest::Arm64 => {
-            for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
-                let reg = [
-                    RegisterARM64::X0,
-                    RegisterARM64::X1,
-                    RegisterARM64::X2,
-                    RegisterARM64::X3,
-                    RegisterARM64::X4,
-                    RegisterARM64::X5,
-                    RegisterARM64::X6,
-                    RegisterARM64::X7,
-                ][index];
-                emu.reg_write(reg, *value)
-                    .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
-            }
-            emu.reg_write(RegisterARM64::SP, sp)
-                .map_err(|e| format!("Failed to set SP: {}", e))?;
-            emu.reg_write(RegisterARM64::X30, trap)
-                .map_err(|e| format!("Failed to set LR: {}", e))?;
-        }
-        Guest::X86_64 | Guest::X86_32 => {
-            let is_32 = matches!(guest, Guest::X86_32);
-            let top = (stack_top - 16) & !15;
-            let mut cur = top;
-            let push = |emu: &mut Unicorn<'_, ()>, addr: u64, value: u64| {
-                if is_32 {
-                    emu.mem_write(addr, &(value as u32).to_le_bytes())
-                } else {
-                    emu.mem_write(addr, &value.to_le_bytes())
-                }
-                .map_err(|e| format!("Failed to set up the stack: {}", e))
-            };
-            // cdecl: push the arguments last-to-first, then the return address.
-            if is_32 {
-                for value in registers.iter().rev() {
-                    cur -= 4;
-                    push(&mut emu, cur, *value)?;
-                }
-                cur -= 4;
-                push(&mut emu, cur, trap)?;
-            } else {
-                cur -= 8;
-                push(&mut emu, cur, trap)?;
-            }
-            if is_32 {
-                emu.reg_write(RegisterX86::ESP, cur)
-                    .map_err(|e| format!("Failed to set ESP: {}", e))?;
-            } else {
-                const SYSV_ARGS: [RegisterX86; 6] = [
-                    RegisterX86::RDI,
-                    RegisterX86::RSI,
-                    RegisterX86::RDX,
-                    RegisterX86::RCX,
-                    RegisterX86::R8,
-                    RegisterX86::R9,
+    // Loads one call's registers, stack and return trap onto `emu`. Used twice
+    // for construct-then-call: once for the constructor, once for the target.
+    let set_up = |emu: &mut Unicorn<'_, ()>,
+                  guest: Guest,
+                  registers: &[u64],
+                  sp: u64|
+     -> Result<(), String> {
+        match guest {
+            Guest::Arm32 { .. } => {
+                const ARMV7_ARGS: [RegisterARM; 4] = [
+                    RegisterARM::R0,
+                    RegisterARM::R1,
+                    RegisterARM::R2,
+                    RegisterARM::R3,
                 ];
                 for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
-                    if index < SYSV_ARGS.len() {
-                        emu.reg_write(SYSV_ARGS[index], *value)
-                            .map_err(|e| format!("Failed to set argument {}: {}", index, e))?;
-                    } else {
-                        push(
-                            &mut emu,
-                            cur + 8 + 8 * (index - SYSV_ARGS.len()) as u64,
-                            *value,
-                        )?;
-                    }
+                    emu.reg_write(ARMV7_ARGS[index], *value)
+                        .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
                 }
-                emu.reg_write(RegisterX86::RSP, cur)
-                    .map_err(|e| format!("Failed to set RSP: {}", e))?;
+                emu.reg_write(RegisterARM::SP, sp)
+                    .map_err(|e| format!("Failed to set SP: {}", e))?;
+                emu.reg_write(RegisterARM::LR, trap)
+                    .map_err(|e| format!("Failed to set LR: {}", e))?;
+            }
+            Guest::Arm64 => {
+                for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+                    let reg = [
+                        RegisterARM64::X0,
+                        RegisterARM64::X1,
+                        RegisterARM64::X2,
+                        RegisterARM64::X3,
+                        RegisterARM64::X4,
+                        RegisterARM64::X5,
+                        RegisterARM64::X6,
+                        RegisterARM64::X7,
+                    ][index];
+                    emu.reg_write(reg, *value)
+                        .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
+                }
+                emu.reg_write(RegisterARM64::SP, sp)
+                    .map_err(|e| format!("Failed to set SP: {}", e))?;
+                emu.reg_write(RegisterARM64::X30, trap)
+                    .map_err(|e| format!("Failed to set LR: {}", e))?;
+            }
+            Guest::X86_64 | Guest::X86_32 => {
+                let is_32 = matches!(guest, Guest::X86_32);
+                let top = (stack_top - 16) & !15;
+                let mut cur = top;
+                let push = |emu: &mut Unicorn<'_, ()>, addr: u64, value: u64| {
+                    if is_32 {
+                        emu.mem_write(addr, &(value as u32).to_le_bytes())
+                    } else {
+                        emu.mem_write(addr, &value.to_le_bytes())
+                    }
+                    .map_err(|e| format!("Failed to set up the stack: {}", e))
+                };
+                // cdecl: push the arguments last-to-first, then the return address.
+                if is_32 {
+                    for value in registers.iter().rev() {
+                        cur -= 4;
+                        push(emu, cur, *value)?;
+                    }
+                    cur -= 4;
+                    push(emu, cur, trap)?;
+                } else {
+                    cur -= 8;
+                    push(emu, cur, trap)?;
+                }
+                if is_32 {
+                    emu.reg_write(RegisterX86::ESP, cur)
+                        .map_err(|e| format!("Failed to set ESP: {}", e))?;
+                } else {
+                    const SYSV_ARGS: [RegisterX86; 6] = [
+                        RegisterX86::RDI,
+                        RegisterX86::RSI,
+                        RegisterX86::RDX,
+                        RegisterX86::RCX,
+                        RegisterX86::R8,
+                        RegisterX86::R9,
+                    ];
+                    for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+                        if index < SYSV_ARGS.len() {
+                            emu.reg_write(SYSV_ARGS[index], *value)
+                                .map_err(|e| format!("Failed to set argument {}: {}", index, e))?;
+                        } else {
+                            push(emu, cur + 8 + 8 * (index - SYSV_ARGS.len()) as u64, *value)?;
+                        }
+                    }
+                    emu.reg_write(RegisterX86::RSP, cur)
+                        .map_err(|e| format!("Failed to set RSP: {}", e))?;
+                }
             }
         }
-    }
+        Ok(())
+    };
 
     let state = Rc::new(RefCell::new(HookState::default()));
 
@@ -1311,6 +1328,76 @@ pub fn emulate_function(
         },
     )
     .map_err(|e| format!("Failed to hook unmapped memory: {}", e))?;
+
+    // Construct-then-call: run the class's argument-less constructor first and
+    // hand the object it returns to the function as this/self. The constructor
+    // is real code from this image allocating from the same heap, so the
+    // receiver is built, not invented.
+    let mut constructed = None;
+    let mut construct_note = None;
+    if opts.construct_this {
+        if !registers.is_empty() {
+            construct_note = Some(
+                "construct_this ignored: arguments were given, so the first is this/self"
+                    .to_string(),
+            );
+        } else if let Some((ctor, ctor_name)) = constructor_for(raw, target) {
+            // A C++ constructor expects the caller's allocation in this/self
+            // (its own `new` lives at the call site), so allocate one here: real
+            // zeroed heap memory the constructor writes into.
+            let receiver = heap.borrow_mut().alloc(CONSTRUCT_OBJECT_SIZE);
+            let ctor_start = bias
+                + ctor
+                + u64::from(matches!(guest, Guest::Arm32 { .. }) && arm32_thumb_mode(&obj, ctor));
+            if receiver == 0 {
+                construct_note = Some(format!(
+                    "construct_this: no heap space for the {} byte object, so this/self stays null",
+                    CONSTRUCT_OBJECT_SIZE
+                ));
+            } else {
+                set_up(&mut emu, guest, &[receiver], sp)?;
+                let ctor_result = emu.emu_start(
+                    ctor_start,
+                    trap,
+                    opts.timeout_ms * MILLISECOND_SCALE,
+                    opts.max_instructions as usize,
+                );
+                let ctor_fault = state.borrow_mut().fault.take();
+                constructed = Some(receiver);
+                registers.insert(0, receiver);
+                match (ctor_result, ctor_fault) {
+                    (Ok(()), None) => {}
+                    (Err(e), _) => {
+                        construct_note = Some(format!(
+                            "constructor {} did not finish ({}); the object is only partly built",
+                            ctor_name, e
+                        ));
+                    }
+                    (_, Some(fault)) => {
+                        construct_note = Some(format!(
+                            "constructor {} faulted: {} at {:#x}; the object is only partly built",
+                            ctor_name, fault.access, fault.address
+                        ));
+                    }
+                }
+            }
+            // The report below describes the function under test, not the
+            // constructor: keep the heap, drop the constructor's trace.
+            let mut st = state.borrow_mut();
+            st.writes.clear();
+            st.write_bytes = 0;
+            st.by_slot.clear();
+            st.notes.clear();
+        } else {
+            construct_note = Some(format!(
+                "construct_this: no argument-less C++ constructor in the symbol table for {:#x}, \
+                 so this/self stays null",
+                target
+            ));
+        }
+    }
+
+    set_up(&mut emu, guest, &registers, sp)?;
 
     // Bit 0 tells Unicorn to start in Thumb state; PC itself stays even.
     let start = bias + target + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
@@ -1443,5 +1530,61 @@ pub fn emulate_function(
         return_string,
         skipped_relocations,
         stub_imports: stubs.names.len(),
+        constructed,
+        construct_note,
     })
+}
+
+/// The argument-less constructor of the C++ class that owns `address`, found
+/// by mangled name: `_ZN7DiscordD1Ev` looks for `_ZN7DiscordC1Ev` (or `C2`).
+/// Returns `(address, symbol name)`, or `None` when the symbol table has no
+/// name for the address or the class has no constructor without arguments.
+pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
+    use object::{Object, ObjectSymbol};
+
+    use object::Architecture;
+
+    let obj = object::File::parse(raw).ok()?;
+    // Only ARM32 puts the instruction set in bit 0 of `st_value` (Thumb); on
+    // x86 an odd address is just an odd address.
+    let arm32 = obj.architecture() == Architecture::Arm;
+    let addresses_symbol =
+        |sym: u64| sym == address || (arm32 && sym & !1 == address && sym & 1 == 1);
+    let target = obj
+        .symbols()
+        .chain(obj.dynamic_symbols())
+        .filter(|s| addresses_symbol(s.address()))
+        .filter_map(|s| s.name().ok().map(str::to_string))
+        .find(|name| name.starts_with("_ZN"))?;
+    let mut best: Option<(u64, String)> = None;
+    for sym in obj.symbols().chain(obj.dynamic_symbols()) {
+        let Ok(name) = sym.name() else { continue };
+        let Some(prefix) = name
+            .strip_suffix("C2Ev")
+            .or_else(|| name.strip_suffix("C1Ev"))
+        else {
+            continue;
+        };
+        if !target.starts_with(prefix) || target.len() <= prefix.len() {
+            continue;
+        }
+        let next = target.as_bytes()[prefix.len()];
+        // The class prefix must end on a member boundary, not inside a name.
+        if next.is_ascii_digit() || next == b'C' || next == b'D' {
+            // On ARM32 the Thumb bit is bit 0; the caller re-derives Thumb mode
+            // from the table, so hand back the even address.
+            let raw = sym.address();
+            let addr = if arm32 { raw & !1 } else { raw };
+            if addr != 0 && addr != address {
+                let better = best
+                    .as_ref()
+                    .map(|(_, n)| !n.ends_with("C1Ev"))
+                    .unwrap_or(true);
+                if better {
+                    best = Some((addr, name.to_string()));
+                }
+            }
+        }
+    }
+    best
 }

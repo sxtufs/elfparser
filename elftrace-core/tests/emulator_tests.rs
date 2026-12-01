@@ -426,3 +426,76 @@ fn memory_and_string_imports_do_the_work_in_guest_memory() {
         }
     }
 }
+
+#[test]
+fn construct_this_runs_the_class_constructor_and_passes_the_object() {
+    const METHOD: &str = "_ZN8EmuThing5valueEv";
+    for file in ["heap_sample.so", "heap_sample_x64.so"] {
+        // Without the option nothing is invented: the method sees a null this.
+        let plain = heap_run(file, METHOD, EmulationOptions::default());
+        assert!(plain.returned, "{file}: stop {}", plain.stop_reason);
+        // `int` return: the register holds 0xFFFFFFFF, not a sign-extended -1.
+        assert_eq!(plain.return_value as u32, u32::MAX, "{file}: no receiver");
+        assert!(plain.constructed.is_none(), "{file}");
+
+        let opts = EmulationOptions {
+            construct_this: true,
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, METHOD, opts);
+        let object = run
+            .constructed
+            .unwrap_or_else(|| panic!("{file}: no object ({:?})", run.construct_note));
+        assert_ne!(object, 0, "{file}: the receiver is real heap memory");
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?})",
+            run.stop_reason, run.fault
+        );
+        // The constructor stored 40 and malloc'd a 2, both through emulated code.
+        assert_eq!(run.return_value, 42, "{file}: {:?}", run.stub_notes);
+        assert!(
+            run.construct_note.is_none(),
+            "{file}: {:?}",
+            run.construct_note
+        );
+
+        // Arguments win: the caller's own receiver is used, and said so.
+        let given = heap_run(
+            file,
+            METHOD,
+            EmulationOptions {
+                construct_this: true,
+                args: vec![0],
+                ..EmulationOptions::default()
+            },
+        );
+        assert_eq!(
+            given.return_value as u32,
+            u32::MAX,
+            "{file}: this = 0 as given"
+        );
+        assert!(given.constructed.is_none(), "{file}");
+        assert!(
+            given
+                .construct_note
+                .as_deref()
+                .unwrap_or("")
+                .contains("ignored"),
+            "{file}: {:?}",
+            given.construct_note
+        );
+
+        // A C function has no class to construct: say so instead of guessing.
+        let plain_c = heap_run(
+            file,
+            "emu_alloc_write",
+            EmulationOptions {
+                construct_this: true,
+                args: vec![4],
+                ..EmulationOptions::default()
+            },
+        );
+        assert!(plain_c.constructed.is_none(), "{file}");
+    }
+}

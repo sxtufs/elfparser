@@ -81,6 +81,38 @@ int emu_memchr_finds(void) {
     return hit ? (int)(hit - emu_text) : -1;
 }
 
+/* A C++-shaped object for the construct-then-call path: the names are the
+ * Itanium manglings g++ gives `struct EmuThing { EmuThing(); int value(); }`.
+ * Like a real constructor it builds in the this/self its caller allocated. */
+struct emu_thing {
+    int value;
+    int pad;
+    int *tagged;
+};
+
+void *emu_thing_ctor(struct emu_thing *self) __asm__("_ZN8EmuThingC1Ev");
+int emu_thing_value(struct emu_thing *self) __asm__("_ZN8EmuThing5valueEv");
+
+void *emu_thing_ctor(struct emu_thing *self) {
+    if (!self) {
+        return 0;
+    }
+    self->value = 40;
+    self->pad = 0;
+    self->tagged = (int *)malloc(4);
+    if (self->tagged) {
+        *self->tagged = 2;
+    }
+    return self;
+}
+
+int emu_thing_value(struct emu_thing *self) {
+    if (!self) {
+        return -1;
+    }
+    return self->value + (self->tagged ? *self->tagged : 0);
+}
+
 int emu_strncpy_pad(void) {
     char block[8];
     strncpy(block, "hi", 8);

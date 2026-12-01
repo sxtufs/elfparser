@@ -618,6 +618,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
         {
             options.stack_string = Some(s.to_string());
         }
+        options.construct_this = args_json
+            .get("construct_this")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let json = match crate::emulator::emulate_function(&ctx.raw[..], address as u64, &options) {
             Ok(run) => {
                 let mut warnings: Vec<serde_json::Value> = Vec::new();
@@ -643,6 +647,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         run.skipped_relocations
                     )));
                 }
+                if let Some(note) = &run.construct_note {
+                    warnings.push(serde_json::json!(note));
+                }
                 for note in &run.stub_notes {
                     warnings.push(serde_json::json!(note));
                 }
@@ -665,6 +672,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                     "write_bytes": run.write_bytes,
                     "strings": run.strings,
                     "return_string": run.return_string,
+                    "constructed": run.constructed,
                     "warnings": warnings,
                     "summary": run.summary(),
                 })

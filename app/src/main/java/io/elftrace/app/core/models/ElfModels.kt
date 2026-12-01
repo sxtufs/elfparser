@@ -299,6 +299,8 @@ data class EmulationReport(
     val write_bytes: Long = 0,
     val strings: List<String> = emptyList(),
     val return_string: String? = null,
+    /** Object the class constructor built and passed as this/self, when asked for. */
+    val constructed: Long? = null,
     val warnings: List<String> = emptyList(),
     val summary: String = "",
     val error: String? = null

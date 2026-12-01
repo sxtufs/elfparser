@@ -514,7 +514,8 @@ fn tool_definitions() -> Value {
                 "stack_string": string_prop("Place a NUL-terminated copy of this string on the stack and pass it in x0; numeric args then start at x1"),
                 "max_instructions": int_prop("Instruction budget, default 1000000, at most 20000000"),
                 "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
-                "capture_writes": bool_prop("Record the memory the function writes (default true)")
+                "capture_writes": bool_prop("Record the memory the function writes (default true)"),
+                "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)")
             }), &["path"])
         }
     ]);
@@ -1291,6 +1292,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         )?,
         timeout_ms: optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?,
         capture_writes: optional_bool(args, "capture_writes", true),
+        construct_this: optional_bool(args, "construct_this", false),
     };
 
     let ctx = host.context(&path)?;
@@ -1332,6 +1334,9 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             run.skipped_relocations
         ));
     }
+    if let Some(note) = &run.construct_note {
+        warnings.push(note.clone());
+    }
     for note in &run.stub_notes {
         warnings.push(note.clone());
     }
@@ -1368,6 +1373,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "fault": run.fault.as_ref().map(|f| json!({"access": f.access, "address": hex(f.address)})),
         "skipped_relocations": run.skipped_relocations,
         "stub_imports": run.stub_imports,
+        "constructed": run.constructed.map(hex),
         "warnings": warnings,
         "summary": run.summary(),
     })

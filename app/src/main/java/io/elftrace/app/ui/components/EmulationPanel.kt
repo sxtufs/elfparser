@@ -33,6 +33,7 @@ fun EmulationPanel(
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
     var running by remember(address) { mutableStateOf(false) }
+    var constructFirst by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
 
     LaunchedEffect(running) { onRunningChange(running) }
@@ -88,6 +89,24 @@ fun EmulationPanel(
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = constructFirst,
+                    onCheckedChange = { constructFirst = it },
+                    enabled = !running
+                )
+                Text(
+                    text = "Build the object first (run its constructor)",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            Text(
+                text = "Only when no arguments are given: runs the class's own constructor, then passes the object it returns as this/self",
+                color = colors.textSecondary,
+                fontSize = 10.sp
+            )
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -116,6 +135,9 @@ fun EmulationPanel(
                         }
                         if (stringInput.isNotBlank()) {
                             obj.put("stack_string", stringInput)
+                        }
+                        if (constructFirst && args.isEmpty() && stringInput.isBlank()) {
+                            obj.put("construct_this", true)
                         }
                         emulate(address, obj.toString()) { rep ->
                             running = false
@@ -146,6 +168,9 @@ fun EmulationPanel(
                 )
             } else {
                 EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
+                current.constructed?.let {
+                    EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
+                }
                 EmuResultRow("Stopped", current.stop_reason, colors)
                 current.return_string?.let {
                     EmuResultRow("Return string", "\"$it\"", colors)

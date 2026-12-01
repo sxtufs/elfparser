@@ -46,7 +46,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `list_patches` | `path`? | Patches applied this session, newest first in `undo` order, with original and current bytes |
 | `rename_function` | `path`?, `address`, `name` | Renames in the session only, no bytes written |
 | `assemble` | `path`?, `address`, `instruction` | Encoded bytes, nothing applied |
-| `emulate_function` | `path`?, `address` or `symbol`, `args`, `stack_string`, `max_instructions`?, `timeout_ms`? | Sandboxed execution in the bundled Unicorn (AArch64, ARM32, x86-64, i386): `return_value`, `return_string`, `imports_called`, `written_strings`, `stop_reason` |
+| `emulate_function` | `path`?, `address` or `symbol`, `args`, `stack_string`, `construct_this`?, `max_instructions`?, `timeout_ms`? | Sandboxed execution in the bundled Unicorn (AArch64, ARM32, x86-64, i386): `return_value`, `return_string`, `constructed`, `imports_called`, `written_strings`, `stop_reason`. `construct_this` runs the class's argument-less C++ constructor on a page of zeroed heap and passes that object as this/self (ignored when arguments are given) |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their
