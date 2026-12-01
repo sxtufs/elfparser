@@ -2882,7 +2882,7 @@ pub fn emulate_function(
     // encoding — NEON in this engine's AArch32 decoder, for instance.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
         st_notes.push(
-            "ARM32: the engine rejected this instruction encoding (NEON or another unsupported form)"
+            "ARM32: NEON is not in this engine's AArch32 decoder; scalar VFP runs, but this instruction does not"
                 .to_string(),
         );
     }
