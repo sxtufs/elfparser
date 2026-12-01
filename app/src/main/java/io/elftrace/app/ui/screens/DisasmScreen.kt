@@ -107,56 +107,88 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(8.dp)
     ) {
-        // Function Bar Header with Quick Theme Toggle, Go to & Callers
-        Row(
+        // Function header: identity on its own row, actions on the next, so a
+        // long symbol name keeps room instead of collapsing to "JNI_OnLo…".
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            if (canGoBack) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (canGoBack) {
+                    IconButton(
+                        onClick = { viewModel.goBack() },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to previous function",
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = shortTitle,
+                        color = colors.primary,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "VMA: 0x${"%08X".format(currentAddr)}",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
                 IconButton(
-                    onClick = { viewModel.goBack() },
+                    onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to previous function",
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
+                        Icons.Default.Star,
+                        contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                        tint = if (isBookmarked) Color(0xFFFFB300) else colors.textSecondary,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-            }
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                    text = shortTitle,
-                    color = colors.primary,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "VMA: 0x${"%08X".format(currentAddr)}",
-                    color = colors.textSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
             }
 
-            // Action Buttons: Go to & Callers
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showEmulateDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Run", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
                 OutlinedButton(
                     onClick = {
                         gotoAddressInput = ""
                         showGotoDialog = true
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(3.dp))
@@ -171,38 +203,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Hierarchy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
-                FilledIconButton(
-                    onClick = { showEmulateDialog = true },
-                    modifier = Modifier.size(32.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.bg
-                    )
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Run function",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Star,
-                        contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                        tint = if (isBookmarked) Color(0xFFFFB300) else colors.textSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
                 }
             }
         }

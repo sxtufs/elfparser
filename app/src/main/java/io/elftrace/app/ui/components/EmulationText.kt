@@ -22,3 +22,13 @@ internal fun prettyStopReason(reason: String): String {
         else -> name.lowercase().replace('_', ' ')
     }
 }
+
+/**
+ * One engine note as the panel shows it: no leading glyph, and only the first
+ * sentence, because the rest repeats what the rows above already said.
+ */
+internal fun terseNote(note: String): String {
+    val flat = note.replace(Regex("\\s+"), " ").trim()
+    val first = flat.substringBefore(". ").trim().trimEnd('.')
+    return if (first.isEmpty()) flat else "$first."
+}

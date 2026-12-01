@@ -240,18 +240,13 @@ fun EmulationPanel(
                     Spacer(Modifier.height(8.dp))
                     PanelLabel("NOTES", colors)
                     current.warnings.forEach { w ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Text("·", color = colors.primary, fontSize = 11.sp, modifier = Modifier.width(10.dp))
-                            Text(
-                                text = w,
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
+                        Text(
+                            text = terseNote(w),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.padding(top = 5.dp)
+                        )
                     }
                 }
             }

@@ -34,4 +34,25 @@ class EmulationTextTest {
         assertEquals("some new reason", prettyStopReason("SOME_NEW_REASON"))
         assertEquals("plain text", prettyStopReason("plain text"))
     }
+
+    @Test
+    fun aNoteKeepsOnlyItsFirstSentence() {
+        assertEquals(
+            "The read at 0x28 is a null pointer: no arguments were given, so this/self (x0) is 0, 0x28 past it.",
+            terseNote(
+                "The read at 0x28 is a null pointer: no arguments were given, so this/self (x0) is 0, " +
+                    "0x28 past it. C++ methods need the object as the first argument and a free function " +
+                    "that takes a struct or buffer needs one too; a pointer from a live process is the " +
+                    "only way past this"
+            )
+        )
+        assertEquals(
+            "construct_this: no argument-less C++ constructor in the symbol table for 0x20960c, so this/self stays null.",
+            terseNote(
+                "construct_this: no argument-less C++ constructor in the symbol table for 0x20960c, " +
+                    "so this/self stays null"
+            )
+        )
+        assertEquals("Single sentence.", terseNote("  Single   sentence  "))
+    }
 }
