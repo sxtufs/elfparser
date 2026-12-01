@@ -1332,6 +1332,9 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             run.skipped_relocations
         ));
     }
+    for note in &run.stub_notes {
+        warnings.push(note.clone());
+    }
     if run.imports_called.is_empty() && run.stub_imports > 0 {
         warnings.push(format!(
             "{} import stub(s) were prepared but none were called",

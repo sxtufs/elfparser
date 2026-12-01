@@ -45,3 +45,44 @@ int emu_realloc_keeps(int n) {
     }
     return q[0];
 }
+
+extern void *memcpy(void *dst, const void *src, unsigned long n);
+extern void *memset(void *dst, int c, unsigned long n);
+extern void *memchr(const void *s, int c, unsigned long n);
+extern unsigned long strlen(const char *s);
+extern int strcmp(const char *a, const char *b);
+extern char *strncpy(char *dst, const char *src, unsigned long n);
+
+static const char emu_text[] = "emulate";
+
+int emu_memcpy_roundtrip(void) {
+    char src[8];
+    char dst[8];
+    int i;
+    for (i = 0; i < 8; i++) {
+        src[i] = (char)(i + 1);
+    }
+    memcpy(dst, src, 8);
+    return dst[0] + dst[7];
+}
+
+int emu_memset_fill(void) {
+    char block[16];
+    memset(block, 3, 16);
+    return block[0] + block[15];
+}
+
+int emu_strlen_of_text(void) { return (int)strlen(emu_text); }
+
+int emu_strcmp_order(void) { return strcmp("abc", "abd"); }
+
+int emu_memchr_finds(void) {
+    const char *hit = (const char *)memchr(emu_text, 'a', 7);
+    return hit ? (int)(hit - emu_text) : -1;
+}
+
+int emu_strncpy_pad(void) {
+    char block[8];
+    strncpy(block, "hi", 8);
+    return block[0] + block[1] + block[2];
+}

@@ -398,3 +398,31 @@ fn calloc_is_zeroed_and_realloc_keeps_the_first_byte() {
         assert_eq!(kept.return_value, 5, "{file}: realloc kept the byte");
     }
 }
+
+#[test]
+fn memory_and_string_imports_do_the_work_in_guest_memory() {
+    let cases: [(&str, u64); 6] = [
+        ("emu_memcpy_roundtrip", 9),
+        ("emu_memset_fill", 6),
+        ("emu_strlen_of_text", 7),
+        ("emu_memchr_finds", 4),
+        ("emu_strncpy_pad", 209),
+        ("emu_strcmp_order", (-1i64) as u64),
+    ];
+    for file in ["heap_sample.so", "heap_sample_x64.so"] {
+        for (name, want) in cases {
+            let run = heap_run(file, name, EmulationOptions::default());
+            assert!(
+                run.returned,
+                "{file} {name}: stop {} ({:?})",
+                run.stop_reason, run.fault
+            );
+            assert_eq!(run.return_value, want, "{file} {name}");
+            assert!(
+                run.stub_notes.is_empty(),
+                "{file} {name}: {:?}",
+                run.stub_notes
+            );
+        }
+    }
+}

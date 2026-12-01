@@ -219,6 +219,9 @@ pub struct Emulation {
     pub stack_pointer: u64,
     /// Imported symbols the function called, in first-call order with counts.
     pub imports_called: Vec<(String, u64)>,
+    /// What a serviced import (malloc, memcpy, strlen, ...) could not do:
+    /// unreadable source, unwritable destination, or a transfer over the cap.
+    pub stub_notes: Vec<String>,
     /// Memory writes the run made, merged and capped.
     pub writes: Vec<(u64, u64)>,
     pub write_bytes: u64,
@@ -286,6 +289,8 @@ struct SegmentLoad {
 struct HookState {
     /// Stub slot -> number of times that imported symbol was called.
     by_slot: BTreeMap<u64, u64>,
+    /// What a serviced import could not do (unreadable source, capped length).
+    notes: Vec<String>,
     writes: Vec<(u64, u64)>,
     write_bytes: u64,
     fault: Option<Fault>,
@@ -409,18 +414,42 @@ enum AllocCall {
     Calloc,
     Realloc,
     Free,
+    Memset,
+    Memcpy,
+    Memmove,
+    Memcmp,
+    Memchr,
+    Strlen,
+    Strcmp,
+    Strncmp,
+    Strncpy,
+    /// `__cxa_atexit` / `__cxa_finalize`: nothing is ever registered, and
+    /// saying so beats pretending to run a destructor.
+    Cxa,
 }
 
+/// Upper bound on one serviced memory transfer: a garbage length must not turn
+/// into a gigabyte read.
+const MAX_STUB_XFER: u64 = 0x10_0000;
+
 fn allocator_import(name: &str) -> Option<AllocCall> {
-    match name {
-        "malloc" | "_Znwm" | "_Znam" | "operator new" | "operator new[]" => Some(AllocCall::Malloc),
-        "calloc" => Some(AllocCall::Calloc),
-        "realloc" => Some(AllocCall::Realloc),
-        "free" | "_ZdlPv" | "_ZdaPv" | "operator delete" | "operator delete[]" => {
-            Some(AllocCall::Free)
-        }
-        _ => None,
-    }
+    Some(match name {
+        "malloc" | "_Znwm" | "_Znam" | "operator new" | "operator new[]" => AllocCall::Malloc,
+        "calloc" => AllocCall::Calloc,
+        "realloc" => AllocCall::Realloc,
+        "free" | "_ZdlPv" | "_ZdaPv" | "operator delete" | "operator delete[]" => AllocCall::Free,
+        "memset" => AllocCall::Memset,
+        "memcpy" | "__memcpy_chk" => AllocCall::Memcpy,
+        "memmove" => AllocCall::Memmove,
+        "memcmp" => AllocCall::Memcmp,
+        "memchr" => AllocCall::Memchr,
+        "strlen" => AllocCall::Strlen,
+        "strcmp" => AllocCall::Strcmp,
+        "strncmp" => AllocCall::Strncmp,
+        "strncpy" | "__strncpy_chk" => AllocCall::Strncpy,
+        "__cxa_atexit" | "__cxa_finalize" => AllocCall::Cxa,
+        _ => return None,
+    })
 }
 
 /// Argument `index` in the architecture's calling convention.
@@ -448,7 +477,13 @@ fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
 /// Serve one allocator import: allocate from the bump heap and leave the
 /// pointer in the return register. The stub's own `ret` then returns to the
 /// caller.
-fn service_allocator(uc: &mut Unicorn<'_, ()>, guest: Guest, heap: &mut Heap, call: AllocCall) {
+fn service_allocator(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    heap: &mut Heap,
+    call: AllocCall,
+    notes: &mut Vec<String>,
+) {
     let result = match call {
         AllocCall::Malloc => heap.alloc(call_arg(uc, guest, 0)),
         AllocCall::Calloc => {
@@ -457,13 +492,7 @@ fn service_allocator(uc: &mut Unicorn<'_, ()>, guest: Guest, heap: &mut Heap, ca
                 .min(HEAP_SIZE);
             let ptr = heap.alloc(total);
             if ptr != 0 {
-                let zeros = [0u8; 0x1000];
-                let mut offset = 0;
-                while offset < total {
-                    let step = (total - offset).min(zeros.len() as u64);
-                    let _ = uc.mem_write(ptr + offset, &zeros[..step as usize]);
-                    offset += step;
-                }
+                fill_range(uc, ptr, 0, total, notes);
             }
             ptr
         }
@@ -476,16 +505,233 @@ fn service_allocator(uc: &mut Unicorn<'_, ()>, guest: Guest, heap: &mut Heap, ca
                 let keep = heap.size_of(old).min(size);
                 let ptr = heap.alloc(size);
                 if ptr != 0 && keep > 0 {
-                    if let Ok(bytes) = uc.mem_read_as_vec(old, keep as usize) {
-                        let _ = uc.mem_write(ptr, &bytes);
-                    }
+                    copy_range(uc, ptr, old, keep, notes);
                 }
                 ptr
             }
         }
         AllocCall::Free => 0,
+        AllocCall::Memset => {
+            let dst = call_arg(uc, guest, 0);
+            let mut len = call_arg(uc, guest, 2);
+            if len > MAX_STUB_XFER {
+                len = note_capped(notes, "memset", len);
+            }
+            fill_range(uc, dst, call_arg(uc, guest, 1) as u8, len, notes);
+            dst
+        }
+        AllocCall::Memcpy | AllocCall::Memmove => {
+            let dst = call_arg(uc, guest, 0);
+            let mut len = call_arg(uc, guest, 2);
+            if len > MAX_STUB_XFER {
+                len = note_capped(notes, "memcpy", len);
+            }
+            copy_range(uc, dst, call_arg(uc, guest, 1), len, notes);
+            dst
+        }
+        AllocCall::Memcmp => {
+            let (a, b) = (call_arg(uc, guest, 0), call_arg(uc, guest, 1));
+            let mut len = call_arg(uc, guest, 2);
+            if len > MAX_STUB_XFER {
+                len = note_capped(notes, "memcmp", len);
+            }
+            let x = read_span(uc, a, len);
+            let y = read_span(uc, b, len);
+            if x.len() < len as usize || y.len() < len as usize {
+                notes.push(format!(
+                    "memcmp: only {} of {len} bytes are readable at {a:#x}/{b:#x}",
+                    x.len().min(y.len())
+                ));
+            }
+            x.cmp(&y) as i8 as i64 as u64
+        }
+        AllocCall::Memchr => {
+            let addr = call_arg(uc, guest, 0);
+            let len = call_arg(uc, guest, 2);
+            find_byte(uc, addr, call_arg(uc, guest, 1) as u8, len).unwrap_or(0)
+        }
+        AllocCall::Strlen => c_str_len(uc, call_arg(uc, guest, 0)),
+        AllocCall::Strcmp | AllocCall::Strncmp => {
+            let (a, b) = (call_arg(uc, guest, 0), call_arg(uc, guest, 1));
+            let limit = if matches!(call, AllocCall::Strncmp) {
+                call_arg(uc, guest, 2).min(MAX_STUB_XFER)
+            } else {
+                MAX_STUB_XFER
+            };
+            let mut diff = 0i64;
+            for offset in 0..limit {
+                let x = uc.mem_read_as_vec(a + offset, 1).ok().map(|v| v[0]);
+                let y = uc.mem_read_as_vec(b + offset, 1).ok().map(|v| v[0]);
+                match (x, y) {
+                    (Some(x), Some(y)) => {
+                        if x != y || x == 0 {
+                            diff = x as i64 - y as i64;
+                            break;
+                        }
+                    }
+                    _ => {
+                        notes.push(format!("compare: memory at {a:#x}/{b:#x} is unreadable"));
+                        break;
+                    }
+                }
+            }
+            diff as u64
+        }
+        AllocCall::Strncpy => {
+            let dst = call_arg(uc, guest, 0);
+            let src = call_arg(uc, guest, 1);
+            let mut len = call_arg(uc, guest, 2);
+            if len > MAX_STUB_XFER {
+                len = note_capped(notes, "strncpy", len);
+            }
+            let text = c_str_len(uc, src).min(len);
+            copy_range(uc, dst, src, text, notes);
+            if text < len {
+                fill_range(uc, dst + text, 0, len - text, notes);
+            }
+            dst
+        }
+        AllocCall::Cxa => 0,
     };
     set_return(uc, guest, result);
+}
+
+fn note_capped(notes: &mut Vec<String>, what: &str, len: u64) -> u64 {
+    notes.push(format!(
+        "{what}: {len} bytes exceeds the {MAX_STUB_XFER}-byte stub limit; only the first {MAX_STUB_XFER} were touched"
+    ));
+    MAX_STUB_XFER
+}
+
+/// Read up to `len` bytes from the guest, returning whatever was readable.
+/// Unicorn refuses a request that runs off the end of a mapping, so a failed
+/// chunk is retried smaller; a string that ends just before a segment boundary
+/// still reads.
+fn read_span(uc: &Unicorn<'_, ()>, addr: u64, len: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut done = 0;
+    while done < len {
+        let mut step = (len - done).min(0x1000);
+        loop {
+            match uc.mem_read_as_vec(addr + done, step as usize) {
+                Ok(bytes) => {
+                    out.extend_from_slice(&bytes);
+                    done += step;
+                    break;
+                }
+                Err(_) if step > 1 => step = (step / 8).max(1),
+                Err(_) => return out,
+            }
+        }
+    }
+    out
+}
+
+/// Write `bytes` to the guest, retrying a failed chunk smaller for the same
+/// reason as `read_span`. Returns how many bytes landed.
+fn write_span(uc: &mut Unicorn<'_, ()>, addr: u64, bytes: &[u8]) -> u64 {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let mut step = (bytes.len() - done).min(0x1000);
+        loop {
+            match uc.mem_write(addr + done as u64, &bytes[done..done + step]) {
+                Ok(()) => {
+                    done += step;
+                    break;
+                }
+                Err(_) if step > 1 => step = (step / 8).max(1),
+                Err(_) => return done as u64,
+            }
+        }
+    }
+    done as u64
+}
+
+/// Copy inside the guest. A failed read or write is reported, never papered
+/// over.
+fn copy_range(uc: &mut Unicorn<'_, ()>, dst: u64, src: u64, len: u64, notes: &mut Vec<String>) {
+    let mut done = 0;
+    while done < len {
+        let step = (len - done).min(0x1000);
+        let bytes = read_span(uc, src + done, step);
+        if bytes.is_empty() {
+            notes.push(format!(
+                "copy stopped: no readable memory at {:#x} ({step} bytes)",
+                src + done
+            ));
+            return;
+        }
+        let wrote = write_span(uc, dst + done, &bytes);
+        if wrote < bytes.len() as u64 {
+            notes.push(format!(
+                "copy stopped: no writable memory at {:#x} ({} of {} bytes)",
+                dst + done + wrote,
+                wrote,
+                bytes.len()
+            ));
+            return;
+        }
+        if bytes.len() as u64 != step {
+            notes.push(format!(
+                "copy stopped: readable memory ends at {:#x}",
+                src + done + bytes.len() as u64
+            ));
+            return;
+        }
+        done += step;
+    }
+}
+
+fn fill_range(uc: &mut Unicorn<'_, ()>, dst: u64, value: u8, len: u64, notes: &mut Vec<String>) {
+    let block = [value; 0x1000];
+    let mut done = 0;
+    while done < len {
+        let step = (len - done).min(block.len() as u64);
+        let wrote = write_span(uc, dst + done, &block[..step as usize]);
+        if wrote < step {
+            notes.push(format!(
+                "fill stopped: no writable memory at {:#x} ({} of {step} bytes)",
+                dst + done + wrote,
+                step - wrote
+            ));
+            return;
+        }
+        done += step;
+    }
+}
+
+/// First address in `[addr, addr+len)` holding `byte`.
+fn find_byte(uc: &Unicorn<'_, ()>, addr: u64, byte: u8, len: u64) -> Option<u64> {
+    let mut done = 0;
+    while done < len {
+        let step = (len - done).min(0x40);
+        let bytes = read_span(uc, addr + done, step);
+        if bytes.is_empty() {
+            return None;
+        }
+        if let Some(offset) = bytes.iter().position(|b| *b == byte) {
+            return Some(addr + done + offset as u64);
+        }
+        done += bytes.len() as u64;
+    }
+    None
+}
+
+/// Length of the C string at `addr`, or 0 when it is unreadable.
+fn c_str_len(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
+    let mut done = 0;
+    while done < MAX_STUB_XFER {
+        let step = (MAX_STUB_XFER - done).min(0x40);
+        let bytes = read_span(uc, addr + done, step);
+        if bytes.is_empty() {
+            return 0;
+        }
+        if let Some(offset) = bytes.iter().position(|b| *b == 0) {
+            return done + offset as u64;
+        }
+        done += bytes.len() as u64;
+    }
+    done
 }
 
 /// Write the return register for the architecture.
@@ -1008,9 +1254,11 @@ pub fn emulate_function(
             let Some(name) = names.get(slot as usize) else {
                 return;
             };
-            *calls.borrow_mut().by_slot.entry(slot).or_insert(0) += 1;
+            let mut st = calls.borrow_mut();
+            *st.by_slot.entry(slot).or_insert(0) += 1;
             if let Some(call) = allocator_import(name) {
-                service_allocator(uc, guest, &mut heap.borrow_mut(), call);
+                let mut heap = heap.borrow_mut();
+                service_allocator(uc, guest, &mut heap, call, &mut st.notes);
             }
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;
@@ -1125,13 +1373,14 @@ pub fn emulate_function(
         }
     }
 
-    let (st_calls, st_writes, st_fault, st_write_bytes) = {
+    let (st_calls, st_writes, st_fault, st_write_bytes, st_notes) = {
         let st = state.borrow();
         (
             st.by_slot.clone(),
             st.writes.clone(),
             st.fault.clone(),
             st.write_bytes,
+            st.notes.clone(),
         )
     };
     let imports_called: Vec<(String, u64)> = st_calls
@@ -1187,6 +1436,7 @@ pub fn emulate_function(
         arg_registers,
         stack_pointer,
         imports_called,
+        stub_notes: st_notes,
         writes: merged,
         write_bytes: st_write_bytes,
         strings: strings.into_iter().take(MAX_STRINGS).collect(),
