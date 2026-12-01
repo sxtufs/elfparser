@@ -94,8 +94,9 @@ const R_386_JUMP_SLOT: u32 = 7;
 const R_386_RELATIVE: u32 = 8;
 
 /// The instruction set the image is built for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ArchKind {
+    #[default]
     Arm64,
     Arm32,
     X86_64,
@@ -201,6 +202,7 @@ pub struct Fault {
 pub struct Emulation {
     /// Function address as given by the caller (image-relative).
     pub function: u64,
+    arch: ArchKind,
     /// True when the function executed `ret` and reached the trap return.
     pub returned: bool,
     /// `returned`, `instruction_limit`, `timeout`, `unmapped_access` or `error`.
@@ -235,16 +237,29 @@ impl Emulation {
     }
 
     /// Explains the common fault where a member function or JNI entry point
-    /// was run with no arguments, so this/self (or the JavaVM) is null.
+    /// was run with no arguments, so this/self (or the JavaVM) is null. Names
+    /// the argument register the image's architecture actually uses.
     pub fn null_argument_hint(&self, args_given: bool) -> Option<String> {
         let fault = self.fault.as_ref()?;
         if args_given || fault.address >= PAGE {
             return None;
         }
+        let (this, vm) = match self.arch {
+            ArchKind::Arm64 => ("x0", "x1"),
+            ArchKind::Arm32 => ("r0", "r1"),
+            ArchKind::X86_64 => ("rdi", "rsi"),
+            ArchKind::X86_32 => ("the first stack slot", "the second stack slot"),
+        };
+        let past = if fault.address == 0 {
+            String::new()
+        } else {
+            format!(", {:#x} past it", fault.address)
+        };
         Some(format!(
-            "the {} at {:#x} is a null pointer: no arguments were given, so this/self is 0. \
-             C++ methods need the object as the first argument; JNI_OnLoad needs the JavaVM pointer",
-            fault.access, fault.address
+            "the {} at {:#x} is a null pointer: no arguments were given, so this/self ({}) is 0{}. \
+             C++ methods need the object as the first argument; JNI_OnLoad needs the JavaVM pointer \
+             from the runtime in {}. A real pointer taken from a live process is the only way past this",
+            fault.access, fault.address, this, past, vm
         ))
     }
 }
@@ -1019,6 +1034,7 @@ pub fn emulate_function(
 
     Ok(Emulation {
         function: target,
+        arch: guest.kind(),
         returned,
         stop_reason,
         fault: st_fault,

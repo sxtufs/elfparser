@@ -319,3 +319,31 @@ fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
         "with arguments the fault is the caller's data, not a missing this"
     );
 }
+
+#[test]
+fn a_null_dereference_names_the_argument_register_for_the_architecture() {
+    // x86-64: `mov rax, [rdi]; ret` — rdi is the first argument, rsi the JavaVM slot.
+    let x86 = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
+    let run = emulate_function(&x86, 0x400000, &EmulationOptions::default())
+        .expect("a hand-built x86-64 ELF runs");
+    let hint = run
+        .null_argument_hint(false)
+        .expect("no arguments plus a null fault is explained");
+    assert!(hint.contains("rdi"), "x86-64 this/self register: {hint}");
+    assert!(hint.contains("rsi"), "x86-64 JavaVM register: {hint}");
+
+    // AArch64: `ldr x0, [x0]; ret` — x0 is the first argument, x1 the JavaVM slot.
+    let arm = tiny_elf64(
+        183,
+        0x400000,
+        0x400000,
+        &[0x00, 0x00, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6],
+    );
+    let run = emulate_function(&arm, 0x400000, &EmulationOptions::default())
+        .expect("a hand-built AArch64 ELF runs");
+    let hint = run
+        .null_argument_hint(false)
+        .expect("no arguments plus a null fault is explained");
+    assert!(hint.contains("x0"), "AArch64 this/self register: {hint}");
+    assert!(hint.contains("x1"), "AArch64 JavaVM register: {hint}");
+}
