@@ -86,7 +86,11 @@ natives (a `JNIEnv`), in the real JNI shape. That table answers only
 `GetVersion`, `ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`,
 `GetEnv`, `AttachCurrentThread`(+`AsDaemon`) and `DetachCurrentThread`; a call
 that needs a real class, method or object stops the run with `stop_reason:
-"jni_unsupported"` and names the interface entry. The report says whether a
+"jni_unsupported"` and names the interface entry. A branch into an import stub
+slot that no relocation owns stops the run with `bad_branch` at that address
+instead of executing padding. `synthetic_this` (off by default) passes a zeroed
+4 KiB block as this/self when no arguments are given; the report marks the
+object as synthetic and every field read returns 0. The report says whether a
 live JVM backs the process (`live_vm`: true in the app, false on the host), so
 an answered `GetEnv` is never mistaken for a real VM.
 

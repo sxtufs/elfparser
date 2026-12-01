@@ -164,6 +164,30 @@ fn enforces_the_instruction_and_argument_limits() {
 }
 
 #[test]
+fn synthetic_this_runs_past_the_first_field_read_and_says_so() {
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_first_char");
+    let plain = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("emu_first_char() with no arguments");
+    assert!(!plain.returned, "a null pointer must fault");
+    let opts = EmulationOptions {
+        synthetic_this: true,
+        ..EmulationOptions::default()
+    };
+    let run = emulate_function(&ctx.raw[..], address, &opts).expect("synthetic emu_first_char()");
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0, "a zeroed object reads as 0");
+    assert!(
+        run.stub_notes
+            .first()
+            .map(|n| n.contains("synthetic"))
+            .unwrap_or(false),
+        "the report must mark the object as synthetic: {:?}",
+        run.stub_notes
+    );
+}
+
+#[test]
 fn fixture_bytes_stay_in_sync_with_the_context() {
     // The report's addresses are image-relative, i.e. exactly the symbol values.
     let ctx = fixture_context();

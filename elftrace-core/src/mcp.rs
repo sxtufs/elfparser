@@ -515,7 +515,8 @@ fn tool_definitions() -> Value {
                 "max_instructions": int_prop("Instruction budget, default 1000000, at most 20000000"),
                 "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
                 "capture_writes": bool_prop("Record the memory the function writes (default true)"),
-                "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)")
+                "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
+                "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)")
             }), &["path"])
         }
     ]);
@@ -1293,6 +1294,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         timeout_ms: optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?,
         capture_writes: optional_bool(args, "capture_writes", true),
         construct_this: optional_bool(args, "construct_this", false),
+        synthetic_this: optional_bool(args, "synthetic_this", false),
     };
 
     let ctx = host.context(&path)?;

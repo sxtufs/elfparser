@@ -34,6 +34,7 @@ fun EmulationPanel(
     var stringInput by remember(address) { mutableStateOf("") }
     var running by remember(address) { mutableStateOf(false) }
     var constructFirst by remember(address) { mutableStateOf(false) }
+    var syntheticThis by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
 
     LaunchedEffect(running) { onRunningChange(running) }
@@ -107,6 +108,26 @@ fun EmulationPanel(
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = syntheticThis,
+                    onCheckedChange = {
+                        syntheticThis = it
+                        if (it) constructFirst = false
+                    },
+                    enabled = !running
+                )
+                Text(
+                    text = "Use a synthetic zeroed object as this",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            Text(
+                text = "Last resort when there is no constructor: passes a zeroed 4 KiB block; the result says so and every field read returns 0",
+                color = colors.textSecondary,
+                fontSize = 10.sp
+            )
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -138,6 +159,9 @@ fun EmulationPanel(
                         }
                         if (constructFirst && args.isEmpty() && stringInput.isBlank()) {
                             obj.put("construct_this", true)
+                        }
+                        if (syntheticThis && args.isEmpty() && stringInput.isBlank()) {
+                            obj.put("synthetic_this", true)
                         }
                         emulate(address, obj.toString()) { rep ->
                             running = false

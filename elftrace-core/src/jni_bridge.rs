@@ -632,6 +632,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             .get("construct_this")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        options.synthetic_this = args_json
+            .get("synthetic_this")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let json = match crate::emulator::emulate_function(&ctx.raw[..], address as u64, &options) {
             Ok(run) => {
                 let mut warnings: Vec<serde_json::Value> = Vec::new();

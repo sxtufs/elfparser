@@ -199,6 +199,9 @@ pub struct EmulationOptions {
     /// constructor (the same image, no faked pointer) and pass the object it
     /// returns as this/self. Only used when `args` and `stack_string` are empty.
     pub construct_this: bool,
+    /// Pass a zeroed 4 KiB block as this/self when no arguments are given.
+    /// The object is not what the program would build: the report says so.
+    pub synthetic_this: bool,
 }
 
 impl Default for EmulationOptions {
@@ -210,6 +213,7 @@ impl Default for EmulationOptions {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             capture_writes: true,
             construct_this: false,
+            synthetic_this: false,
         }
     }
 }
@@ -229,7 +233,7 @@ pub struct Emulation {
     /// True when the function executed `ret` and reached the trap return.
     pub returned: bool,
     /// `returned`, `instruction_limit`, `timeout`, `unmapped_access`,
-    /// `jni_unsupported` or `error`.
+    /// `jni_unsupported`, `bad_branch` or `error`.
     pub stop_reason: String,
     pub fault: Option<Fault>,
     /// x0 after the run (the AAPCS64 return value).
@@ -337,6 +341,8 @@ struct HookState {
     writes: Vec<(u64, u64)>,
     write_bytes: u64,
     fault: Option<Fault>,
+    /// Address of a stub slot that no relocation owns, when the run stopped there.
+    bad_branch: Option<u64>,
 }
 
 /// Whether `target` starts a Thumb function. ARM32 code pointers carry the
@@ -2483,6 +2489,10 @@ pub fn emulate_function(
         };
         registers.insert(0, ptr);
     }
+    let synthetic = opts.synthetic_this && registers.is_empty() && !opts.construct_this;
+    if synthetic {
+        registers.push(heap_base);
+    }
     // Loads one call's registers, stack and return trap onto `emu`. Used twice
     // for construct-then-call: once for the constructor, once for the target.
     let set_up = |emu: &mut Unicorn<'_, ()>,
@@ -2588,12 +2598,26 @@ pub fn emulate_function(
     // imports from the bump heap so a constructor can build an object.
     let calls = Rc::clone(&state);
     let names = stubs.names.clone();
-    let heap = Rc::new(RefCell::new(Heap::new(heap_base, HEAP_SIZE)));
+    let heap_start = if synthetic {
+        heap_base + PAGE
+    } else {
+        heap_base
+    };
+    let heap = Rc::new(RefCell::new(Heap::new(heap_start, HEAP_SIZE)));
     if !names.is_empty() {
         let heap = Rc::clone(&heap);
         emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
             let slot = (addr - stub_base) / STUB_STRIDE;
             let Some(name) = names.get(slot as usize) else {
+                // Nothing was relocated to this slot: the branch here came from
+                // a bad pointer, so stop now instead of walking zero padding.
+                let mut st = calls.borrow_mut();
+                st.notes.push(format!(
+                    "reached import stub slot {} at {:#x}, which no relocation targets; the branch came from a bad pointer",
+                    slot, addr
+                ));
+                st.bad_branch = Some(addr);
+                let _ = uc.emu_stop();
                 return;
             };
             let mut st = calls.borrow_mut();
@@ -2905,6 +2929,8 @@ pub fn emulate_function(
                 ("jni_unsupported".to_string(), false)
             } else if st_fault.is_some() {
                 ("unmapped_access".to_string(), false)
+            } else if state.borrow().bad_branch.is_some() {
+                ("bad_branch".to_string(), false)
             } else if pc == trap {
                 ("returned".to_string(), true)
             } else {
@@ -2921,6 +2947,15 @@ pub fn emulate_function(
         }
     };
     let mut st_notes = st_notes;
+    if synthetic {
+        st_notes.insert(
+            0,
+            format!(
+                "this/self is a synthetic zeroed 4 KiB block at {:#x}: the object the program would build was not available, so any field read returns 0",
+                heap_base
+            ),
+        );
+    }
     // VFP runs (FPEXC.EN is set at load), so an invalid instruction here is a
     // genuinely unsupported encoding, or a Thumb veneer entered in ARM mode.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
