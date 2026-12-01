@@ -1754,12 +1754,24 @@ struct JniCalls {
     /// A handle is an opaque, unmapped value: the string itself stays the
     /// guest's own bytes, so no character data is ever copied or invented.
     strings: Vec<u64>,
+    /// Class names `FindClass` handed out, indexed by class handle.
+    classes: Vec<String>,
+    /// Method and field names `GetMethodID`/`GetFieldID` handed out.
+    members: Vec<String>,
+    /// Things worth reporting that are not a call count.
+    notes: Vec<String>,
 }
 
 /// First handle value for a guest string. Distinct from any mapped address and
 /// from null (so a 32-bit guest keeps all 32 bits of it), and it stays unmapped
 /// so reading through it faults honestly.
 const JNI_STRING_HANDLE_BASE: u64 = 0xE1F0_0000;
+/// First handle for a `jclass`. Unmapped like the string handles, so passing it
+/// somewhere the emulator does not recognise fails instead of reading memory.
+const JNI_CLASS_HANDLE_BASE: u64 = 0xE1F0_1000;
+/// First handle for a `jmethodID` or `jfieldID`.
+const JNI_MEMBER_HANDLE_BASE: u64 = 0xE1F0_2000;
+const JNI_HANDLE_LIMIT: u64 = 0xEFF;
 const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 
 /// The dispatch table a JNI entry point takes as its first argument, when
@@ -1926,6 +1938,65 @@ fn service_jni(
             "ReleaseStringUTFChars (nothing to free: the pointer is the guest's own)".to_string(),
             0,
         ),
+        // A class handle is a name in a registry, not an object: nothing is
+        // read through it, so handing one out cannot invent state.
+        (JniTable::Env, 6) => {
+            let at = call_arg(uc, guest, 1);
+            let name = guest_c_str(uc, at, "FindClass")?;
+            let index = calls.classes.len() as u64;
+            if index > JNI_HANDLE_LIMIT {
+                return Err("JNI FindClass is not available: too many classes in one run".into());
+            }
+            calls.classes.push(name.clone());
+            (
+                format!("FindClass ({})", name),
+                JNI_CLASS_HANDLE_BASE | index,
+            )
+        }
+        (JniTable::Env, 31) => {
+            let index = calls.classes.len() as u64;
+            if index <= JNI_HANDLE_LIMIT {
+                calls.classes.push("(object)".to_string());
+            }
+            ("GetObjectClass".to_string(), JNI_CLASS_HANDLE_BASE | index)
+        }
+        (JniTable::Env, 33) | (JniTable::Env, 113) | (JniTable::Env, 94) | (JniTable::Env, 144) => {
+            let class_at = call_arg(uc, guest, 1);
+            let name_at = call_arg(uc, guest, 2);
+            let sig_at = call_arg(uc, guest, 3);
+            let member = guest_c_str(uc, name_at, "GetMethodID")?;
+            let signature = guest_c_str(uc, sig_at, "GetMethodID")?;
+            let class = jni_class_name(calls, class_at);
+            let index = calls.members.len() as u64;
+            if index > JNI_HANDLE_LIMIT {
+                return Err(
+                    "JNI method and field lookups are not available: too many in one run".into(),
+                );
+            }
+            calls
+                .members
+                .push(format!("{}.{}{}", class, member, signature));
+            let name = match slot {
+                33 => "GetMethodID",
+                113 => "GetStaticMethodID",
+                94 => "GetFieldID",
+                _ => "GetStaticFieldID",
+            };
+            (
+                format!("{} ({})", name, calls.members[index as usize]),
+                JNI_MEMBER_HANDLE_BASE | index,
+            )
+        }
+        (JniTable::Env, 215) => {
+            let count = call_arg(uc, guest, 3);
+            if count > 0 {
+                calls.notes.push(format!(
+                    "RegisterNatives registered {} native methods; the emulator does not call them, so their addresses are recorded only in this run",
+                    count
+                ));
+            }
+            (format!("RegisterNatives ({} methods)", count), 0)
+        }
         (JniTable::Env, 219) => {
             write_pointer_arg(uc, guest, 1, vm_handle)?;
             ("GetJavaVM".to_string(), 0)
@@ -1966,6 +2037,37 @@ fn service_jni(
     set_return(uc, guest, value);
     *calls.served.entry(name).or_insert(0) += 1;
     Ok(())
+}
+
+/// Read a C string the guest passed to a JNI entry, refusing an unreadable one.
+fn guest_c_str(uc: &Unicorn<'_, ()>, at: u64, called: &str) -> Result<String, String> {
+    if at == 0 {
+        return Err(format!(
+            "JNI {} is not available: a name argument is null",
+            called
+        ));
+    }
+    let len = c_str_len(uc, at);
+    if len == 0 || read_span(uc, at + len, 1).len() != 1 {
+        return Err(format!(
+            "JNI {} is not available: the name at {:#x} is unreadable",
+            called, at
+        ));
+    }
+    Ok(String::from_utf8_lossy(&read_span(uc, at, len)).into_owned())
+}
+
+/// Name a class handle the run was given, or say it is not one of ours.
+fn jni_class_name(calls: &JniCalls, handle: u64) -> String {
+    if handle & JNI_STRING_HANDLE_TAG == JNI_CLASS_HANDLE_BASE & JNI_STRING_HANDLE_TAG {
+        if let Some(name) = calls
+            .classes
+            .get(handle.wrapping_sub(JNI_CLASS_HANDLE_BASE) as usize)
+        {
+            return name.clone();
+        }
+    }
+    format!("class {:#x}", handle)
 }
 
 /// Resolve a `jstring` handle to the guest address it stands for. Anything the
@@ -2911,6 +3013,7 @@ pub fn emulate_function(
         }
     }
 
+    let mut jni_notes: Vec<String> = Vec::new();
     let jni = jni.map(|mut dispatch| {
         let calls = jni_calls.borrow();
         dispatch.served = calls
@@ -2919,6 +3022,7 @@ pub fn emulate_function(
             .map(|(name, count)| (name.clone(), *count))
             .collect();
         dispatch.refused = calls.refused.clone();
+        jni_notes = calls.notes.clone();
         dispatch
     });
     let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
@@ -2947,6 +3051,11 @@ pub fn emulate_function(
         }
     };
     let mut st_notes = st_notes;
+    for note in jni_notes {
+        if !st_notes.contains(&note) {
+            st_notes.push(note);
+        }
+    }
     if synthetic {
         st_notes.insert(
             0,

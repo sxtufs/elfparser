@@ -753,24 +753,70 @@ fn a_java_native_gets_an_env_and_answers_the_calls_it_can() {
 }
 
 #[test]
-fn a_jni_call_the_host_cannot_make_stops_the_run_by_name() {
+fn find_class_hands_out_a_named_class_handle() {
     for file in jni_files() {
         let run = heap_run(
             file,
             "Java_elftrace_probe_findClass",
             EmulationOptions::default(),
         );
-        assert!(!run.returned, "{file}: the run must stop");
-        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
-        let refused = run
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(run.return_value, 1, "{file}: the handle is not null");
+        let jni = run
             .jni
             .as_ref()
-            .and_then(|jni| jni.refused.as_deref())
-            .unwrap_or_else(|| panic!("{file}: no refusal in the report"));
-        assert!(refused.contains("FindClass (slot 6)"), "{file}: {refused}");
+            .unwrap_or_else(|| panic!("{file}: no report"));
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+        let served = jni
+            .served
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
         assert!(
-            run.stub_notes.iter().any(|note| note.contains("FindClass")),
-            "{file}: the app shows the refusal: {:?}",
+            served.contains("FindClass (java/lang/Object)"),
+            "{file}: {served}"
+        );
+    }
+}
+
+#[test]
+fn method_and_field_lookups_are_handles_not_objects() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_members",
+            EmulationOptions::default(),
+        );
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(run.return_value, 1, "{file}: every lookup answered");
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no report"));
+        let served = jni
+            .served
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(
+            served.contains("GetMethodID (java/lang/String.length()I)"),
+            "{file}: {served}"
+        );
+        assert!(
+            served.contains("GetFieldID (java/lang/String.value[B)"),
+            "{file}: {served}"
+        );
+        assert!(
+            served.contains("RegisterNatives (1 methods)"),
+            "{file}: {served}"
+        );
+        assert!(
+            run.stub_notes
+                .iter()
+                .any(|note| note.contains("registered 1 native methods")),
+            "{file}: {:?}",
             run.stub_notes
         );
     }

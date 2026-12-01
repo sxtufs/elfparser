@@ -85,8 +85,8 @@ dispatch pair handed to `JNI_OnLoad`/`JNI_OnUnload` (a `JavaVM`) and to `Java_*`
 natives (a `JNIEnv`), in the real JNI shape. That table answers only
 `GetVersion`, `ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`,
 `GetEnv`, `AttachCurrentThread`(+`AsDaemon`) and `DetachCurrentThread`; a call
-that needs a real class, method or object stops the run with `stop_reason:
-"jni_unsupported"` and names the interface entry. A branch into an import stub
+that needs a real object stops the run with `stop_reason: "jni_unsupported"` and
+names the interface entry. A branch into an import stub
 slot that no relocation owns stops the run with `bad_branch` at that address
 instead of executing padding. `synthetic_this` (off by default) passes a zeroed
 4 KiB block as this/self when no arguments are given; the report marks the
@@ -101,6 +101,15 @@ readable, `GetStringUTFChars` hands back that same guest buffer and writes
 `JNI_FALSE` to `isCopy`, and the release frees nothing. A handle the run did not
 create (including a plain address) is refused by name — no character data is
 ever copied or invented.
+
+The class and member lookups are served as handles, not objects.
+`FindClass` and `GetObjectClass` return a per-run class handle after checking the
+name is readable, and record the name (`java/lang/String`). `GetMethodID`,
+`GetStaticMethodID`, `GetFieldID` and `GetStaticFieldID` return a stable member
+handle and record `class.name+signature` (`java/lang/String.length()I`).
+`RegisterNatives` returns 0 and notes how many methods were registered. None of
+these read through the handle: nothing is instantiated or called, so a later call
+that needs the real object is still refused by name.
 
 The `printf` family (`printf`, `sprintf`, `snprintf`, `vsprintf`, `vsnprintf`
 and the `__*_chk` forms) is served over guest memory rather than stubbed with

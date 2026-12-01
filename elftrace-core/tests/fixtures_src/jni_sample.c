@@ -32,7 +32,7 @@ jint JNI_OnLoad(jptr vm, jptr reserved) {
 }
 
 /* A Java_* native, so the emulator hands it the JNIEnv in the first argument.
-   FindClass is the call the host refuses; the run must stop naming it. */
+   FindClass now succeeds: the host hands out a class handle. */
 jint Java_elftrace_probe_findClass(jptr env, jptr self) {
     jptr (*find_class)(jptr, const char *);
     jptr cls;
@@ -41,6 +41,35 @@ jint Java_elftrace_probe_findClass(jptr env, jptr self) {
     find_class = (jptr (*)(jptr, const char *))entry(env, 6);
     cls = find_class(env, "java/lang/Object");
     return cls ? 1 : 0;
+}
+
+/* Method and field lookups plus RegisterNatives: handles, not objects, so
+   none of this needs a live JVM. */
+jint Java_elftrace_probe_members(jptr env, jptr self) {
+    jptr (*find_class)(jptr, const char *);
+    jptr (*get_method)(jptr, jptr, const char *, const char *);
+    jptr (*get_field)(jptr, jptr, const char *, const char *);
+    jint (*register_natives)(jptr, jptr, const void *, jint);
+    static const struct {
+        const char *name;
+        const char *sig;
+        void *fn;
+    } natives[1] = {{"probe", "()V", 0}};
+    jptr cls;
+    jptr method;
+    jptr field;
+
+    (void)self;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    get_method = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 33);
+    get_field = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 94);
+    register_natives = (jint (*)(jptr, jptr, const void *, jint))entry(env, 215);
+    cls = find_class(env, "java/lang/String");
+    method = get_method(env, cls, "length", "()I");
+    field = get_field(env, cls, "value", "[B");
+    if (!cls || !method || !field || method == field) return -1;
+    if (register_natives(env, cls, natives, 1) != 0) return -2;
+    return 1;
 }
 
 /* Same entry, but only the calls the host serves: version, no exception. */
