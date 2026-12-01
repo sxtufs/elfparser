@@ -1339,6 +1339,9 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
     if let Some(note) = &run.construct_note {
         warnings.push(note.clone());
     }
+    if let Some(note) = &run.lock_note {
+        warnings.push(note.clone());
+    }
     for note in &run.stub_notes {
         warnings.push(note.clone());
     }

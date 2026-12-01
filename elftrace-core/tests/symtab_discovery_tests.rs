@@ -324,3 +324,29 @@ fn test_scan_eh_frame_extracts_fde_starts_and_sizes() {
     let out = scan_eh_frame(&data);
     assert_eq!(out, vec![(0x2000u64, 0x40u64)]);
 }
+
+#[test]
+fn function_addresses_leave_data_symbols_out() {
+    let path = format!(
+        "{}/tests/fixtures/jni_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = ElfContext::open(&path).expect("fixture ELF should open");
+    let funcs = ctx.function_addresses();
+    let export = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym.starts_with("Java_"))
+        .expect("the fixture exports a JNI entry point");
+    assert!(funcs.contains(&export.value), "{:#x} is code", export.value);
+    let data = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym == "natives.0")
+        .expect("the JNI table symbol is in syms_map");
+    assert!(
+        !funcs.contains(&data.value),
+        "{:#x} is the JNINativeMethod table, not a function",
+        data.value
+    );
+}

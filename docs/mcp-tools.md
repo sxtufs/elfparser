@@ -88,7 +88,11 @@ natives (a `JNIEnv`), in the real JNI shape. That table answers only
 that needs a real object stops the run with `stop_reason: "jni_unsupported"` and
 names the interface entry. A branch into an import stub
 slot that no relocation owns stops the run with `bad_branch` at that address
-instead of executing padding. `synthetic_this` (off by default) passes a zeroed
+instead of executing padding. Runs are serialised inside one process (Unicorn
+cannot execute two instances at once); a run that had to wait for another says
+so in its warnings. On ARM32 a pointer to a Thumb import stub carries its low
+bit, so the ARM PLT switches back to Thumb instead of running `bx lr` as ARM.
+`synthetic_this` (off by default) passes a zeroed
 4 KiB block as this/self when no arguments are given; the report marks the
 object as synthetic and every field read returns 0. The report says whether a
 live JVM backs the process (`live_vm`: true in the app, false on the host), so

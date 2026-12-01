@@ -268,6 +268,9 @@ pub struct Emulation {
     pub constructed: Option<u64>,
     /// Why the constructor was not used, when `construct_this` asked for one.
     pub construct_note: Option<String>,
+    /// Set when another emulation was already running in this process, so this
+    /// one had to wait for it; the wait is not part of the emulated function.
+    pub lock_note: Option<String>,
     /// The JNI dispatch table handed to a JNI entry point, when the function
     /// under test is `JNI_OnLoad`/`JNI_OnUnload` or a `Java_*` native.
     pub jni: Option<JniDispatch>,
@@ -2146,6 +2149,7 @@ fn apply_relocations(
                 }
             }
         }
+        let mut from_stub = false;
         let value = match (guest.kind(), r_type) {
             (ArchKind::Arm64, R_AARCH64_RELATIVE)
             | (ArchKind::Arm32, R_ARM_RELATIVE)
@@ -2193,6 +2197,7 @@ fn apply_relocations(
                                         stubs.by_name.insert(name, addr);
                                         addr
                                     };
+                                    from_stub = true;
                                     slot
                                 }
                             }
@@ -2210,6 +2215,14 @@ fn apply_relocations(
                 skipped += 1;
                 continue;
             }
+        };
+        // A Thumb stub is reached from ARM code: the PLT loads the GOT word
+        // straight into `pc`, so the low bit is what switches the CPU back to
+        // Thumb. Without it the Thumb `bx lr` runs as ARM and walks the zeros.
+        let value = if from_stub && matches!(guest, Guest::Arm32 { thumb: true }) {
+            value | 1
+        } else {
+            value
         };
         if guest.kind().is_32bit() {
             emu.mem_write(target, &value.to_le_bytes()[..4])
@@ -2342,8 +2355,17 @@ pub fn emulate_function(
     }
 
     // Held for the whole run: Unicorn must not have two instances executing at
-    // once in the same process (see `EMULATION_LOCK`).
-    let _exclusive = EMULATION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // once in the same process (see `EMULATION_LOCK`). A contended start is
+    // recorded so the caller knows the extra wall time was the wait.
+    let mut waited_for_lock = false;
+    let _exclusive = match EMULATION_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            waited_for_lock = true;
+            EMULATION_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    };
 
     let (segs, is_dynamic, kind) = elf_segments(raw)?;
     let obj = object::File::parse(raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
@@ -3105,6 +3127,11 @@ pub fn emulate_function(
         stub_imports: stubs.names.len(),
         constructed,
         construct_note,
+        lock_note: waited_for_lock.then(|| {
+            "another emulation was already running in this process, so this run waited for it; \
+             the wait is not part of the emulated function's time"
+                .to_string()
+        }),
         jni,
     })
 }

@@ -234,6 +234,24 @@ fn emulates_arm32_thumb_code_reached_through_an_odd_pointer() {
 }
 
 #[test]
+fn a_thumb_function_calls_an_import_through_the_plt() {
+    // The GOT word holds a Thumb stub's address. If its low bit is clear, the
+    // ARM PLT loads the even address, runs the stub's Thumb `bx lr` as ARM and
+    // slides through the zero padding until it leaves the stub table.
+    let run = arm32_run("thumb_import_probe", args(&['a' as u64]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_ne!(run.stop_reason, "bad_branch");
+    assert_eq!(run.return_value, 3, "strlen(\"axy\")");
+    assert!(
+        run.imports_called
+            .iter()
+            .any(|(name, _)| name.contains("strlen")),
+        "strlen is served from its stub: {:?}",
+        run.imports_called
+    );
+}
+
+#[test]
 fn emulates_arm32_arm_code_at_an_even_address() {
     let ctx = arm32_context();
     let address = function_address(&ctx, "arm_entry");
@@ -957,4 +975,40 @@ fn concurrent_runs_in_one_process_all_reach_their_trap() {
         let result = handle.join().expect("worker thread");
         assert_eq!(result, "ok");
     }
+}
+
+#[test]
+fn a_run_that_wait_for_the_process_lock_says_so() {
+    // Unicorn cannot execute two instances at once, so a second run waits. The
+    // panel would otherwise present that wait as the function being slow.
+    let ctx = ElfContext::open(&heap_path("heap_sample.so")).expect("heap fixture parses");
+    let address = function_address(&ctx, "emu_alloc_write");
+    let raw = std::fs::read(heap_path("heap_sample.so")).expect("heap fixture is committed");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let waited = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let raw = raw.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        let waited = std::sync::Arc::clone(&waited);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            for _ in 0..4 {
+                let run = emulate_function(&raw[..], address, &args(&[4]))
+                    .expect("concurrent emulation starts");
+                assert_eq!(run.stop_reason, "returned");
+                if let Some(note) = run.lock_note {
+                    assert!(note.contains("waited"), "note names the wait: {note}");
+                    waited.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().expect("worker thread");
+    }
+    assert!(
+        waited.load(std::sync::atomic::Ordering::Relaxed) > 0,
+        "eight threads starting together must leave at least one run waiting"
+    );
 }

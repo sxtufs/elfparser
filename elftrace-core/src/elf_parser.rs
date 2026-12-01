@@ -1478,6 +1478,43 @@ impl ElfContext {
         count
     }
 
+    /// Addresses of symbols that are code: `STT_FUNC` (or a symbol with no
+    /// explicit type) in `.dynsym` or `.symtab`. `syms_map` also carries data
+    /// symbols such as vtables and jump tables, and a coverage pass that
+    /// emulates every entry must not count those as failed functions.
+    pub fn function_addresses(&self) -> std::collections::HashSet<u64> {
+        let mut out = std::collections::HashSet::new();
+        let Ok(obj) = object::File::parse(&self.raw[..]) else {
+            return out;
+        };
+        for sym in obj.dynamic_symbols().chain(obj.symbols()) {
+            if sym.address() == 0 || sym.is_undefined() {
+                continue;
+            }
+            match sym.kind() {
+                object::SymbolKind::Text => {
+                    out.insert(sym.address() & !1);
+                }
+                object::SymbolKind::Unknown => {
+                    // Compilers that emit no type at all (stripped `.symtab`
+                    // or old linkers) still mark real entries through
+                    // `syms_map`; mapping symbols like `$d`/`$x` do not.
+                    let name = sym.name().unwrap_or("");
+                    if self
+                        .syms_map
+                        .get(&(sym.address() & !1))
+                        .map(|s| s.sym == name)
+                        .unwrap_or(false)
+                    {
+                        out.insert(sym.address() & !1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     pub fn rename_function(&mut self, address: u64, new_name: &str) -> bool {
         let clean_addr = address & !1;
         if let Some(sym) = self.syms_map.get_mut(&clean_addr) {
