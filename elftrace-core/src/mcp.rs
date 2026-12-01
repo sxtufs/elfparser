@@ -1374,6 +1374,18 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "skipped_relocations": run.skipped_relocations,
         "stub_imports": run.stub_imports,
         "constructed": run.constructed.map(hex),
+        "jni": run.jni.as_ref().map(|jni| {
+            json!({
+                "table": jni.table,
+                "live_vm": jni.live_vm,
+                "served": jni
+                    .served
+                    .iter()
+                    .map(|(name, calls)| json!({"name": name, "calls": calls}))
+                    .collect::<Vec<_>>(),
+                "refused": jni.refused,
+            })
+        }),
         "warnings": warnings,
         "summary": run.summary(),
     })

@@ -86,6 +86,16 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVM, _reserved: *mut std::ffi::c_void
     JNI_VERSION_1_6
 }
 
+/// Whether this process runs on a live JVM — true in the app, where `JNI_OnLoad`
+/// above has run, false for the host binary and the tests.
+pub fn has_live_vm() -> bool {
+    let guard = match JAVA_VM.lock() {
+        Ok(vm) => vm,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.is_some()
+}
+
 // Panic guard.
 //
 // The ELF parser and disassembler contain `unwrap()`s on bounds that are
@@ -673,6 +683,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                     "strings": run.strings,
                     "return_string": run.return_string,
                     "constructed": run.constructed,
+                    "jni": run.jni.as_ref().map(|jni| serde_json::json!({
+                        "table": jni.table,
+                        "live_vm": jni.live_vm,
+                        "served": jni
+                            .served
+                            .iter()
+                            .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
+                            .collect::<Vec<_>>(),
+                        "refused": jni.refused,
+                    })),
                     "warnings": warnings,
                     "summary": run.summary(),
                 })

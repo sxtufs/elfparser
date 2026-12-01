@@ -322,7 +322,7 @@ fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
 
 #[test]
 fn a_null_dereference_names_the_argument_register_for_the_architecture() {
-    // x86-64: `mov rax, [rdi]; ret` — rdi is the first argument, rsi the JavaVM slot.
+    // x86-64: `mov rax, [rdi]; ret` — rdi is the first argument.
     let x86 = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
     let run = emulate_function(&x86, 0x400000, &EmulationOptions::default())
         .expect("a hand-built x86-64 ELF runs");
@@ -330,9 +330,12 @@ fn a_null_dereference_names_the_argument_register_for_the_architecture() {
         .null_argument_hint(false)
         .expect("no arguments plus a null fault is explained");
     assert!(hint.contains("rdi"), "x86-64 this/self register: {hint}");
-    assert!(hint.contains("rsi"), "x86-64 JavaVM register: {hint}");
+    assert!(
+        !hint.contains("JavaVM"),
+        "a JNI_OnLoad entry is handed a table, so the hint must not blame a missing VM: {hint}"
+    );
 
-    // AArch64: `ldr x0, [x0]; ret` — x0 is the first argument, x1 the JavaVM slot.
+    // AArch64: `ldr x0, [x0]; ret` — x0 is the first argument.
     let arm = tiny_elf64(
         183,
         0x400000,
@@ -345,7 +348,10 @@ fn a_null_dereference_names_the_argument_register_for_the_architecture() {
         .null_argument_hint(false)
         .expect("no arguments plus a null fault is explained");
     assert!(hint.contains("x0"), "AArch64 this/self register: {hint}");
-    assert!(hint.contains("x1"), "AArch64 JavaVM register: {hint}");
+    assert!(
+        !hint.contains("x1"),
+        "x1 is JNI_OnLoad's reserved argument, not the JavaVM: {hint}"
+    );
 }
 
 fn heap_path(file: &str) -> String {
@@ -497,5 +503,105 @@ fn construct_this_runs_the_class_constructor_and_passes_the_object() {
             },
         );
         assert!(plain_c.constructed.is_none(), "{file}");
+    }
+}
+
+fn jni_files() -> [&'static str; 3] {
+    ["jni_sample.so", "jni_sample_x64.so", "jni_sample_arm32.so"]
+}
+
+#[test]
+fn jni_onload_gets_a_vm_whose_get_env_answers() {
+    for file in jni_files() {
+        let run = heap_run(file, "JNI_OnLoad", EmulationOptions::default());
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 0x0001_0006, "{file}: JNI version");
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no JNI report"));
+        assert_eq!(jni.table, "vm", "{file}");
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+        assert_eq!(
+            jni.live_vm,
+            elftrace::jni_bridge::has_live_vm(),
+            "{file}: the report says whether a live JVM backs this process"
+        );
+        let served: Vec<&str> = jni.served.iter().map(|(name, _)| name.as_str()).collect();
+        assert!(
+            served.iter().any(|name| name.starts_with("GetEnv")),
+            "{file}: {served:?}"
+        );
+        assert!(served.contains(&"GetVersion"), "{file}: {served:?}");
+        assert!(served.contains(&"GetJavaVM"), "{file}: {served:?}");
+    }
+}
+
+#[test]
+fn a_java_native_gets_an_env_and_answers_the_calls_it_can() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_version",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 0x0001_0006, "{file}");
+        let jni = run
+            .jni
+            .as_ref()
+            .unwrap_or_else(|| panic!("{file}: no JNI report"));
+        assert_eq!(jni.table, "env", "{file}");
+        assert!(jni.refused.is_none(), "{file}: {:?}", jni.refused);
+    }
+}
+
+#[test]
+fn a_jni_call_the_host_cannot_make_stops_the_run_by_name() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_findClass",
+            EmulationOptions::default(),
+        );
+        assert!(!run.returned, "{file}: the run must stop");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.as_deref())
+            .unwrap_or_else(|| panic!("{file}: no refusal in the report"));
+        assert!(refused.contains("FindClass (slot 6)"), "{file}: {refused}");
+        assert!(
+            run.stub_notes.iter().any(|note| note.contains("FindClass")),
+            "{file}: the app shows the refusal: {:?}",
+            run.stub_notes
+        );
+    }
+}
+
+#[test]
+fn explicit_arguments_win_over_the_jni_table() {
+    for file in jni_files() {
+        let run = heap_run(file, "JNI_OnLoad", args(&[0x1000]));
+        assert!(
+            run.jni.is_none(),
+            "{file}: the caller's argument list keeps its own first pointer"
+        );
+        assert!(
+            run.stub_notes
+                .iter()
+                .any(|note| note.contains("not supplied")),
+            "{file}: {:?}",
+            run.stub_notes
+        );
     }
 }

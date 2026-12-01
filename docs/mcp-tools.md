@@ -73,3 +73,16 @@ write.
 `emulate_function` is the only tool that executes analysed code, and it does so
 inside the bundled Unicorn emulator (mapped image, imports stubbed with `ret`,
 instruction and time budgets), never as a host process.
+
+Two memory regions exist only so real code gets further than a null fault, and
+both stay inside the emulator: a zeroed thread-local block behind
+`tpidr_el0`/`fs_base` (a stack-protector canary reads as 0, so every canary
+check compares equal — that is a convenience, not a security claim), and a JNI
+dispatch pair handed to `JNI_OnLoad`/`JNI_OnUnload` (a `JavaVM`) and to `Java_*`
+natives (a `JNIEnv`), in the real JNI shape. That table answers only
+`GetVersion`, `ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`,
+`GetEnv`, `AttachCurrentThread`(+`AsDaemon`) and `DetachCurrentThread`; a call
+that needs a real class, method or object stops the run with `stop_reason:
+"jni_unsupported"` and names the interface entry. The report says whether a
+live JVM backs the process (`live_vm`: true in the app, false on the host), so
+an answered `GetEnv` is never mistaken for a real VM.

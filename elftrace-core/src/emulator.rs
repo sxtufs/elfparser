@@ -37,6 +37,18 @@ const HEAP_ALIGN: u64 = 16;
 /// Receiver allocated for construct-then-call: one page of zeroed heap, the
 /// caller's allocation a C++ constructor expects in this/self.
 const CONSTRUCT_OBJECT_SIZE: u64 = 0x1000;
+/// JNI dispatch tables, mapped right after the heap, in the real JNI shape: a
+/// `JavaVM*`/`JNIEnv*` is a handle whose first word points at the interface
+/// table, and each table entry is a pointer to a 16-byte `ret` stub. A call
+/// through an entry lands in a host hook that answers it, so `JNI_OnLoad` gets
+/// a `JavaVM` and a `Java_*` native a `JNIEnv` whose calls do something instead
+/// of faulting at null. 240 + 8 stubs fit one page of 16-byte slots.
+const JNI_ENV_SLOTS: u64 = 240;
+const JNI_VM_SLOTS: u64 = 8;
+/// Highest JNI version the dispatch table claims (`JNIEnv::GetVersion`).
+const JNI_VERSION_1_6: u64 = 0x0001_0006;
+/// `JNI_EVERSION`: the requested JNI version is not supported.
+const JNI_EVERSION: u64 = (-3i64) as u64;
 /// One 16-byte slot per imported symbol: `ret` plus padding.
 const STUB_STRIDE: u64 = 16;
 const STUB_SLOTS: u64 = 1024;
@@ -216,7 +228,8 @@ pub struct Emulation {
     arch: ArchKind,
     /// True when the function executed `ret` and reached the trap return.
     pub returned: bool,
-    /// `returned`, `instruction_limit`, `timeout`, `unmapped_access` or `error`.
+    /// `returned`, `instruction_limit`, `timeout`, `unmapped_access`,
+    /// `jni_unsupported` or `error`.
     pub stop_reason: String,
     pub fault: Option<Fault>,
     /// x0 after the run (the AAPCS64 return value).
@@ -243,6 +256,24 @@ pub struct Emulation {
     pub constructed: Option<u64>,
     /// Why the constructor was not used, when `construct_this` asked for one.
     pub construct_note: Option<String>,
+    /// The JNI dispatch table handed to a JNI entry point, when the function
+    /// under test is `JNI_OnLoad`/`JNI_OnUnload` or a `Java_*` native.
+    pub jni: Option<JniDispatch>,
+}
+
+/// What a JNI entry point received and what its calls did: the interface table
+/// it was given, whether a live JVM backs this process, the calls the host
+/// answered, and the first call it refused (that one stops the run).
+#[derive(Debug, Clone, Default)]
+pub struct JniDispatch {
+    /// `vm` for `JNI_OnLoad`/`JNI_OnUnload`, `env` for a `Java_*` native.
+    pub table: String,
+    /// This process runs on a live JVM (the app: the backend's `JNI_OnLoad`).
+    pub live_vm: bool,
+    /// Interface functions the host answered, in call order with counts.
+    pub served: Vec<(String, u64)>,
+    /// The first function the host refused, with the reason it cannot serve it.
+    pub refused: Option<String>,
 }
 
 impl Emulation {
@@ -259,14 +290,14 @@ impl Emulation {
     /// the argument register the image's architecture actually uses.
     pub fn null_argument_hint(&self, args_given: bool) -> Option<String> {
         let fault = self.fault.as_ref()?;
-        if args_given || fault.address >= PAGE {
+        if args_given || self.jni.is_some() || fault.address >= PAGE {
             return None;
         }
-        let (this, vm) = match self.arch {
-            ArchKind::Arm64 => ("x0", "x1"),
-            ArchKind::Arm32 => ("r0", "r1"),
-            ArchKind::X86_64 => ("rdi", "rsi"),
-            ArchKind::X86_32 => ("the first stack slot", "the second stack slot"),
+        let this = match self.arch {
+            ArchKind::Arm64 => "x0",
+            ArchKind::Arm32 => "r0",
+            ArchKind::X86_64 => "rdi",
+            ArchKind::X86_32 => "the first stack slot",
         };
         let past = if fault.address == 0 {
             String::new()
@@ -275,9 +306,9 @@ impl Emulation {
         };
         Some(format!(
             "the {} at {:#x} is a null pointer: no arguments were given, so this/self ({}) is 0{}. \
-             C++ methods need the object as the first argument; JNI_OnLoad needs the JavaVM pointer \
-             from the runtime in {}. A real pointer taken from a live process is the only way past this",
-            fault.access, fault.address, this, past, vm
+             C++ methods need the object as the first argument and a free function that takes a \
+             struct or a buffer needs one too; a pointer from a live process is the only way past this",
+            fault.access, fault.address, this, past
         ))
     }
 }
@@ -755,6 +786,165 @@ fn set_return(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
     };
 }
 
+/// Which JNI interface table a guest call goes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JniTable {
+    /// `JNINativeInterface_`: what a `JNIEnv*` points at.
+    Env,
+    /// `JNIInvokeInterface_`: what a `JavaVM*` points at.
+    Vm,
+}
+
+/// What the dispatch tables answered during one run.
+#[derive(Default)]
+struct JniCalls {
+    served: BTreeMap<String, u64>,
+    refused: Option<String>,
+}
+
+/// The dispatch table a JNI entry point takes as its first argument, when
+/// `address` is one: `JNI_OnLoad`/`JNI_OnUnload` take the `JavaVM`, a `Java_*`
+/// native takes the `JNIEnv`.
+fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
+    use object::{Architecture, Object, ObjectSymbol};
+
+    let obj = object::File::parse(raw).ok()?;
+    let arm32 = obj.architecture() == Architecture::Arm;
+    obj.symbols()
+        .chain(obj.dynamic_symbols())
+        .filter(|sym| {
+            let at = sym.address();
+            at != 0 && (at == address || (arm32 && at & !1 == address))
+        })
+        .filter_map(|sym| sym.name().ok())
+        .find_map(|name| {
+            if name.starts_with("JNI_") {
+                Some(JniTable::Vm)
+            } else if name.starts_with("Java_") {
+                Some(JniTable::Env)
+            } else {
+                None
+            }
+        })
+}
+
+/// Name the interface entry a refusal is about, so the message says which call
+/// the emulator could not make honestly.
+fn jni_slot_name(table: JniTable, slot: u64) -> String {
+    let name = match (table, slot) {
+        (JniTable::Env, 4) => "GetVersion",
+        (JniTable::Env, 5) => "DefineClass",
+        (JniTable::Env, 6) => "FindClass",
+        (JniTable::Env, 14) => "ThrowNew",
+        (JniTable::Env, 15) => "ExceptionOccurred",
+        (JniTable::Env, 21) => "NewGlobalRef",
+        (JniTable::Env, 23) => "DeleteLocalRef",
+        (JniTable::Env, 31) => "GetObjectClass",
+        (JniTable::Env, 33) => "GetMethodID",
+        (JniTable::Env, 34) => "CallObjectMethod",
+        (JniTable::Env, 94) => "GetFieldID",
+        (JniTable::Env, 163) => "NewString",
+        (JniTable::Env, 167) => "NewStringUTF",
+        (JniTable::Env, 169) => "GetStringUTFChars",
+        (JniTable::Env, 171) => "GetArrayLength",
+        (JniTable::Env, 184) => "GetByteArrayElements",
+        (JniTable::Env, 219) => "GetJavaVM",
+        (JniTable::Env, 228) => "ExceptionCheck",
+        (JniTable::Env, 230) => "GetDirectBufferAddress",
+        (JniTable::Vm, 3) => "DestroyJavaVM",
+        (JniTable::Vm, 4) => "AttachCurrentThread",
+        (JniTable::Vm, 5) => "DetachCurrentThread",
+        (JniTable::Vm, 6) => "GetEnv",
+        (JniTable::Vm, 7) => "AttachCurrentThreadAsDaemon",
+        _ => {
+            return match table {
+                JniTable::Env => format!("function slot {}", slot),
+                JniTable::Vm => format!("invoke slot {}", slot),
+            }
+        }
+    };
+    format!("{} (slot {})", name, slot)
+}
+
+/// Write a pointer through argument `index` (an out-parameter such as
+/// `GetEnv`'s `JNIEnv**`).
+fn write_pointer_arg(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    index: usize,
+    value: u64,
+) -> Result<(), String> {
+    let at = call_arg(uc, guest, index);
+    if at == 0 {
+        return Err(format!("argument {} is a null out-pointer", index));
+    }
+    let written = if guest.kind().is_32bit() {
+        uc.mem_write(at, &(value as u32).to_le_bytes())
+    } else {
+        uc.mem_write(at, &value.to_le_bytes())
+    };
+    written.map_err(|e| format!("writing {:#x} to {:#x} failed: {}", value, at, e))
+}
+
+/// Answer one call into a dispatch table. `Err` names the entry the host cannot
+/// serve honestly; the caller stops the run with that text.
+fn service_jni(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    table: JniTable,
+    slot: u64,
+    env_handle: u64,
+    vm_handle: u64,
+    calls: &mut JniCalls,
+) -> Result<(), String> {
+    let (name, value) = match (table, slot) {
+        (JniTable::Env, 4) => ("GetVersion".to_string(), JNI_VERSION_1_6),
+        (JniTable::Env, 15) => ("ExceptionOccurred".to_string(), 0),
+        (JniTable::Env, 16) => ("ExceptionDescribe".to_string(), 0),
+        (JniTable::Env, 17) => ("ExceptionClear".to_string(), 0),
+        (JniTable::Env, 228) => ("ExceptionCheck".to_string(), 0),
+        (JniTable::Env, 219) => {
+            write_pointer_arg(uc, guest, 1, vm_handle)?;
+            ("GetJavaVM".to_string(), 0)
+        }
+        (JniTable::Vm, 4) | (JniTable::Vm, 7) => {
+            write_pointer_arg(uc, guest, 1, env_handle)?;
+            let name = if slot == 4 {
+                "AttachCurrentThread"
+            } else {
+                "AttachCurrentThreadAsDaemon"
+            };
+            (name.to_string(), 0)
+        }
+        (JniTable::Vm, 5) => (
+            "DetachCurrentThread (ignored: the host thread stays attached)".to_string(),
+            0,
+        ),
+        (JniTable::Vm, 6) => {
+            let version = call_arg(uc, guest, 2);
+            if version > JNI_VERSION_1_6 {
+                (
+                    format!("GetEnv ({:#010x}: JNI_EVERSION)", version),
+                    JNI_EVERSION,
+                )
+            } else {
+                write_pointer_arg(uc, guest, 1, env_handle)?;
+                (format!("GetEnv ({:#010x})", version), 0)
+            }
+        }
+        _ => {
+            return Err(format!(
+                "JNI {} is not available in the emulator: it needs a real class, method or \
+                 object from a live JVM",
+                jni_slot_name(table, slot)
+            ))
+        }
+    };
+    set_return(uc, guest, value);
+    *calls.served.entry(name).or_insert(0) += 1;
+    Ok(())
+}
+
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
 /// relocations left alone (unsupported type or target outside the image).
 fn apply_relocations(
@@ -1119,6 +1309,74 @@ pub fn emulate_function(
     emu.mem_map(heap_base, HEAP_SIZE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map the heap: {}", e))?;
 
+    // The JNI dispatch layout, in the shape real firmware has: two handles
+    // (`JavaVM*`, `JNIEnv*`), each whose first word points at its interface
+    // table, each table entry pointing at a 16-byte `ret` stub the hook below
+    // answers. Five pages: handle, vm table, handle, env table, stubs.
+    let jni_base = align_up(heap_base + HEAP_SIZE);
+    let jni_vm_handle = jni_base;
+    let jni_vm_table = jni_base + PAGE;
+    let jni_env_handle = jni_base + 2 * PAGE;
+    let jni_env_table = jni_base + 3 * PAGE;
+    let jni_stub_base = jni_base + 4 * PAGE;
+    let jni_end = jni_stub_base + PAGE;
+    let entry = if guest.kind().is_32bit() { 4u64 } else { 8 };
+    emu.mem_map(
+        jni_base,
+        jni_end - jni_base,
+        Prot::READ | Prot::WRITE | Prot::EXEC,
+    )
+    .map_err(|e| format!("Failed to map the JNI tables: {}", e))?;
+    let write_word = |emu: &mut Unicorn<'_, ()>, at: u64, value: u64| -> Result<(), String> {
+        let written = if entry == 4 {
+            emu.mem_write(at, &(value as u32).to_le_bytes())
+        } else {
+            emu.mem_write(at, &value.to_le_bytes())
+        };
+        written.map_err(|e| format!("Failed to write the JNI tables at {:#x}: {}", at, e))
+    };
+    write_word(&mut emu, jni_vm_handle, jni_vm_table)?;
+    write_word(&mut emu, jni_env_handle, jni_env_table)?;
+    for index in 0..JNI_ENV_SLOTS {
+        write_word(
+            &mut emu,
+            jni_env_table + index * entry,
+            jni_stub_base + index * STUB_STRIDE,
+        )?;
+    }
+    for index in 0..JNI_VM_SLOTS {
+        write_word(
+            &mut emu,
+            jni_vm_table + index * entry,
+            jni_stub_base + (JNI_ENV_SLOTS + index) * STUB_STRIDE,
+        )?;
+    }
+    for slot in 0..(JNI_ENV_SLOTS + JNI_VM_SLOTS) {
+        emu.mem_write(jni_stub_base + slot * STUB_STRIDE, guest.ret_bytes())
+            .map_err(|e| format!("Failed to write a JNI stub: {}", e))?;
+    }
+
+    // A thread-local block: the stack-protector canary and errno live at
+    // tpidr_el0/fs_base + offset, and a function that reads them with no thread
+    // pointer faults at a small address before it does anything else. The block
+    // is zeroed, so the canary reads as 0 and every canary check compares equal.
+    let tls_base = align_up(jni_end);
+    emu.mem_map(tls_base, PAGE, Prot::READ | Prot::WRITE)
+        .map_err(|e| format!("Failed to map the thread-local block: {}", e))?;
+    let tls = match guest {
+        Guest::Arm64 => emu.reg_write(RegisterARM64::TPIDR_EL0, tls_base),
+        Guest::Arm32 { .. } => emu.reg_write(RegisterARM::C13_C0_3, tls_base),
+        Guest::X86_64 => emu.reg_write(RegisterX86::FS_BASE, tls_base),
+        Guest::X86_32 => emu.reg_write(RegisterX86::GS_BASE, tls_base),
+    };
+    let mut tls_note: Option<String> = None;
+    if let Err(e) = tls {
+        tls_note = Some(format!(
+            "no thread pointer for this architecture: {}; a stack-protector canary read will fault",
+            e
+        ));
+    }
+
     let mapped: Vec<(u64, u64)> = runs.iter().map(|(s, e, _)| (*s, *e)).collect();
     let mut stubs = StubTable {
         base: stub_base,
@@ -1258,6 +1516,9 @@ pub fn emulate_function(
     };
 
     let state = Rc::new(RefCell::new(HookState::default()));
+    if let Some(note) = tls_note {
+        state.borrow_mut().notes.push(note);
+    }
 
     // Name the stubs the function calls, in order, and serve the allocator
     // imports from the bump heap so a constructor can build an object.
@@ -1279,6 +1540,39 @@ pub fn emulate_function(
             }
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;
+    }
+
+    // Answer calls into the JNI dispatch tables: the `JavaVM` a `JNI_OnLoad`
+    // asks for and the `JNIEnv` a `Java_*` native is handed, so the interface
+    // calls they make are answered instead of faulting at null.
+    let jni_calls = Rc::new(RefCell::new(JniCalls::default()));
+    {
+        let jni_calls = Rc::clone(&jni_calls);
+        let jni_state = Rc::clone(&state);
+        emu.add_code_hook(jni_stub_base, jni_end, move |uc, addr, _size| {
+            let (table, slot) = match (addr - jni_stub_base) / STUB_STRIDE {
+                slot if slot < JNI_ENV_SLOTS => (JniTable::Env, slot),
+                slot => (JniTable::Vm, slot - JNI_ENV_SLOTS),
+            };
+            let mut calls = jni_calls.borrow_mut();
+            if calls.refused.is_some() {
+                return;
+            }
+            if let Err(reason) = service_jni(
+                uc,
+                guest,
+                table,
+                slot,
+                jni_env_handle,
+                jni_vm_handle,
+                &mut calls,
+            ) {
+                jni_state.borrow_mut().notes.push(reason.clone());
+                calls.refused = Some(reason);
+                let _ = uc.emu_stop();
+            }
+        })
+        .map_err(|e| format!("Failed to hook the JNI tables: {}", e))?;
     }
 
     if opts.capture_writes {
@@ -1397,6 +1691,38 @@ pub fn emulate_function(
         }
     }
 
+    // A JNI entry point takes a `JavaVM`/`JNIEnv` the image never had; hand it
+    // the dispatch table so its interface calls are answered, not faults. An
+    // explicit argument list wins: the caller may be passing a real table.
+    let mut jni = None;
+    if let Some(table) = jni_entry_table(raw, target) {
+        if registers.is_empty() {
+            let pointer = match table {
+                JniTable::Vm => jni_vm_handle,
+                JniTable::Env => jni_env_handle,
+            };
+            registers.insert(0, pointer);
+            jni = Some(JniDispatch {
+                table: match table {
+                    JniTable::Vm => "vm".to_string(),
+                    JniTable::Env => "env".to_string(),
+                },
+                live_vm: crate::jni_bridge::has_live_vm(),
+                served: Vec::new(),
+                refused: None,
+            });
+        } else {
+            state.borrow_mut().notes.push(format!(
+                "JNI table not supplied: arguments were given, so the first one is the {} pointer",
+                if table == JniTable::Vm {
+                    "JavaVM"
+                } else {
+                    "JNIEnv"
+                }
+            ));
+        }
+    }
+
     set_up(&mut emu, guest, &registers, sp)?;
 
     // Bit 0 tells Unicorn to start in Thumb state; PC itself stays even.
@@ -1493,9 +1819,23 @@ pub fn emulate_function(
         }
     }
 
+    let jni = jni.map(|mut dispatch| {
+        let calls = jni_calls.borrow();
+        dispatch.served = calls
+            .served
+            .iter()
+            .map(|(name, count)| (name.clone(), *count))
+            .collect();
+        dispatch.refused = calls.refused.clone();
+        dispatch
+    });
+    let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
+
     let (stop_reason, returned) = match result {
         Ok(()) => {
-            if st_fault.is_some() {
+            if jni_refused {
+                ("jni_unsupported".to_string(), false)
+            } else if st_fault.is_some() {
                 ("unmapped_access".to_string(), false)
             } else if pc == trap {
                 ("returned".to_string(), true)
@@ -1532,6 +1872,7 @@ pub fn emulate_function(
         stub_imports: stubs.names.len(),
         constructed,
         construct_note,
+        jni,
     })
 }
 
