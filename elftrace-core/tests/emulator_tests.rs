@@ -124,12 +124,12 @@ fn rejects_a_non_executable_address_with_the_executable_ranges() {
 }
 
 #[test]
-fn rejects_a_non_aarch64_image() {
+fn rejects_a_non_arm_image() {
     let host =
         std::fs::read(std::env::current_exe().expect("test binary")).expect("read test binary");
     let error = emulate_function(&host, 0x1000, &EmulationOptions::default())
-        .expect_err("the host binary is not AArch64");
-    assert!(error.contains("AArch64 code only"), "{error}");
+        .expect_err("the host binary is not AArch64 or ARM32");
+    assert!(error.contains("AArch64 and ARM32 code only"), "{error}");
 }
 
 #[test]
@@ -161,4 +161,59 @@ fn fixture_bytes_stay_in_sync_with_the_context() {
     let run = emulate_function(&ctx.raw[..], address, &args(&[0, 0])).expect("emu_add(0,0)");
     assert_eq!(run.function, address);
     assert_eq!(&fixture_bytes()[..], &ctx.raw[..]);
+}
+
+// ---- ARM32 (armv7) fixture: tests/fixtures/arm32_sample.so -------------------
+
+fn arm32_context() -> ElfContext {
+    let path = format!(
+        "{}/tests/fixtures/arm32_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    ElfContext::open(&path).expect("arm32 fixture parses as ELF")
+}
+
+fn arm32_run(name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
+    let ctx = arm32_context();
+    let address = function_address(&ctx, name);
+    emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+#[test]
+fn emulates_arm32_thumb_code_reached_through_an_odd_pointer() {
+    let ctx = arm32_context();
+    // `syms_map` masks the Thumb bit, so the address arrives even; emulation
+    // must recover the instruction set from the raw symbol table.
+    let address = function_address(&ctx, "thumb_entry");
+    assert_eq!(address & 1, 0, "the context masks st_value's Thumb bit");
+    // thumb_entry(3) sums (i*5-2) + (i*3+1) for i in 0..3, mixing a Thumb
+    // helper with an ARM function reached through blx.
+    let run = arm32_run("thumb_entry", args(&[3]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.stop_reason, "returned");
+    assert_eq!(run.return_value, 21);
+    assert!(
+        run.imports_called.is_empty(),
+        "arm_entry is defined in the image, so blx executes real code, not a stub"
+    );
+    assert_eq!(run.arg_registers.len(), 4, "AAPCS32 exposes r0-r3");
+}
+
+#[test]
+fn emulates_arm32_arm_code_at_an_even_address() {
+    let ctx = arm32_context();
+    let address = function_address(&ctx, "arm_entry");
+    assert_eq!(address & 1, 0, "arm_entry's st_value is even (ARM mode)");
+    let run = arm32_run("arm_entry", args(&[4]));
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 13);
+}
+
+#[test]
+fn arm32_rejects_more_than_four_register_arguments() {
+    let ctx = arm32_context();
+    let address = function_address(&ctx, "arm_entry");
+    let error = emulate_function(&ctx.raw[..], address, &args(&[0, 1, 2, 3, 4]))
+        .expect_err("AAPCS32 takes four register arguments");
+    assert!(error.contains("at most 4"), "{error}");
 }

@@ -1,4 +1,4 @@
-//! AArch64 function emulation on Unicorn.
+//! AArch64 and ARM32 function emulation on Unicorn.
 //!
 //! The file under analysis is never loaded by the host process, so what a
 //! function actually returns, or which strings it builds at run time, can only
@@ -20,13 +20,16 @@ use object::{
     Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
 };
 use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot, MILLISECOND_SCALE};
-use unicorn_engine::{RegisterARM64, Unicorn};
+use unicorn_engine::{RegisterARM, RegisterARM64, Unicorn};
 
 const PAGE: u64 = 0x1000;
 /// Load bias for position-independent images; keeps the guest far away from
 /// the host's own address space.
 const LOAD_BASE: u64 = 0x2_0000_0000;
+/// ARM32 needs a bias below 4 GiB: Unicorn truncates ARM PC/addresses to 32 bits.
+const LOAD_BASE_ARM32: u64 = 0x1000_0000;
 const STACK_BASE: u64 = 0x7_0000_0000;
+const STACK_BASE_ARM32: u64 = 0x7000_0000;
 const STACK_SIZE: u64 = 0x4_0000;
 /// One 16-byte slot per imported symbol: `ret` plus padding.
 const STUB_STRIDE: u64 = 16;
@@ -35,7 +38,17 @@ const STUB_SLOTS: u64 = 1024;
 const RET_ARM64: [u8; 4] = [0xc0, 0x03, 0x5f, 0xd6];
 /// `brk #0`; never executed, the run stops when PC reaches it.
 const BRK_ARM64: [u8; 4] = [0x00, 0x00, 0x20, 0xd4];
+/// `mov pc, lr` (ARM32, ARM mode).
+const RET_ARM: [u8; 4] = [0x0e, 0xf0, 0xa0, 0xe1];
+/// `bx lr` (ARM32, Thumb mode).
+const RET_THUMB: [u8; 2] = [0x70, 0x47];
+/// `bkpt #0` (ARM32, ARM mode).
+const BKPT_ARM: [u8; 4] = [0x70, 0x00, 0x20, 0xe1];
+/// `bkpt #0` (ARM32, Thumb mode).
+const BKPT_THUMB: [u8; 2] = [0x00, 0xbe];
 const MAX_ARGS: usize = 8;
+/// AAPCS32 register arguments: r0-r3.
+const MAX_ARGS_ARM32: usize = 4;
 const MAX_RECORDED_WRITE_BYTES: u64 = 256 * 1024;
 const MAX_STRINGS: usize = 16;
 /// `SHF_EXECINSTR`: the section holds machine instructions.
@@ -58,10 +71,56 @@ const R_AARCH64_GLOB_DAT: u32 = 1025;
 const R_AARCH64_JUMP_SLOT: u32 = 1026;
 const R_AARCH64_RELATIVE: u32 = 1027;
 
+// ELF relocation types (ARM32) this loader understands.
+const R_ARM_ABS32: u32 = 2;
+const R_ARM_GLOB_DAT: u32 = 21;
+const R_ARM_JUMP_SLOT: u32 = 22;
+const R_ARM_RELATIVE: u32 = 23;
+
+/// Which instruction set the emulated image uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Guest {
+    Arm64,
+    Arm32 { thumb: bool },
+}
+
+impl Guest {
+    fn is_arm32(self) -> bool {
+        matches!(self, Guest::Arm32 { .. })
+    }
+
+    /// Bytes of the synthetic return stub.
+    fn ret_bytes(self) -> &'static [u8] {
+        match self {
+            Guest::Arm64 => &RET_ARM64,
+            Guest::Arm32 { thumb: false } => &RET_ARM,
+            Guest::Arm32 { thumb: true } => &RET_THUMB,
+        }
+    }
+
+    /// Bytes of the trap the run stops on.
+    fn trap_bytes(self) -> &'static [u8] {
+        match self {
+            Guest::Arm64 => &BRK_ARM64,
+            Guest::Arm32 { thumb: false } => &BKPT_ARM,
+            Guest::Arm32 { thumb: true } => &BKPT_THUMB,
+        }
+    }
+
+    fn max_args(self) -> usize {
+        if self.is_arm32() {
+            MAX_ARGS_ARM32
+        } else {
+            MAX_ARGS
+        }
+    }
+}
+
 /// What to run and under which budget.
 #[derive(Debug, Clone)]
 pub struct EmulationOptions {
-    /// Values for x0..x7. Ignored (shifted to x1..) when `stack_string` is set.
+    /// Values for x0..x7 (AArch64) or r0..r3 (ARM32). Ignored (shifted to the
+    /// next register) when `stack_string` is set.
     pub args: Vec<u64>,
     /// A NUL-terminated copy of this string is placed on the stack and passed
     /// in x0, which covers the common `decrypt(char *out)` shape.
@@ -101,7 +160,8 @@ pub struct Emulation {
     pub fault: Option<Fault>,
     /// x0 after the run (the AAPCS64 return value).
     pub return_value: u64,
-    /// x0..x7 after the run.
+    /// The argument/return registers after the run (x0..x7 on AArch64,
+    /// r0..r3 on ARM32).
     pub arg_registers: Vec<u64>,
     pub stack_pointer: u64,
     /// Imported symbols the function called, in first-call order with counts.
@@ -151,14 +211,29 @@ struct HookState {
     fault: Option<Fault>,
 }
 
-fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool), String> {
+/// Whether `target` starts a Thumb function according to the ELF symbol
+/// tables. ARM32 code pointers carry the instruction set in bit 0 of
+/// `st_value`; `ElfContext::syms_map` masks it off, so emulation re-reads the
+/// raw value and does not silently run Thumb code as ARM.
+fn is_thumb_entry(obj: &object::File<'_>, target: u64) -> bool {
+    use object::{Object, ObjectSymbol};
+    obj.symbols()
+        .chain(obj.dynamic_symbols())
+        .any(|sym| sym.address() & !1 == target && sym.address() & 1 == 1)
+}
+
+fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool, bool), String> {
     let obj = object::File::parse(raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
-    if obj.architecture() != object::Architecture::Aarch64 {
-        return Err(format!(
-            "emulation runs AArch64 code only; this file is {:?}. Run emulate_function on an arm64-v8a binary.",
-            obj.architecture()
-        ));
-    }
+    let is_arm32 = match obj.architecture() {
+        object::Architecture::Aarch64 => false,
+        object::Architecture::Arm => true,
+        other => {
+            return Err(format!(
+                "emulation runs AArch64 and ARM32 code only; this file is {:?}. Run emulate_function on an arm64-v8a or armeabi-v7a binary.",
+                other
+            ));
+        }
+    };
     let is_dynamic = matches!(obj.kind(), object::ObjectKind::Dynamic);
     let mut segs = Vec::new();
     for seg in obj.segments() {
@@ -192,7 +267,14 @@ fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool), String> {
     if segs.is_empty() {
         return Err("No PT_LOAD segments: the file has no loadable code".to_string());
     }
-    Ok((segs, is_dynamic))
+    Ok((segs, is_dynamic, is_arm32))
+}
+
+/// Synthetic return stubs: one per imported name, at a fixed slot each.
+struct StubTable {
+    base: u64,
+    names: Vec<String>,
+    by_name: BTreeMap<String, u64>,
 }
 
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
@@ -200,10 +282,9 @@ fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool), String> {
 fn apply_relocations(
     emu: &mut Unicorn<'_, ()>,
     obj: &object::File<'_>,
+    guest: Guest,
     bias: u64,
-    stub_base: u64,
-    stub_names: &mut Vec<String>,
-    stubs: &mut BTreeMap<String, u64>,
+    stubs: &mut StubTable,
     mapped: &[(u64, u64)],
 ) -> Result<u64, String> {
     let mut skipped = 0u64;
@@ -223,10 +304,19 @@ fn apply_relocations(
                 continue;
             }
         };
-        let addend = reloc.addend() as u64;
-        let value = match r_type {
-            R_AARCH64_RELATIVE => bias.wrapping_add(addend),
-            R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT => {
+        let mut addend = reloc.addend() as u64;
+        if guest.is_arm32() && reloc.has_implicit_addend() {
+            // `.rel.dyn` on ARM32 keeps the addend in the relocated word.
+            if let Ok(bytes) = emu.mem_read_as_vec(target, 4) {
+                if let Ok(word) = <[u8; 4]>::try_from(&bytes[..]) {
+                    addend = u32::from_le_bytes(word) as u64;
+                }
+            }
+        }
+        let value = match (guest.is_arm32(), r_type) {
+            (false, R_AARCH64_RELATIVE) | (true, R_ARM_RELATIVE) => bias.wrapping_add(addend),
+            (false, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
+            | (true, R_ARM_ABS32 | R_ARM_GLOB_DAT | R_ARM_JUMP_SLOT) => {
                 match reloc.target() {
                     // A relocation's symbol index is an index into `.dynsym`.
                     // `symbol_by_index` reads `.symtab` whenever the file has
@@ -246,23 +336,23 @@ fn apply_relocations(
                                     // Undefined (imported) symbol: one `ret` stub
                                     // per name, so the report can name calls.
                                     let name = if sym.name().unwrap_or("").is_empty() {
-                                        format!("<import {}>", stub_names.len())
+                                        format!("<import {}>", stubs.names.len())
                                     } else {
                                         sym.name().unwrap_or("").to_string()
                                     };
-                                    let slot = if let Some(addr) = stubs.get(&name) {
+                                    let slot = if let Some(addr) = stubs.by_name.get(&name) {
                                         *addr
                                     } else {
-                                        if stub_names.len() as u64 >= STUB_SLOTS {
+                                        if stubs.names.len() as u64 >= STUB_SLOTS {
                                             skipped += 1;
                                             continue;
                                         }
                                         let addr =
-                                            stub_base + stub_names.len() as u64 * STUB_STRIDE;
-                                        emu.mem_write(addr, &RET_ARM64)
+                                            stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
+                                        emu.mem_write(addr, guest.ret_bytes())
                                             .map_err(|e| format!("Failed to write stub: {}", e))?;
-                                        stub_names.push(name.clone());
-                                        stubs.insert(name, addr);
+                                        stubs.names.push(name.clone());
+                                        stubs.by_name.insert(name, addr);
                                         addr
                                     };
                                     slot
@@ -283,8 +373,13 @@ fn apply_relocations(
                 continue;
             }
         };
-        emu.mem_write(target, &value.to_le_bytes())
-            .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        if guest.is_arm32() {
+            emu.mem_write(target, &value.to_le_bytes()[..4])
+                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        } else {
+            emu.mem_write(target, &value.to_le_bytes())
+                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        }
     }
     Ok(skipped)
 }
@@ -408,10 +503,25 @@ pub fn emulate_function(
         ));
     }
 
-    let (segs, is_dynamic) = elf_segments(raw)?;
+    let (segs, is_dynamic, is_arm32) = elf_segments(raw)?;
     let obj = object::File::parse(raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
     let exec_ranges = executable_ranges(&obj, &segs);
-    let target = address & !3;
+    // ARM32 uses bit 0 of a code pointer to select Thumb; the other bits are
+    // alignment. AArch64 instructions are 4-byte aligned.
+    let target = if is_arm32 { address & !1 } else { address & !3 };
+    let guest = if is_arm32 {
+        Guest::Arm32 {
+            thumb: address & 1 != 0 || is_thumb_entry(&obj, target),
+        }
+    } else {
+        Guest::Arm64
+    };
+    if opts.args.len() > guest.max_args() {
+        return Err(format!(
+            "at most {} register arguments are supported for this architecture",
+            guest.max_args()
+        ));
+    }
     if !exec_ranges
         .iter()
         .any(|(start, end)| target >= *start && target < *end)
@@ -432,7 +542,13 @@ pub fn emulate_function(
         ));
     }
 
-    let bias = if is_dynamic { LOAD_BASE } else { 0 };
+    let bias = if !is_dynamic {
+        0
+    } else if is_arm32 {
+        LOAD_BASE_ARM32
+    } else {
+        LOAD_BASE
+    };
 
     let image_end = segs
         .iter()
@@ -442,7 +558,12 @@ pub fn emulate_function(
     let stub_base = align_up(image_end + PAGE);
     let stub_end = stub_base + STUB_SLOTS * STUB_STRIDE;
     let trap_page = align_up(stub_end + PAGE);
-    let stack_base = STACK_BASE.max(align_up(trap_page + PAGE));
+    let stack_base = if is_arm32 {
+        STACK_BASE_ARM32
+    } else {
+        STACK_BASE
+    }
+    .max(align_up(trap_page + PAGE));
 
     // Union of per-page protections across overlapping segments.
     let mut pages: BTreeMap<u64, u32> = BTreeMap::new();
@@ -466,8 +587,11 @@ pub fn emulate_function(
         }
     }
 
-    let mut emu: Unicorn<'_, ()> = Unicorn::new(Arch::ARM64, Mode::LITTLE_ENDIAN)
-        .map_err(|e| format!("Failed to start the emulator: {}", e))?;
+    let mut emu: Unicorn<'_, ()> = Unicorn::new(
+        if is_arm32 { Arch::ARM } else { Arch::ARM64 },
+        Mode::LITTLE_ENDIAN,
+    )
+    .map_err(|e| format!("Failed to start the emulator: {}", e))?;
 
     // Map writable first so segment data and relocations can be written; the
     // real protections are applied once loading is done.
@@ -490,23 +614,18 @@ pub fn emulate_function(
     .map_err(|e| format!("Failed to map import stubs: {}", e))?;
     emu.mem_map(trap_page, PAGE, Prot::READ | Prot::WRITE | Prot::EXEC)
         .map_err(|e| format!("Failed to map return trap: {}", e))?;
-    emu.mem_write(trap_page, &BRK_ARM64)
+    emu.mem_write(trap_page, guest.trap_bytes())
         .map_err(|e| format!("Failed to write return trap: {}", e))?;
     emu.mem_map(stack_base, STACK_SIZE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map stack: {}", e))?;
 
     let mapped: Vec<(u64, u64)> = runs.iter().map(|(s, e, _)| (*s, *e)).collect();
-    let mut stub_names: Vec<String> = Vec::new();
-    let mut stubs: BTreeMap<String, u64> = BTreeMap::new();
-    let skipped_relocations = apply_relocations(
-        &mut emu,
-        &obj,
-        bias,
-        stub_base,
-        &mut stub_names,
-        &mut stubs,
-        &mapped,
-    )?;
+    let mut stubs = StubTable {
+        base: stub_base,
+        names: Vec::new(),
+        by_name: BTreeMap::new(),
+    };
+    let skipped_relocations = apply_relocations(&mut emu, &obj, guest, bias, &mut stubs, &mapped)?;
 
     // Now that loading is finished, give every image page its real protection.
     for (start, end, prot) in &runs {
@@ -519,8 +638,8 @@ pub fn emulate_function(
     let trap = trap_page;
     let mut sp = stack_base + STACK_SIZE - 64;
 
-    // Assemble the register arguments; a stack string takes x0 and pushes the
-    // numeric args to x1...
+    // Assemble the register arguments; a stack string takes r0/x0 and pushes
+    // the numeric args to the next registers.
     let mut registers: Vec<u64> = opts.args.clone();
     if let Some(text) = &opts.stack_string {
         let mut bytes = text.as_bytes().to_vec();
@@ -531,30 +650,47 @@ pub fn emulate_function(
             .map_err(|e| format!("Failed to write the stack string: {}", e))?;
         registers.insert(0, sp);
     }
-    for (index, value) in registers.iter().enumerate().take(MAX_ARGS) {
-        let reg = [
-            RegisterARM64::X0,
-            RegisterARM64::X1,
-            RegisterARM64::X2,
-            RegisterARM64::X3,
-            RegisterARM64::X4,
-            RegisterARM64::X5,
-            RegisterARM64::X6,
-            RegisterARM64::X7,
-        ][index];
-        emu.reg_write(reg, *value)
-            .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
+    if guest.is_arm32() {
+        const ARMV7_ARGS: [RegisterARM; 4] = [
+            RegisterARM::R0,
+            RegisterARM::R1,
+            RegisterARM::R2,
+            RegisterARM::R3,
+        ];
+        for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+            emu.reg_write(ARMV7_ARGS[index], *value)
+                .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
+        }
+        emu.reg_write(RegisterARM::SP, sp)
+            .map_err(|e| format!("Failed to set SP: {}", e))?;
+        emu.reg_write(RegisterARM::LR, trap)
+            .map_err(|e| format!("Failed to set LR: {}", e))?;
+    } else {
+        for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+            let reg = [
+                RegisterARM64::X0,
+                RegisterARM64::X1,
+                RegisterARM64::X2,
+                RegisterARM64::X3,
+                RegisterARM64::X4,
+                RegisterARM64::X5,
+                RegisterARM64::X6,
+                RegisterARM64::X7,
+            ][index];
+            emu.reg_write(reg, *value)
+                .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
+        }
+        emu.reg_write(RegisterARM64::SP, sp)
+            .map_err(|e| format!("Failed to set SP: {}", e))?;
+        emu.reg_write(RegisterARM64::X30, trap)
+            .map_err(|e| format!("Failed to set LR: {}", e))?;
     }
-    emu.reg_write(RegisterARM64::SP, sp)
-        .map_err(|e| format!("Failed to set SP: {}", e))?;
-    emu.reg_write(RegisterARM64::X30, trap)
-        .map_err(|e| format!("Failed to set LR: {}", e))?;
 
     let state = Rc::new(RefCell::new(HookState::default()));
 
     // Name the stubs the function calls, in order.
     let calls = Rc::clone(&state);
-    let names = stub_names.clone();
+    let names = stubs.names.clone();
     if !names.is_empty() {
         emu.add_code_hook(stub_base, stub_end, move |_uc, addr, _size| {
             let slot = (addr - stub_base) / STUB_STRIDE;
@@ -607,7 +743,8 @@ pub fn emulate_function(
     )
     .map_err(|e| format!("Failed to hook unmapped memory: {}", e))?;
 
-    let start = bias + target;
+    // Bit 0 tells Unicorn to start in Thumb state; PC itself stays even.
+    let start = bias + target + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
     let result = emu.emu_start(
         start,
         trap,
@@ -615,21 +752,38 @@ pub fn emulate_function(
         opts.max_instructions as usize,
     );
 
-    let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(0);
-    let arg_registers: Vec<u64> = [
-        RegisterARM64::X0,
-        RegisterARM64::X1,
-        RegisterARM64::X2,
-        RegisterARM64::X3,
-        RegisterARM64::X4,
-        RegisterARM64::X5,
-        RegisterARM64::X6,
-        RegisterARM64::X7,
-    ]
-    .iter()
-    .map(|reg| emu.reg_read(*reg).unwrap_or(0))
-    .collect();
-    let stack_pointer = emu.reg_read(RegisterARM64::SP).unwrap_or(0);
+    let pc;
+    let arg_registers: Vec<u64>;
+    let stack_pointer;
+    if guest.is_arm32() {
+        pc = emu.reg_read(RegisterARM::PC).unwrap_or(0);
+        arg_registers = [
+            RegisterARM::R0,
+            RegisterARM::R1,
+            RegisterARM::R2,
+            RegisterARM::R3,
+        ]
+        .iter()
+        .map(|reg| emu.reg_read(*reg).unwrap_or(0))
+        .collect();
+        stack_pointer = emu.reg_read(RegisterARM::SP).unwrap_or(0);
+    } else {
+        pc = emu.reg_read(RegisterARM64::PC).unwrap_or(0);
+        arg_registers = [
+            RegisterARM64::X0,
+            RegisterARM64::X1,
+            RegisterARM64::X2,
+            RegisterARM64::X3,
+            RegisterARM64::X4,
+            RegisterARM64::X5,
+            RegisterARM64::X6,
+            RegisterARM64::X7,
+        ]
+        .iter()
+        .map(|reg| emu.reg_read(*reg).unwrap_or(0))
+        .collect();
+        stack_pointer = emu.reg_read(RegisterARM64::SP).unwrap_or(0);
+    }
 
     let (st_calls, st_writes, st_fault, st_write_bytes) = {
         let st = state.borrow();
@@ -644,7 +798,8 @@ pub fn emulate_function(
         .iter()
         .map(|(slot, count)| {
             (
-                stub_names
+                stubs
+                    .names
                     .get(*slot as usize)
                     .cloned()
                     .unwrap_or_else(|| format!("<import {}>", slot)),
@@ -696,6 +851,6 @@ pub fn emulate_function(
         strings: strings.into_iter().take(MAX_STRINGS).collect(),
         return_string,
         skipped_relocations,
-        stub_imports: stub_names.len(),
+        stub_imports: stubs.names.len(),
     })
 }
