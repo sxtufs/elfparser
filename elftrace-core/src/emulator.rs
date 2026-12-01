@@ -495,26 +495,570 @@ fn allocator_import(name: &str) -> Option<AllocCall> {
     })
 }
 
-/// Argument `index` in the architecture's calling convention.
+/// The `printf` family: where its destination, size, format and list live.
+#[derive(Clone, Copy)]
+struct PrintCall {
+    /// Index of the destination buffer, for the forms that write to one.
+    dst: Option<usize>,
+    /// Index of that buffer's size, for the bounded `snprintf` forms.
+    size: Option<usize>,
+    /// Index of the format string.
+    fmt: usize,
+    /// Index of the `va_list`, for the `v*` forms.
+    list: Option<usize>,
+}
+
+fn print_import(name: &str) -> Option<PrintCall> {
+    const PRINTF: PrintCall = PrintCall {
+        dst: None,
+        size: None,
+        fmt: 0,
+        list: None,
+    };
+    const SPRINTF: PrintCall = PrintCall {
+        dst: Some(0),
+        size: None,
+        fmt: 1,
+        list: None,
+    };
+    const SNPRINTF: PrintCall = PrintCall {
+        dst: Some(0),
+        size: Some(1),
+        fmt: 2,
+        list: None,
+    };
+    const VSPRINTF: PrintCall = PrintCall {
+        dst: Some(0),
+        size: None,
+        fmt: 1,
+        list: Some(2),
+    };
+    const VSNPRINTF: PrintCall = PrintCall {
+        dst: Some(0),
+        size: Some(1),
+        fmt: 2,
+        list: Some(3),
+    };
+    // The fortify forms add the flag and the compiler-known buffer size in front.
+    const PRINTF_CHK: PrintCall = PrintCall {
+        dst: None,
+        size: None,
+        fmt: 1,
+        list: None,
+    };
+    const SPRINTF_CHK: PrintCall = PrintCall {
+        dst: Some(0),
+        size: None,
+        fmt: 3,
+        list: None,
+    };
+    const SNPRINTF_CHK: PrintCall = PrintCall {
+        dst: Some(0),
+        size: Some(1),
+        fmt: 4,
+        list: None,
+    };
+    const VSPRINTF_CHK: PrintCall = PrintCall {
+        dst: Some(0),
+        size: None,
+        fmt: 3,
+        list: Some(4),
+    };
+    const VSNPRINTF_CHK: PrintCall = PrintCall {
+        dst: Some(0),
+        size: Some(1),
+        fmt: 4,
+        list: Some(5),
+    };
+    Some(match name {
+        "printf" => PRINTF,
+        "sprintf" => SPRINTF,
+        "snprintf" => SNPRINTF,
+        "vsprintf" => VSPRINTF,
+        "vsnprintf" => VSNPRINTF,
+        "__printf_chk" => PRINTF_CHK,
+        "__sprintf_chk" => SPRINTF_CHK,
+        "__snprintf_chk" => SNPRINTF_CHK,
+        "__vsprintf_chk" => VSPRINTF_CHK,
+        "__vsnprintf_chk" => VSNPRINTF_CHK,
+        _ => return None,
+    })
+}
+
+/// Where a formatted call's remaining arguments come from.
+enum VarArgs {
+    /// Registers then stack words: a direct call's `...`.
+    Direct { guest: Guest, index: usize },
+    /// x86-64 System V `va_list`: `gp_offset`, overflow area, register save area.
+    X64 { ap: u64 },
+    /// AArch64 `va_list`: stack pointer, register save top, signed register offset.
+    Arm64 {
+        stack: u64,
+        gr_top: u64,
+        gr_offs: i64,
+    },
+    /// ARM32 and i386: the list is a pointer to the next stack word.
+    Words { ptr: u64 },
+}
+
+impl VarArgs {
+    fn next(&mut self, uc: &mut Unicorn<'_, ()>) -> u64 {
+        match self {
+            VarArgs::Direct { guest, index } => {
+                let value = call_arg(uc, *guest, *index);
+                *index += 1;
+                value
+            }
+            VarArgs::X64 { ap } => {
+                let gp = read_u32(uc, *ap);
+                let value = if gp < 48 {
+                    let reg_save = read_u64(uc, *ap + 16);
+                    let value = read_u64(uc, reg_save + gp as u64);
+                    let _ = uc.mem_write(*ap, &(gp + 8).to_le_bytes());
+                    value
+                } else {
+                    let overflow = read_u64(uc, *ap + 8);
+                    let value = read_u64(uc, overflow);
+                    let _ = uc.mem_write(*ap + 8, &(overflow + 8).to_le_bytes());
+                    value
+                };
+                value
+            }
+            VarArgs::Arm64 {
+                stack,
+                gr_top,
+                gr_offs,
+            } => {
+                if *gr_offs < 0 {
+                    let value = read_u64(uc, (*gr_top as i64 + *gr_offs) as u64);
+                    *gr_offs += 8;
+                    value
+                } else {
+                    let value = read_u64(uc, *stack);
+                    *stack += 8;
+                    value
+                }
+            }
+            VarArgs::Words { ptr } => {
+                let value = read_u32(uc, *ptr) as u64;
+                *ptr += 4;
+                value
+            }
+        }
+    }
+}
+
+fn varargs(uc: &Unicorn<'_, ()>, guest: Guest, call: &PrintCall) -> VarArgs {
+    let Some(list_index) = call.list else {
+        return VarArgs::Direct {
+            guest,
+            index: call.fmt + 1,
+        };
+    };
+    let ap = call_arg(uc, guest, list_index);
+    match guest {
+        Guest::X86_64 => VarArgs::X64 { ap },
+        Guest::Arm64 => VarArgs::Arm64 {
+            stack: read_u64(uc, ap),
+            gr_top: read_u64(uc, ap + 8),
+            gr_offs: read_u32(uc, ap + 24) as i32 as i64,
+        },
+        Guest::Arm32 { .. } | Guest::X86_32 => VarArgs::Words { ptr: ap },
+    }
+}
+
+/// One numeric conversion, already reduced to a sign, a prefix and digits.
+fn pad_number(
+    sign: &str,
+    prefix: &str,
+    digits: &str,
+    width: Option<usize>,
+    left: bool,
+    zero: bool,
+) -> String {
+    let core = format!("{sign}{prefix}{digits}");
+    let Some(width) = width else {
+        return core;
+    };
+    if core.len() >= width {
+        return core;
+    }
+    let pad = width - core.len();
+    if left {
+        format!("{core}{}", " ".repeat(pad))
+    } else if zero {
+        format!("{sign}{prefix}{}{digits}", "0".repeat(pad))
+    } else {
+        format!("{}{core}", " ".repeat(pad))
+    }
+}
+
+/// Format a guest format string against a guest argument list. Anything the
+/// formatter cannot honour is named in `notes`; it never guesses silently.
+fn format_guest(
+    uc: &mut Unicorn<'_, ()>,
+    fmt: u64,
+    args: &mut VarArgs,
+    notes: &mut Vec<String>,
+) -> String {
+    let len = c_str_len(uc, fmt);
+    if len == 0 {
+        notes.push(format!("printf: format string at {fmt:#x} is unreadable"));
+        return String::new();
+    }
+    let bytes = read_span(uc, fmt, len);
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            out.push(bytes[i] as char);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if bytes.get(i) == Some(&b'%') {
+            out.push('%');
+            i += 1;
+            continue;
+        }
+        let (mut left, mut zero, mut plus, mut space, mut alt) =
+            (false, false, false, false, false);
+        loop {
+            match bytes.get(i) {
+                Some(b'-') => left = true,
+                Some(b'0') => zero = true,
+                Some(b'+') => plus = true,
+                Some(b' ') => space = true,
+                Some(b'#') => alt = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        let mut width: Option<usize> = None;
+        if bytes.get(i) == Some(&b'*') {
+            i += 1;
+            let star = args.next(uc) as i64;
+            if star < 0 {
+                left = true;
+                width = Some(star.unsigned_abs() as usize);
+            } else {
+                width = Some(star as usize);
+            }
+        } else {
+            let mut value = 0usize;
+            let mut any = false;
+            while let Some(c) = bytes.get(i) {
+                if c.is_ascii_digit() {
+                    value = value.saturating_mul(10).saturating_add((c - b'0') as usize);
+                    i += 1;
+                    any = true;
+                } else {
+                    break;
+                }
+            }
+            if any {
+                width = Some(value);
+            }
+        }
+        let mut precision: Option<usize> = None;
+        if bytes.get(i) == Some(&b'.') {
+            i += 1;
+            if bytes.get(i) == Some(&b'*') {
+                i += 1;
+                let star = args.next(uc) as i64;
+                if star >= 0 {
+                    precision = Some(star as usize);
+                }
+            } else {
+                let mut value = 0usize;
+                while let Some(c) = bytes.get(i) {
+                    if c.is_ascii_digit() {
+                        value = value.saturating_mul(10).saturating_add((c - b'0') as usize);
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                precision = Some(value);
+            }
+        }
+        // 0: int, 1: long, 2: long long, 3: size_t/ptrdiff/j; 4: short, 5: char.
+        let mut size = 0u8;
+        match bytes.get(i) {
+            Some(b'l') => {
+                i += 1;
+                size = 1;
+                if bytes.get(i) == Some(&b'l') {
+                    i += 1;
+                    size = 2;
+                }
+            }
+            Some(b'z') | Some(b't') | Some(b'j') => {
+                i += 1;
+                size = 3;
+            }
+            Some(b'h') => {
+                i += 1;
+                size = 4;
+                if bytes.get(i) == Some(&b'h') {
+                    i += 1;
+                    size = 5;
+                }
+            }
+            _ => {}
+        }
+        let Some(&conv) = bytes.get(i) else {
+            out.push('%');
+            break;
+        };
+        i += 1;
+        let text = match conv {
+            b'd' | b'i' => {
+                let raw = args.next(uc);
+                let value = match size {
+                    4 => raw as u16 as i16 as i64,
+                    5 => raw as u8 as i8 as i64,
+                    0 => raw as u32 as i32 as i64,
+                    _ => raw as i64,
+                };
+                let (sign, magnitude) = if value < 0 {
+                    ("-", value.unsigned_abs())
+                } else if plus {
+                    ("+", value as u64)
+                } else if space {
+                    (" ", value as u64)
+                } else {
+                    ("", value as u64)
+                };
+                let mut digits = magnitude.to_string();
+                if let Some(p) = precision {
+                    while digits.len() < p {
+                        digits.insert(0, '0');
+                    }
+                }
+                pad_number(sign, "", &digits, width, left, zero && precision.is_none())
+            }
+            b'u' | b'x' | b'X' | b'o' => {
+                let raw = args.next(uc);
+                let value = match size {
+                    4 => raw as u16 as u64,
+                    5 => raw as u8 as u64,
+                    0 => raw as u32 as u64,
+                    _ => raw,
+                };
+                let digits = match conv {
+                    b'u' => value.to_string(),
+                    b'o' => format!("{value:o}"),
+                    b'X' => format!("{value:X}"),
+                    _ => format!("{value:x}"),
+                };
+                let mut digits = digits;
+                if let Some(p) = precision {
+                    while digits.len() < p {
+                        digits.insert(0, '0');
+                    }
+                }
+                let prefix = if alt && value != 0 {
+                    match conv {
+                        b'x' => "0x",
+                        b'X' => "0X",
+                        b'o' => "0",
+                        _ => "",
+                    }
+                } else {
+                    ""
+                };
+                pad_number(
+                    "",
+                    prefix,
+                    &digits,
+                    width,
+                    left,
+                    zero && precision.is_none(),
+                )
+            }
+            b'p' => {
+                let value = args.next(uc);
+                let digits = format!("{value:x}");
+                pad_number("", "0x", &digits, width, left, false)
+            }
+            b'c' => {
+                let ch = (args.next(uc) & 0xff) as u8 as char;
+                let text = ch.to_string();
+                match width {
+                    Some(w) if text.len() < w && left => format!("{text}{}", " ".repeat(w - 1)),
+                    Some(w) if text.len() < w => format!("{}{text}", " ".repeat(w - 1)),
+                    _ => text,
+                }
+            }
+            b's' => {
+                let addr = args.next(uc);
+                if addr == 0 {
+                    notes.push("printf: a %s argument is null; printed nothing".into());
+                    String::new()
+                } else {
+                    let text = read_span(uc, addr, c_str_len(uc, addr))
+                        .iter()
+                        .map(|b| *b as char)
+                        .collect::<String>();
+                    let text = match precision {
+                        Some(p) => text.chars().take(p).collect::<String>(),
+                        None => text,
+                    };
+                    match width {
+                        Some(w) if text.len() < w && left => {
+                            format!("{text}{}", " ".repeat(w - text.len()))
+                        }
+                        Some(w) if text.len() < w => {
+                            format!("{}{text}", " ".repeat(w - text.len()))
+                        }
+                        _ => text,
+                    }
+                }
+            }
+            other => {
+                notes.push(format!(
+                    "printf: %{} is unsupported; the output after it was not produced",
+                    other as char
+                ));
+                out.push_str(&format!("%{other}", other = other as char));
+                break;
+            }
+        };
+        out.push_str(&text);
+        if out.len() > MAX_STUB_XFER as usize {
+            notes.push(format!(
+                "printf: output exceeds the {MAX_STUB_XFER}-byte stub limit; it was cut there"
+            ));
+            out.truncate(MAX_STUB_XFER as usize);
+            break;
+        }
+    }
+    out
+}
+
+/// Serve one `printf`/`sprintf`/`snprintf` call: format over guest memory and
+/// leave the character count in the return register.
+fn service_print(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    call: &PrintCall,
+    notes: &mut Vec<String>,
+) {
+    let fmt = call_arg(uc, guest, call.fmt);
+    let mut args = varargs(uc, guest, call);
+    let text = format_guest(uc, fmt, &mut args, notes);
+    let total = text.len() as u64;
+    match call.dst {
+        None => notes.push(format!("printf: {text}")),
+        Some(dst_index) => {
+            let dst = call_arg(uc, guest, dst_index);
+            let limit = match call.size {
+                Some(index) => call_arg(uc, guest, index),
+                None => u64::MAX,
+            };
+            let bytes = text.as_bytes();
+            let cap = if limit == u64::MAX {
+                bytes.len()
+            } else {
+                (limit.saturating_sub(1) as usize).min(bytes.len())
+            };
+            if cap > 0 {
+                let wrote = write_span(uc, dst, &bytes[..cap]);
+                if wrote < cap as u64 {
+                    notes.push(format!(
+                        "printf: no writable memory at {:#x} ({} of {cap} bytes)",
+                        dst + wrote,
+                        cap as u64 - wrote
+                    ));
+                }
+            }
+            if limit == u64::MAX || limit > 0 {
+                let end = dst + cap as u64;
+                if write_span(uc, end, &[0]) == 0 && limit == u64::MAX {
+                    // An unbounded sprintf still terminates; nothing to add.
+                }
+            }
+        }
+    }
+    set_return(uc, guest, total);
+}
+
+/// Argument `index` in the architecture's calling convention: registers first,
+/// then the words the caller pushed for a variadic tail.
 fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
-    let value = match (guest, index) {
-        (Guest::Arm64, 0) => uc.reg_read(RegisterARM64::X0),
-        (Guest::Arm64, 1) => uc.reg_read(RegisterARM64::X1),
-        (Guest::Arm64, _) => uc.reg_read(RegisterARM64::X2),
-        (Guest::Arm32 { .. }, 0) => uc.reg_read(RegisterARM::R0),
-        (Guest::Arm32 { .. }, 1) => uc.reg_read(RegisterARM::R1),
-        (Guest::Arm32 { .. }, _) => uc.reg_read(RegisterARM::R2),
-        (Guest::X86_64, 0) => uc.reg_read(RegisterX86::RDI),
-        (Guest::X86_64, 1) => uc.reg_read(RegisterX86::RSI),
-        (Guest::X86_64, _) => uc.reg_read(RegisterX86::RDX),
-        (Guest::X86_32, _) => {
+    let value = match guest {
+        Guest::Arm64 => {
+            const ARGS: [RegisterARM64; 8] = [
+                RegisterARM64::X0,
+                RegisterARM64::X1,
+                RegisterARM64::X2,
+                RegisterARM64::X3,
+                RegisterARM64::X4,
+                RegisterARM64::X5,
+                RegisterARM64::X6,
+                RegisterARM64::X7,
+            ];
+            if index < ARGS.len() {
+                uc.reg_read(ARGS[index])
+            } else {
+                let sp = uc.reg_read(RegisterARM64::SP).unwrap_or(0);
+                Ok(read_u64(uc, sp + 8 * (index - ARGS.len()) as u64))
+            }
+        }
+        Guest::Arm32 { .. } => {
+            const ARGS: [RegisterARM; 4] = [
+                RegisterARM::R0,
+                RegisterARM::R1,
+                RegisterARM::R2,
+                RegisterARM::R3,
+            ];
+            if index < ARGS.len() {
+                uc.reg_read(ARGS[index])
+            } else {
+                let sp = uc.reg_read(RegisterARM::SP).unwrap_or(0);
+                Ok(read_u32(uc, sp + 4 * (index - ARGS.len()) as u64) as u64)
+            }
+        }
+        Guest::X86_64 => {
+            const ARGS: [RegisterX86; 6] = [
+                RegisterX86::RDI,
+                RegisterX86::RSI,
+                RegisterX86::RDX,
+                RegisterX86::RCX,
+                RegisterX86::R8,
+                RegisterX86::R9,
+            ];
+            if index < ARGS.len() {
+                uc.reg_read(ARGS[index])
+            } else {
+                let sp = uc.reg_read(RegisterX86::RSP).unwrap_or(0);
+                Ok(read_u64(uc, sp + 8 + 8 * (index - ARGS.len()) as u64))
+            }
+        }
+        Guest::X86_32 => {
             // cdecl: arguments live on the stack, above the return address.
             let sp = uc.reg_read(RegisterX86::ESP).unwrap_or(0);
-            uc.mem_read_as_vec(sp + 4 + 4 * index as u64, 4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64)
+            Ok(read_u32(uc, sp + 4 + 4 * index as u64) as u64)
         }
     };
     value.unwrap_or(0)
+}
+
+fn read_u64(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
+    uc.mem_read_as_vec(addr, 8)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .map(u64::from_le_bytes)
+        .unwrap_or(0)
+}
+
+fn read_u32(uc: &Unicorn<'_, ()>, addr: u64) -> u32 {
+    uc.mem_read_as_vec(addr, 4)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
+        .unwrap_or(0)
 }
 
 /// Serve one allocator import: allocate from the bump heap and leave the
@@ -782,7 +1326,9 @@ fn set_return(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
     let _ = match guest {
         Guest::Arm64 => uc.reg_write(RegisterARM64::X0, value),
         Guest::Arm32 { .. } => uc.reg_write(RegisterARM::R0, value),
-        Guest::X86_64 | Guest::X86_32 => uc.reg_write(RegisterX86::RAX, value),
+        Guest::X86_64 => uc.reg_write(RegisterX86::RAX, value),
+        // In 32-bit mode RAX is not the return register; writing it is a no-op.
+        Guest::X86_32 => uc.reg_write(RegisterX86::EAX, value),
     };
 }
 
@@ -1375,6 +1921,14 @@ pub fn emulate_function(
             "no thread pointer for this architecture: {}; a stack-protector canary read will fault",
             e
         ));
+    } else if matches!(guest, Guest::X86_32) {
+        // Unicorn takes GS_BASE in 32-bit mode but leaves the base at 0 (it
+        // reports that register as a no-op), so the i386 guest has no thread
+        // pointer to read; say so rather than let the block look usable.
+        tls_note = Some(
+            "i386 has no settable thread pointer here: %gs still points at 0, so a canary read faults at its offset"
+                .to_string(),
+        );
     }
 
     let mapped: Vec<(u64, u64)> = runs.iter().map(|(s, e, _)| (*s, *e)).collect();
@@ -1537,6 +2091,8 @@ pub fn emulate_function(
             if let Some(call) = allocator_import(name) {
                 let mut heap = heap.borrow_mut();
                 service_allocator(uc, guest, &mut heap, call, &mut st.notes);
+            } else if let Some(call) = print_import(name) {
+                service_print(uc, guest, &call, &mut st.notes);
             }
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;

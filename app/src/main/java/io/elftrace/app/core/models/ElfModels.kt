@@ -288,6 +288,22 @@ data class EmuWrite(
     val size: Long = 0
 )
 
+data class EmuJniCall(
+    val name: String = "",
+    val calls: Long = 0
+)
+
+/** The JNI table handed to a JNI_OnLoad/Java_* native, and what it answered. */
+data class EmuJniDispatch(
+    /** `vm` for JNI_OnLoad/JNI_OnUnload, `env` for a Java_* native. */
+    val table: String = "",
+    /** This process runs on a live JVM (the app), not the emulator's stub table. */
+    val live_vm: Boolean = false,
+    val served: List<EmuJniCall> = emptyList(),
+    /** The first function the host could not serve, with the reason. */
+    val refused: String? = null
+)
+
 data class EmulationReport(
     val function: Long = 0,
     val returned: Boolean = false,
@@ -301,6 +317,8 @@ data class EmulationReport(
     val return_string: String? = null,
     /** Object the class constructor built and passed as this/self, when asked for. */
     val constructed: Long? = null,
+    /** The JNI table handed to a JNI entry point, absent when the function got none. */
+    val jni: EmuJniDispatch? = null,
     val warnings: List<String> = emptyList(),
     val summary: String = "",
     val error: String? = null

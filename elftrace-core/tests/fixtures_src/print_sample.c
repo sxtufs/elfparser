@@ -1,0 +1,49 @@
+/* Fixture for tests/emulator_tests.rs: the printf family served over guest
+ * memory. Built by build-print.sh (arm64 and x86-64); keep the exported names
+ * and behaviour in step with the assertions there. */
+extern void *malloc(unsigned long);
+extern int printf(const char *, ...);
+extern int snprintf(char *, unsigned long, const char *, ...);
+extern int vsnprintf(char *, unsigned long, const char *, __builtin_va_list);
+
+char g_buf[64];
+
+/* Returns the character count and leaves the text in g_buf. The hash stays
+ * 32-bit so it reads the same on every target. */
+static unsigned hash_of(const char *p, int n) {
+    unsigned h = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        h = h * 31u + (unsigned char)p[i];
+    }
+    return h * 100u + (unsigned)n;
+}
+
+int emu_printf_line(void) {
+    return printf("n=%d hex=%x s=%s neg=%d\n", 42, 0xbeef, "ok", -7);
+}
+
+long emu_snprintf_hash(void) {
+    char *p = (char *)malloc(64);
+    int n = snprintf(p, 64, "%d/%s/%x", 5, "ab", 255);
+    return hash_of(p, n);
+}
+
+long emu_snprintf_capped(void) {
+    char *p = (char *)malloc(8);
+    int n = snprintf(p, 4, "abcdef");
+    return n * 1000 + p[0] + p[1] + p[2] + (p[3] == 0 ? 1 : 0);
+}
+
+static int fmt_into(char *buf, unsigned long cap, const char *fmt, ...) {
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    int n = vsnprintf(buf, cap, fmt, ap);
+    __builtin_va_end(ap);
+    return n;
+}
+
+long emu_vsnprintf_hash(void) {
+    int n = fmt_into(g_buf, 64, "%d|%s|%c", 12, "ok", 'Z');
+    return hash_of(g_buf, n);
+}

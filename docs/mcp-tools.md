@@ -75,9 +75,12 @@ inside the bundled Unicorn emulator (mapped image, imports stubbed with `ret`,
 instruction and time budgets), never as a host process.
 
 Two memory regions exist only so real code gets further than a null fault, and
-both stay inside the emulator: a zeroed thread-local block behind
-`tpidr_el0`/`fs_base` (a stack-protector canary reads as 0, so every canary
-check compares equal — that is a convenience, not a security claim), and a JNI
+both stay inside the emulator: a zeroed thread-local block behind `tpidr_el0`
+(AArch64), `c13` (ARM32) and `fs_base` (x86-64), so a stack-protector canary
+reads as 0 and every canary check compares equal — that is a convenience, not a
+security claim. i386 has no thread pointer to set: Unicorn's 32-bit `GS_BASE`
+write is a no-op, so a `%gs` canary read still faults at its offset and the
+report says so in its warnings. The other region is a JNI
 dispatch pair handed to `JNI_OnLoad`/`JNI_OnUnload` (a `JavaVM`) and to `Java_*`
 natives (a `JNIEnv`), in the real JNI shape. That table answers only
 `GetVersion`, `ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`,
@@ -86,3 +89,14 @@ that needs a real class, method or object stops the run with `stop_reason:
 "jni_unsupported"` and names the interface entry. The report says whether a
 live JVM backs the process (`live_vm`: true in the app, false on the host), so
 an answered `GetEnv` is never mistaken for a real VM.
+
+The `printf` family (`printf`, `sprintf`, `snprintf`, `vsprintf`, `vsnprintf`
+and the `__*_chk` forms) is served over guest memory rather than stubbed with
+`ret`: `%d`/`%i`, `%u`, `%x`/`%X`, `%o`, `%p`, `%c`, `%s` and `%%` with the
+`h`/`hh`/`l`/`ll`/`z`/`t`/`j` lengths, width (including `*`), precision and the
+`-`, `0`, `+`, space and `#` flags. `printf` output is reported as a
+`printf: ...` warning because the emulator has no stdout; a conversion it cannot
+honour is named in the same list and the output stops there instead of printing
+something wrong. The 32-bit `va_list` forms are read as a pointer to the stack
+words, AArch64 as the register-save structure, and x86-64 as the System V
+structure.

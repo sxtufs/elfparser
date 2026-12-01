@@ -172,6 +172,16 @@ fun EmulationPanel(
                     EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
                 }
                 EmuResultRow("Stopped", current.stop_reason, colors)
+                current.jni?.let { jni ->
+                    val served = jni.served.joinToString(" · ") { "${it.name} ×${it.calls}" }
+                    EmuResultRow(
+                        "JNI ${jni.table}",
+                        (if (served.isEmpty()) "nothing served" else "served $served") +
+                            (if (jni.live_vm) " (live JVM)" else " (stub table)"),
+                        colors
+                    )
+                    jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
+                }
                 current.return_string?.let {
                     EmuResultRow("Return string", "\"$it\"", colors)
                 }

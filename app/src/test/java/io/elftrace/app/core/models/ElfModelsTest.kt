@@ -148,6 +148,44 @@ class McpServerAddressTest {
     }
 }
 
+/** The JNI block both bridges emit must parse into the panel's model. */
+class EmuJniDispatchTest {
+    @Test
+    fun `a jni block parses with served calls and a refusal`() {
+        val json = """
+            {
+              "function": 407152,
+              "returned": false,
+              "stop_reason": "jni_unsupported",
+              "jni": {
+                "table": "vm",
+                "live_vm": false,
+                "served": [
+                  {"name": "GetEnv (0x00010002)", "calls": 1},
+                  {"name": "GetEnv (0x00010004)", "calls": 1}
+                ],
+                "refused": "FindClass (slot 6)"
+              }
+            }
+        """.trimIndent()
+        val rep = Gson().fromJson(json, EmulationReport::class.java)
+        val jni = rep.jni!!
+        assertEquals("vm", jni.table)
+        assertFalse(jni.live_vm)
+        assertEquals(2, jni.served.size)
+        assertEquals(1L, jni.served[0].calls)
+        assertEquals("FindClass (slot 6)", jni.refused)
+    }
+
+    @Test
+    fun `a report without a jni block leaves it null`() {
+        val rep = Gson().fromJson("""{"function": 16, "returned": true}""", EmulationReport::class.java)
+        assertNull(rep.jni)
+    }
+}
+
+
+
 /** Emulation labels must follow the image's instruction set, not assume arm64. */
 class EmuArchTest {
     @Test

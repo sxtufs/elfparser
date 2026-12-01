@@ -506,6 +506,113 @@ fn construct_this_runs_the_class_constructor_and_passes_the_object() {
     }
 }
 
+/// A read through the thread pointer, the way a stack protector's prologue
+/// reaches its canary. The emulator maps a zeroed thread-local block, so the
+/// load must land instead of faulting at an unmapped address.
+#[test]
+fn a_thread_pointer_read_lands_in_the_mapped_block() {
+    for file in ["tls_sample.so", "tls_sample_x64.so", "tls_sample_arm32.so"] {
+        let ctx = ElfContext::open(&heap_path(file)).expect("tls fixture parses as ELF");
+        let address = function_address(&ctx, "emu_tls_canary");
+        let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?})",
+            run.stop_reason, run.fault
+        );
+        assert_eq!(run.return_value, 0, "{file}: the mapped block is zeroed");
+    }
+    // i386 keeps a zero GS base (Unicorn's 32-bit GS_BASE write is a no-op), so
+    // the read faults at the canary's offset and the report must say why.
+    let ctx = ElfContext::open(&heap_path("tls_sample_i386.so")).expect("i386 fixture parses");
+    let address = function_address(&ctx, "emu_tls_canary");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("i386 tls fixture emulates");
+    assert!(!run.returned, "i386 has no settable thread pointer");
+    assert_eq!(
+        run.fault.as_ref().map(|f| f.address),
+        Some(0x28),
+        "i386 faults at the %gs canary offset: {:?}",
+        run.fault
+    );
+    assert!(
+        run.stub_notes.iter().any(|n| n.contains("thread pointer")),
+        "the report names the missing thread pointer: {:?}",
+        run.stub_notes
+    );
+}
+
+/// The printf family formats over guest memory: values, strings, padding, the
+/// bounded forms and a va_list taken from a real varargs wrapper.
+#[test]
+fn the_printf_family_formats_over_guest_memory() {
+    let files = [
+        "print_sample.so",
+        "print_sample_x64.so",
+        "print_sample_arm32.so",
+        "print_sample_i386.so",
+    ];
+    let hash = |text: &str| -> u64 {
+        let mut h: u32 = 0;
+        for b in text.bytes() {
+            h = h.wrapping_mul(31).wrapping_add(b as u32);
+        }
+        h.wrapping_mul(100).wrapping_add(text.len() as u32) as u64
+    };
+    for file in files {
+        let ctx = ElfContext::open(&heap_path(file)).expect("print fixture parses as ELF");
+        let run = |name: &str| {
+            let address = function_address(&ctx, name);
+            emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+                .unwrap_or_else(|e| panic!("{file} {name}: {e}"))
+        };
+
+        let line = run("emu_printf_line");
+        assert!(
+            line.returned,
+            "{file}: stop {} ({:?})",
+            line.stop_reason, line.fault
+        );
+        let expected = "n=42 hex=beef s=ok neg=-7\n";
+        assert_eq!(
+            line.return_value,
+            expected.len() as u64,
+            "{file}: printf count"
+        );
+        assert!(
+            line.stub_notes
+                .iter()
+                .any(|note| note.contains("printf: n=42 hex=beef s=ok neg=-7")),
+            "{file}: {:?}",
+            line.stub_notes
+        );
+
+        let bounded = run("emu_snprintf_hash");
+        assert!(bounded.returned, "{file}: {:?}", bounded.stub_notes);
+        assert_eq!(
+            bounded.return_value,
+            hash("5/ab/ff"),
+            "{file}: snprintf text"
+        );
+
+        let capped = run("emu_snprintf_capped");
+        assert!(capped.returned, "{file}: {:?}", capped.stub_notes);
+        assert_eq!(
+            capped.return_value, 6295,
+            "{file}: size 4 keeps \"abc\" and NUL"
+        );
+
+        let listed = run("emu_vsnprintf_hash");
+        assert!(listed.returned, "{file}: {:?}", listed.stub_notes);
+        assert_eq!(
+            listed.return_value,
+            hash("12|ok|Z"),
+            "{file}: vsnprintf text"
+        );
+    }
+}
+
 fn jni_files() -> [&'static str; 3] {
     ["jni_sample.so", "jni_sample_x64.so", "jni_sample_arm32.so"]
 }
