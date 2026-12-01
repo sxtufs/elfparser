@@ -1321,6 +1321,11 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             fault.access, fault.address
         ));
     }
+    if let Some(hint) =
+        run.null_argument_hint(!options.args.is_empty() || options.stack_string.is_some())
+    {
+        warnings.push(hint);
+    }
     if run.skipped_relocations > 0 {
         warnings.push(format!(
             "{} dynamic relocation(s) were left unresolved (unsupported type or outside the image); calls through them may fault",

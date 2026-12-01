@@ -272,3 +272,50 @@ fn emulates_thumb_code_only_the_call_walk_knows() {
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 13);
 }
+
+fn tiny_elf64(machine: u16, entry: u64, vaddr: u64, code: &[u8]) -> Vec<u8> {
+    let mut elf = vec![0u8; 64 + 56];
+    elf[0..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[16..18].copy_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+    elf[18..20].copy_from_slice(&machine.to_le_bytes());
+    elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+    elf[24..32].copy_from_slice(&entry.to_le_bytes());
+    elf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+    elf[52..54].copy_from_slice(&64u16.to_le_bytes());
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
+    elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+    let ph = 64;
+    elf[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    elf[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes()); // R|X
+    elf[ph + 8..ph + 16].copy_from_slice(&120u64.to_le_bytes()); // p_offset
+    elf[ph + 16..ph + 24].copy_from_slice(&vaddr.to_le_bytes());
+    elf[ph + 24..ph + 32].copy_from_slice(&vaddr.to_le_bytes());
+    elf[ph + 32..ph + 40].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    elf[ph + 40..ph + 48].copy_from_slice(&0x1000u64.to_le_bytes());
+    elf[ph + 48..ph + 56].copy_from_slice(&0x1000u64.to_le_bytes());
+    elf.extend_from_slice(code);
+    elf
+}
+
+#[test]
+fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
+    // `mov rax, [rdi]; ret` with no arguments: rdi (this) is 0.
+    let elf = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
+    let run = emulate_function(&elf, 0x400000, &EmulationOptions::default())
+        .expect("a hand-built x86-64 ELF runs");
+    let fault = run.fault.as_ref().expect("the load faults");
+    assert_eq!(fault.access, "read", "Unicorn reports READ_UNMAPPED");
+    assert_eq!(fault.address, 0);
+    let hint = run
+        .null_argument_hint(false)
+        .expect("no arguments plus a null fault is explained");
+    assert!(hint.contains("this/self"), "{hint}");
+    assert!(
+        run.null_argument_hint(true).is_none(),
+        "with arguments the fault is the caller's data, not a missing this"
+    );
+}

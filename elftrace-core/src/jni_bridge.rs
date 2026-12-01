@@ -632,6 +632,11 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         fault.access, fault.address
                     )));
                 }
+                if let Some(hint) = run
+                    .null_argument_hint(!options.args.is_empty() || options.stack_string.is_some())
+                {
+                    warnings.push(serde_json::json!(hint));
+                }
                 if run.skipped_relocations > 0 {
                     warnings.push(serde_json::json!(format!(
                         "{} relocation(s) were left unresolved",

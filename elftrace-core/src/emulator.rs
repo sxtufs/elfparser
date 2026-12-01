@@ -197,7 +197,7 @@ pub struct Fault {
 }
 
 /// Result of one bounded run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Emulation {
     /// Function address as given by the caller (image-relative).
     pub function: u64,
@@ -232,6 +232,20 @@ impl Emulation {
             Some(s) => format!("{} (x0 -> \"{}\")", self.return_value, s),
             None => format!("{}", self.return_value),
         }
+    }
+
+    /// Explains the common fault where a member function or JNI entry point
+    /// was run with no arguments, so this/self (or the JavaVM) is null.
+    pub fn null_argument_hint(&self, args_given: bool) -> Option<String> {
+        let fault = self.fault.as_ref()?;
+        if args_given || fault.address >= PAGE {
+            return None;
+        }
+        Some(format!(
+            "the {} at {:#x} is a null pointer: no arguments were given, so this/self is 0. \
+             C++ methods need the object as the first argument; JNI_OnLoad needs the JavaVM pointer",
+            fault.access, fault.address
+        ))
     }
 }
 
@@ -870,10 +884,16 @@ pub fn emulate_function(
             if st.fault.is_none() {
                 st.fault = Some(Fault {
                     access: match access {
-                        MemType::READ => "read".to_string(),
-                        MemType::WRITE => "write".to_string(),
-                        MemType::FETCH => "fetch".to_string(),
-                        _ => "access".to_string(),
+                        MemType::READ
+                        | MemType::READ_UNMAPPED
+                        | MemType::READ_PROT
+                        | MemType::READ_AFTER => "read".to_string(),
+                        MemType::WRITE | MemType::WRITE_UNMAPPED | MemType::WRITE_PROT => {
+                            "write".to_string()
+                        }
+                        MemType::FETCH | MemType::FETCH_UNMAPPED | MemType::FETCH_PROT => {
+                            "fetch".to_string()
+                        }
                     },
                     address: addr,
                 });
