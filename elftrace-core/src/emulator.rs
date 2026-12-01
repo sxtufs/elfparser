@@ -31,6 +31,9 @@ const LOAD_BASE_32: u64 = 0x1000_0000;
 const STACK_BASE: u64 = 0x7_0000_0000;
 const STACK_BASE_32: u64 = 0x7000_0000;
 const STACK_SIZE: u64 = 0x4_0000;
+/// Bump heap for the allocator imports, mapped right after the stack.
+const HEAP_SIZE: u64 = 0x10_0000;
+const HEAP_ALIGN: u64 = 16;
 /// One 16-byte slot per imported symbol: `ret` plus padding.
 const STUB_STRIDE: u64 = 16;
 const STUB_SLOTS: u64 = 1024;
@@ -360,6 +363,138 @@ struct StubTable {
     base: u64,
     names: Vec<String>,
     by_name: BTreeMap<String, u64>,
+}
+
+/// Bump allocator behind `malloc`/`new` and friends. The emulated code gets
+/// memory it actually allocated, so a constructor can build an object and the
+/// trace stays honest; `free` is a no-op because nothing is reused.
+struct Heap {
+    next: u64,
+    end: u64,
+    sizes: BTreeMap<u64, u64>,
+}
+
+impl Heap {
+    fn new(base: u64, size: u64) -> Heap {
+        Heap {
+            next: base,
+            end: base + size,
+            sizes: BTreeMap::new(),
+        }
+    }
+
+    fn alloc(&mut self, size: u64) -> u64 {
+        let size = size.max(1);
+        let start = self.next.saturating_add(HEAP_ALIGN - 1) & !(HEAP_ALIGN - 1);
+        let end = start.saturating_add(size);
+        if end > self.end {
+            return 0;
+        }
+        self.next = end;
+        self.sizes.insert(start, size);
+        start
+    }
+
+    fn size_of(&self, ptr: u64) -> u64 {
+        self.sizes.get(&ptr).copied().unwrap_or(0)
+    }
+}
+
+/// Imports that the emulator services itself. Anything else keeps the plain
+/// `ret` stub, so the report names the call and the run continues with whatever
+/// the caller left in the return register.
+#[derive(Clone, Copy)]
+enum AllocCall {
+    Malloc,
+    Calloc,
+    Realloc,
+    Free,
+}
+
+fn allocator_import(name: &str) -> Option<AllocCall> {
+    match name {
+        "malloc" | "_Znwm" | "_Znam" | "operator new" | "operator new[]" => Some(AllocCall::Malloc),
+        "calloc" => Some(AllocCall::Calloc),
+        "realloc" => Some(AllocCall::Realloc),
+        "free" | "_ZdlPv" | "_ZdaPv" | "operator delete" | "operator delete[]" => {
+            Some(AllocCall::Free)
+        }
+        _ => None,
+    }
+}
+
+/// Argument `index` in the architecture's calling convention.
+fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
+    let value = match (guest, index) {
+        (Guest::Arm64, 0) => uc.reg_read(RegisterARM64::X0),
+        (Guest::Arm64, 1) => uc.reg_read(RegisterARM64::X1),
+        (Guest::Arm64, _) => uc.reg_read(RegisterARM64::X2),
+        (Guest::Arm32 { .. }, 0) => uc.reg_read(RegisterARM::R0),
+        (Guest::Arm32 { .. }, 1) => uc.reg_read(RegisterARM::R1),
+        (Guest::Arm32 { .. }, _) => uc.reg_read(RegisterARM::R2),
+        (Guest::X86_64, 0) => uc.reg_read(RegisterX86::RDI),
+        (Guest::X86_64, 1) => uc.reg_read(RegisterX86::RSI),
+        (Guest::X86_64, _) => uc.reg_read(RegisterX86::RDX),
+        (Guest::X86_32, _) => {
+            // cdecl: arguments live on the stack, above the return address.
+            let sp = uc.reg_read(RegisterX86::ESP).unwrap_or(0);
+            uc.mem_read_as_vec(sp + 4 + 4 * index as u64, 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64)
+        }
+    };
+    value.unwrap_or(0)
+}
+
+/// Serve one allocator import: allocate from the bump heap and leave the
+/// pointer in the return register. The stub's own `ret` then returns to the
+/// caller.
+fn service_allocator(uc: &mut Unicorn<'_, ()>, guest: Guest, heap: &mut Heap, call: AllocCall) {
+    let result = match call {
+        AllocCall::Malloc => heap.alloc(call_arg(uc, guest, 0)),
+        AllocCall::Calloc => {
+            let total = call_arg(uc, guest, 0)
+                .saturating_mul(call_arg(uc, guest, 1))
+                .min(HEAP_SIZE);
+            let ptr = heap.alloc(total);
+            if ptr != 0 {
+                let zeros = [0u8; 0x1000];
+                let mut offset = 0;
+                while offset < total {
+                    let step = (total - offset).min(zeros.len() as u64);
+                    let _ = uc.mem_write(ptr + offset, &zeros[..step as usize]);
+                    offset += step;
+                }
+            }
+            ptr
+        }
+        AllocCall::Realloc => {
+            let old = call_arg(uc, guest, 0);
+            let size = call_arg(uc, guest, 1);
+            if old == 0 {
+                heap.alloc(size)
+            } else {
+                let keep = heap.size_of(old).min(size);
+                let ptr = heap.alloc(size);
+                if ptr != 0 && keep > 0 {
+                    if let Ok(bytes) = uc.mem_read_as_vec(old, keep as usize) {
+                        let _ = uc.mem_write(ptr, &bytes);
+                    }
+                }
+                ptr
+            }
+        }
+        AllocCall::Free => 0,
+    };
+    set_return(uc, guest, result);
+}
+
+/// Write the return register for the architecture.
+fn set_return(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
+    let _ = match guest {
+        Guest::Arm64 => uc.reg_write(RegisterARM64::X0, value),
+        Guest::Arm32 { .. } => uc.reg_write(RegisterARM::R0, value),
+        Guest::X86_64 | Guest::X86_32 => uc.reg_write(RegisterX86::RAX, value),
+    };
 }
 
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
@@ -722,6 +857,9 @@ pub fn emulate_function(
         .map_err(|e| format!("Failed to write return trap: {}", e))?;
     emu.mem_map(stack_base, STACK_SIZE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map stack: {}", e))?;
+    let heap_base = align_up(stack_base + STACK_SIZE + PAGE);
+    emu.mem_map(heap_base, HEAP_SIZE, Prot::READ | Prot::WRITE)
+        .map_err(|e| format!("Failed to map the heap: {}", e))?;
 
     let mapped: Vec<(u64, u64)> = runs.iter().map(|(s, e, _)| (*s, *e)).collect();
     let mut stubs = StubTable {
@@ -858,14 +996,21 @@ pub fn emulate_function(
 
     let state = Rc::new(RefCell::new(HookState::default()));
 
-    // Name the stubs the function calls, in order.
+    // Name the stubs the function calls, in order, and serve the allocator
+    // imports from the bump heap so a constructor can build an object.
     let calls = Rc::clone(&state);
     let names = stubs.names.clone();
+    let heap = Rc::new(RefCell::new(Heap::new(heap_base, HEAP_SIZE)));
     if !names.is_empty() {
-        emu.add_code_hook(stub_base, stub_end, move |_uc, addr, _size| {
+        let heap = Rc::clone(&heap);
+        emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
             let slot = (addr - stub_base) / STUB_STRIDE;
-            if (slot as usize) < names.len() {
-                *calls.borrow_mut().by_slot.entry(slot).or_insert(0) += 1;
+            let Some(name) = names.get(slot as usize) else {
+                return;
+            };
+            *calls.borrow_mut().by_slot.entry(slot).or_insert(0) += 1;
+            if let Some(call) = allocator_import(name) {
+                service_allocator(uc, guest, &mut heap.borrow_mut(), call);
             }
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;

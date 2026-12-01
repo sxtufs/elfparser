@@ -347,3 +347,54 @@ fn a_null_dereference_names_the_argument_register_for_the_architecture() {
     assert!(hint.contains("x0"), "AArch64 this/self register: {hint}");
     assert!(hint.contains("x1"), "AArch64 JavaVM register: {hint}");
 }
+
+fn heap_path(file: &str) -> String {
+    format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Run an export of one of the heap fixtures (arm64 or x86-64) by name.
+fn heap_run(file: &str, name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
+    let ctx = ElfContext::open(&heap_path(file)).expect("heap fixture parses as ELF");
+    let address = function_address(&ctx, name);
+    emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("{file} {name}: {e}"))
+}
+
+#[test]
+fn a_malloc_import_returns_writable_memory() {
+    for file in ["heap_sample.so", "heap_sample_x64.so"] {
+        let run = heap_run(file, "emu_alloc_write", args(&[4]));
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?})",
+            run.stop_reason, run.fault
+        );
+        assert_eq!(run.return_value, 16, "{file}: 7 + 9 from the block");
+        assert!(
+            run.imports_called.iter().any(|(name, _)| name == "malloc"),
+            "{file}: {:?}",
+            run.imports_called
+        );
+    }
+}
+
+#[test]
+fn an_allocation_larger_than_the_heap_returns_null() {
+    for file in ["heap_sample.so", "heap_sample_x64.so"] {
+        let run = heap_run(file, "emu_alloc_too_big", EmulationOptions::default());
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(run.return_value, 0, "{file}: malloc(1 GiB) must fail");
+    }
+}
+
+#[test]
+fn calloc_is_zeroed_and_realloc_keeps_the_first_byte() {
+    for file in ["heap_sample.so", "heap_sample_x64.so"] {
+        let zero = heap_run(file, "emu_calloc_zero", args(&[8]));
+        assert!(zero.returned, "{file}: stop {}", zero.stop_reason);
+        assert_eq!(zero.return_value, 0, "{file}: calloc memory is zeroed");
+
+        let kept = heap_run(file, "emu_realloc_keeps", args(&[4]));
+        assert!(kept.returned, "{file}: stop {}", kept.stop_reason);
+        assert_eq!(kept.return_value, 5, "{file}: realloc kept the byte");
+    }
+}
