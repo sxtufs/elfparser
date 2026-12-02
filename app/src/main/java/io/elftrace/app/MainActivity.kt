@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -124,7 +125,21 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxHeight(),
                             color = colors.bg
                         ) {
-                            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                            // The rail owns the start edge (cutout included), so
+                            // padding the content with that same start inset
+                            // again leaves a dead band between rail and code.
+                            val contentPadding = if (layout.useRail) {
+                                PaddingValues(
+                                    top = innerPadding.calculateTopPadding(),
+                                    bottom = innerPadding.calculateBottomPadding(),
+                                    end = innerPadding.calculateEndPadding(
+                                        LocalLayoutDirection.current
+                                    )
+                                )
+                            } else {
+                                innerPadding
+                            }
+                            Box(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
                             when (currentScreen) {
                                 Screen.Files -> HomeScreen(viewModel)
 
@@ -134,7 +149,8 @@ class MainActivity : ComponentActivity() {
                                             selectedTabIndex = codeTab,
                                             tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
                                             onTabSelected = { viewModel.codeSubTab.value = it },
-                                            compact = layout.useRail
+                                            compact = layout.useRail,
+                                            sectionLabel = "CODE"
                                         )
 
                                         when (codeTab) {
@@ -152,7 +168,8 @@ class MainActivity : ComponentActivity() {
                                             selectedTabIndex = analysisTab,
                                             tabs = listOf("Strings", "Emulate"),
                                             onTabSelected = { viewModel.analysisSubTab.value = it },
-                                            compact = layout.useRail
+                                            compact = layout.useRail,
+                                            sectionLabel = "ANALYSIS"
                                         )
 
                                         when (analysisTab) {
@@ -369,19 +386,24 @@ fun ELFTraceTopTabBar(
     selectedTabIndex: Int,
     tabs: List<String>,
     onTabSelected: (Int) -> Unit,
-    compact: Boolean = false
+    compact: Boolean = false,
+    sectionLabel: String? = null
 ) {
     val colors = LocalELFTraceColors.current
     if (compact) {
         // Landscape: two to four tabs stretched over 800dp read as four empty
         // boxes with a 200dp underline, so the compact bar is a segmented
-        // control sized to its labels and floating at the start edge.
+        // control sized to its labels, parked at the trailing edge with a quiet
+        // breadcrumb on the left. That way the full-width row reads as one
+        // header instead of a control stranded in an otherwise empty strip.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+                .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (sectionLabel != null) Eyebrow(sectionLabel)
+            Spacer(modifier = Modifier.weight(1f))
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = colors.surface,
