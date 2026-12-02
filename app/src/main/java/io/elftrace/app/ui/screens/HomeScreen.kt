@@ -99,9 +99,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(false) }
     var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
-    var showHeadersDialog by remember { mutableStateOf(false) }
     var showBinaryDialog by remember { mutableStateOf(false) }
-    var headersTab by remember { mutableStateOf(0) } // 0 = Segments, 1 = Sections
     var showMcpDialog by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
@@ -571,9 +569,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                     Spacer(Modifier.height(8.dp))
 
-                    // One row for both facts. Tapping it opens the sheet with
-                    // Dependencies and Headers side by side, so the sonames stop
-                    // eating the height the symbol list needs.
+                    // One row for both facts. Tapping it opens the binary layout sheet
+                    // (dependencies, segments, sections), so neither eats the height
+                    // the symbol list needs.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -582,7 +580,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             .border(1.dp, colors.border, RoundedCornerShape(8.dp))
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Open dependencies and headers"
+                                onClickLabel = "Open binary layout"
                             ) { showBinaryDialog = true }
                             .heightIn(min = 42.dp)
                             .padding(horizontal = 12.dp),
@@ -601,10 +599,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
-                            text = "Headers",
-                            fontSize = 11.5.sp,
+                            text = "Segments ${info.segments.size} · Sections ${info.sections.size}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = colors.textSecondary
+                            color = colors.textSecondary,
+                            maxLines = 1
                         )
                         Spacer(Modifier.width(2.dp))
                         Icon(
@@ -1014,7 +1014,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Dependencies + header facts, opened from the file card's single row.
+        // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {
             val info = elfInfo!!
             var binaryTab by remember { mutableStateOf(0) }
@@ -1025,54 +1025,50 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp)
+                    ) {
                         Text(
-                            text = "Dependencies & Headers",
+                            text = "Binary layout",
                             color = colors.primary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = binaryTab == 0,
-                                onClick = { binaryTab = 0 },
-                                label = {
+                        BinaryTabRow(
+                            tabs = listOf(
+                                "Deps" to info.libraries.size.takeIf { it > 0 },
+                                "Segments" to info.segments.size,
+                                "Sections" to info.sections.size
+                            ),
+                            selected = binaryTab,
+                            onSelect = { binaryTab = it }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        when (binaryTab) {
+                            0 -> {
+                                MetadataRow("SONAME", info.soname.ifEmpty { "—" })
+                                MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
+                                if (info.libraries.isEmpty()) {
                                     Text(
-                                        "Dependencies (${info.libraries.size})",
-                                        fontSize = 11.sp
+                                        "Statically linked — no shared dependencies.",
+                                        fontSize = 11.5.sp,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.padding(vertical = 12.dp)
                                     )
-                                }
-                            )
-                            FilterChip(
-                                selected = binaryTab == 1,
-                                onClick = { binaryTab = 1 },
-                                label = { Text("Headers", fontSize = 11.sp) }
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        if (binaryTab == 0) {
-                            if (info.libraries.isEmpty()) {
-                                Text(
-                                    "Statically linked — no shared dependencies.",
-                                    fontSize = 11.5.sp,
-                                    color = colors.textSecondary,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                                    flingBehavior = rememberMomentumFlingBehavior(),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    items(info.libraries) { lib ->
+                                } else {
+                                    Spacer(Modifier.height(4.dp))
+                                    info.libraries.forEach { lib ->
                                         Text(
                                             text = lib,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 12.sp,
                                             lineHeight = 18.sp,
                                             color = colors.textPrimary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1081,30 +1077,49 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
                             }
-                        } else {
-                            MetadataRow("SONAME", info.soname.ifEmpty { "—" })
-                            MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
-                            MetadataRow(
-                                "LAYOUT",
-                                "${info.segments.size} segments  ·  ${info.sections.size} sections"
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    showBinaryDialog = false
-                                    showHeadersDialog = true
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Text("Segments & sections", fontSize = 11.5.sp)
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
+                            1 -> info.segments.forEach { seg ->
+                                val isExec = seg.flags.contains("X")
+                                val target = when {
+                                    seg.vaddr > 0L -> seg.vaddr
+                                    isExec && info.entry > 0L -> info.entry
+                                    else -> seg.offset
+                                }
+                                LayoutRow(
+                                    name = seg.p_type,
+                                    detail = "0x${seg.vaddr.toString(16)}  ·  0x${seg.filesz.toString(16)} B",
+                                    flags = seg.flags,
+                                    isExec = isExec,
+                                    onClickLabel = if (isExec) "Open segment code" else "Open segment bytes",
+                                    onClick = if (target > 0L) {
+                                        {
+                                            showBinaryDialog = false
+                                            viewModel.selectFunction(target, seg.p_type)
+                                            viewModel.codeSubTab.value = if (isExec) 0 else 3
+                                            viewModel.navigateTo(Screen.Code)
+                                        }
+                                    } else null
                                 )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            else -> info.sections.forEach { sec ->
+                                val isExec = sec.flags.contains("X")
+                                val vaddr = sec.vaddr
+                                LayoutRow(
+                                    name = sec.name.ifEmpty { "<unnamed>" },
+                                    detail = "0x${vaddr.toString(16)}  ·  0x${sec.size.toString(16)} B",
+                                    flags = sec.flags,
+                                    isExec = isExec,
+                                    onClickLabel = "Open section",
+                                    onClick = if (vaddr > 0L) {
+                                        {
+                                            showBinaryDialog = false
+                                            viewModel.selectFunction(vaddr, sec.name.ifEmpty { "section" })
+                                            viewModel.codeSubTab.value = if (isExec) 0 else 3
+                                            viewModel.navigateTo(Screen.Code)
+                                        }
+                                    } else null
+                                )
+                                Spacer(Modifier.height(4.dp))
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -1121,155 +1136,130 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // ELF Headers & Segments Inspector Dialog
-        if (showHeadersDialog && elfInfo != null) {
-            val info = elfInfo!!
-            Dialog(onDismissRequest = { showHeadersDialog = false }) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text(
-                            text = "ELF Headers & Segments",
-                            color = colors.primary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = headersTab == 0,
-                                onClick = { headersTab = 0 },
-                                label = { Text("Segments (${info.segments.size})", fontSize = 11.sp) }
-                            )
-                            FilterChip(
-                                selected = headersTab == 1,
-                                onClick = { headersTab = 1 },
-                                label = { Text("Sections (${info.sections.size})", fontSize = 11.sp) }
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                            flingBehavior = rememberMomentumFlingBehavior(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (headersTab == 0) {
-                                itemsIndexed(info.segments) { _, seg ->
-                                    val isExec = seg.flags.contains("X")
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = colors.card),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = seg.vaddr > 0L || seg.offset > 0L || (isExec && info.entry > 0L)) {
-                                                val target = when {
-                                                    seg.vaddr > 0L -> seg.vaddr
-                                                    isExec && info.entry > 0L -> info.entry
-                                                    else -> seg.offset
-                                                }
-                                                showHeadersDialog = false
-                                                if (target > 0L) {
-                                                    viewModel.selectFunction(target, seg.p_type)
-                                                    viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                } else {
-                                                    viewModel.loadHexDump(0L, 2048)
-                                                    viewModel.codeSubTab.value = 3
-                                                }
-                                                viewModel.navigateTo(Screen.Code)
-                                            }
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(seg.p_type, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                                Text(
-                                                    seg.flags,
-                                                    color = if (isExec) colors.annotation else colors.address,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            Text(
-                                                "VA: 0x${seg.vaddr.toString(16)}  Off: 0x${seg.offset.toString(16)}  Sz: 0x${seg.filesz.toString(16)}",
-                                                color = colors.textSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.5.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                itemsIndexed(info.sections) { _, sec ->
-                                    val isExec = sec.flags.contains("X")
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = colors.card),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = sec.vaddr > 0L) {
-                                                showHeadersDialog = false
-                                                viewModel.selectFunction(sec.vaddr, sec.name.ifEmpty { "section" })
-                                                viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                viewModel.navigateTo(Screen.Code)
-                                            }
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    sec.name.ifEmpty { "<unnamed>" },
-                                                    color = colors.textPrimary,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Text(
-                                                    sec.flags,
-                                                    color = if (isExec) colors.annotation else colors.address,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            Text(
-                                                "VA: 0x${sec.vaddr.toString(16)}  Off: 0x${sec.offset.toString(16)}  Sz: 0x${sec.size.toString(16)}",
-                                                color = colors.textSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.5.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { showHeadersDialog = false }) {
-                                Text("Close", color = colors.textSecondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         if (showMcpDialog) {
             io.elftrace.app.ui.components.McpServerDialog(
                 onDismiss = { showMcpDialog = false }
             )
         }
+    }
+}
+
+/**
+ * Equal-width segmented switch used by the binary layout sheet.
+ */
+@Composable
+private fun BinaryTabRow(
+    tabs: List<Pair<String, Int?>>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        tabs.forEachIndexed { index, (label, count) ->
+            val isSelected = selected == index
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isSelected) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.Tab,
+                        onClick = { onSelect(index) }
+                    )
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    maxLines = 1
+                )
+                if (count != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = count.toString(),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = if (isSelected) colors.primary else colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One segment or section: name and address on the left, permission flags on the right. */
+@Composable
+private fun LayoutRow(
+    name: String,
+    detail: String,
+    flags: String,
+    isExec: Boolean,
+    onClickLabel: String,
+    onClick: (() -> Unit)?
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = onClickLabel,
+                    onClick = onClick
+                ) else Modifier
+            )
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = name,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = detail,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = flags.ifEmpty { "—" },
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isExec) colors.annotation else colors.address,
+            maxLines = 1
+        )
     }
 }
 
