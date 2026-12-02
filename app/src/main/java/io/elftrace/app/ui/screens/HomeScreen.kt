@@ -250,12 +250,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
-    Column(
-        modifier = Modifier
-            .widthIn(max = if (windowLayout.twoPane) 820.dp else Dp.Unspecified)
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
+    // The Files screen is built as three sections: the banner, the file cards
+    // and the symbol list. Portrait stacks them in one column; landscape puts
+    // the first two in a left inspector column beside the list, the way a
+    // desktop binary tool arranges the same information.
+    val headerCard: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.card),
@@ -381,17 +380,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 )
             }
         }
+    }
 
-        // Landscape is short: the file cards scroll inside a bounded pane so
-        // the filter row and the symbol list keep a real height instead of
-        // being squeezed to a sliver. Portrait keeps the flowing column.
-        Column(
-            modifier = if (windowLayout.twoPane) {
-                Modifier.weight(1f).verticalScroll(rememberScrollState())
-            } else {
-                Modifier
-            }
-        ) {
+    val filePane: @Composable () -> Unit = {
         Spacer(Modifier.height(8.dp))
 
         if (recentSessions.isNotEmpty()) {
@@ -651,17 +642,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
-            }
         }
+    }
 
+    val symbolsPane: @Composable () -> Unit = {
         if (elfInfo != null) {
             val info = elfInfo!!
-            // Symbols pane: the filter row, the search field and the list own
-            // the remaining height, so a filter tap always has a visible list
-            // to change.
-            Column(
-                modifier = if (windowLayout.twoPane) Modifier.weight(1.1f) else Modifier
-            ) {
+            Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(8.dp))
 
             var showSearch by remember { mutableStateOf(false) }
@@ -815,8 +802,44 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
             }
         }
+    }
 
-        // Loading Dialog during background APK stream scan / SO extraction
+    // Portrait: one column at a readable measure. Landscape: an inspector
+    // column (banner + file cards) beside the symbol list, so the list keeps a
+    // real height in a short window instead of being squeezed under the cards.
+    if (windowLayout.twoPane) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.86f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                headerCard()
+                filePane()
+            }
+            Column(modifier = Modifier.weight(1.14f).fillMaxHeight()) {
+                symbolsPane()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            headerCard()
+            filePane()
+            symbolsPane()
+        }
+    }
+
+    // Loading Dialog during background APK stream scan / SO extraction
         if (isScanningApk || isExtractingSo) {
             Dialog(onDismissRequest = {}) {
                 Surface(
@@ -1261,7 +1284,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 onDismiss = { showMcpDialog = false }
             )
         }
-    }
     }
 }
 
