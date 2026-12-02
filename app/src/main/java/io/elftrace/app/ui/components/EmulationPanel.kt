@@ -34,8 +34,6 @@ fun EmulationPanel(
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
     var running by remember(address) { mutableStateOf(false) }
-    var constructFirst by remember(address) { mutableStateOf(false) }
-    var syntheticThis by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
 
     LaunchedEffect(running) { onRunningChange(running) }
@@ -51,12 +49,19 @@ fun EmulationPanel(
                 fontSize = 10.sp
             )
             Spacer(Modifier.height(10.dp))
-            PanelLabel("INPUTS", colors)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PanelLabel("INPUTS", colors)
+                Spacer(Modifier.weight(1f))
+                Text("optional", color = colors.textSecondary, fontSize = 10.sp)
+            }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = argsInput,
                 onValueChange = { argsInput = it },
-                label = { Text("Arguments (optional)") },
+                label = { Text("Arguments") },
                 placeholder = { Text("0x1, 100") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -77,7 +82,7 @@ fun EmulationPanel(
             OutlinedTextField(
                 value = stringInput,
                 onValueChange = { stringInput = it },
-                label = { Text("Stack string (optional)") },
+                label = { Text("Stack string") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -89,51 +94,11 @@ fun EmulationPanel(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Placed on the stack so string-taking functions have input",
+                text = "Placed on the stack before the call",
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
-            Spacer(Modifier.height(10.dp))
-            PanelLabel("THIS OBJECT", colors)
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = constructFirst,
-                    onCheckedChange = { constructFirst = it },
-                    enabled = !running
-                )
-                Text(
-                    text = "Build the object first (run its constructor)",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
-            Text(
-                text = "Only when no arguments are given: runs the class's own constructor, then passes the object it returns as this/self",
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = syntheticThis,
-                    onCheckedChange = {
-                        syntheticThis = it
-                        if (it) constructFirst = false
-                    },
-                    enabled = !running
-                )
-                Text(
-                    text = "Use a synthetic zeroed object as this",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
-            Text(
-                text = "Last resort when there is no constructor: passes a zeroed 4 KiB block; the result says so and every field read returns 0",
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -161,12 +126,6 @@ fun EmulationPanel(
                         }
                         if (stringInput.isNotBlank()) {
                             obj.put("stack_string", stringInput)
-                        }
-                        if (constructFirst && args.isEmpty() && stringInput.isBlank()) {
-                            obj.put("construct_this", true)
-                        }
-                        if (syntheticThis && args.isEmpty() && stringInput.isBlank()) {
-                            obj.put("synthetic_this", true)
                         }
                         emulate(address, obj.toString()) { rep ->
                             running = false

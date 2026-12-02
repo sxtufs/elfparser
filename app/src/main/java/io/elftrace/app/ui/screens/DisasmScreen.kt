@@ -113,7 +113,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -137,7 +137,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         text = shortTitle,
                         color = colors.primary,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -146,7 +146,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         text = "VMA: 0x${"%08X".format(currentAddr)}",
                         color = colors.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1
                     )
@@ -164,7 +164,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -173,7 +173,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 OutlinedButton(
                     onClick = { showEmulateDialog = true },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(13.dp))
@@ -187,7 +187,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         showGotoDialog = true
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(13.dp))
@@ -203,7 +203,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(13.dp))
