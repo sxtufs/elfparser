@@ -284,21 +284,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             softWrap = false
                         )
                         Spacer(Modifier.height(2.dp))
-                        // Landscape drops the strapline: the banner sits beside
-                        // the list now, so the width goes to the wordmark.
-                        if (!windowLayout.twoPane) {
-                            Text(
-                                text = "Native binary analysis",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
-                                color = colors.textSecondary,
-                                letterSpacing = 0.4.sp,
-                                    maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "Native binary analysis",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            color = colors.textSecondary,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {
@@ -751,7 +747,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             // Virtualized Symbol List with Momentum Fling
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = if (windowLayout.isShort) {
+                    Modifier.fillMaxWidth().height(280.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                },
                 flingBehavior = rememberMomentumFlingBehavior(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -808,39 +808,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    // Portrait: one column at a readable measure. Landscape: an inspector
-    // column (banner + file cards) beside the symbol list, so the list keeps a
-    // real height in a short window instead of being squeezed under the cards.
-    if (windowLayout.twoPane) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(0.86f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                headerCard()
-                filePane()
-            }
-            Column(modifier = Modifier.weight(1.14f).fillMaxHeight()) {
-                symbolsPane()
-            }
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
-            headerCard()
-            filePane()
-            symbolsPane()
-        }
+    // One column, at a readable measure. When the window is short — a rotated
+    // phone — the column scrolls and the symbol list is capped, so the file
+    // card can never be clipped by the bottom bar again.
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .then(
+                if (windowLayout.isShort) Modifier.verticalScroll(rememberScrollState())
+                else Modifier
+            )
+    ) {
+        headerCard()
+        filePane()
+        symbolsPane()
     }
 
     // Loading Dialog during background APK stream scan / SO extraction

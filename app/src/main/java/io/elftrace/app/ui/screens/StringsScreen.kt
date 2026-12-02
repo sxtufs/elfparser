@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.StringItem
 import io.elftrace.app.core.models.XRefItem
-import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
@@ -60,10 +59,8 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    val wide = rememberWindowLayout().twoPane
-
     // The search field and the filters are one block: full width above the
-    // list in portrait, a 260dp rail in landscape so the list keeps the height.
+    // list, so the list keeps the height below it.
     val filters: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier = modifier) {
         // Same control as the Emulate picker: one 40dp surface with the glyph
@@ -146,32 +143,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 label = { Text("Unreferenced", fontSize = 11.sp) }
             )
         }
-
-        if (wide) {
-            // The rail is mostly empty under the chips, so it carries the
-            // counts and the reference split instead of blank space.
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "${filtered.size} of ${stringsList.size}",
-                color = colors.textPrimary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "strings shown",
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "${xrefFor.size} referenced",
-                color = colors.textSecondary,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-        }
+    }
     }
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
@@ -232,35 +204,15 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    if (wide) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bg)
-                .padding(8.dp)
-        ) {
-            filters(Modifier.width(248.dp).fillMaxHeight())
-            Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(colors.border)
-            )
-            Spacer(Modifier.width(10.dp))
-            list(Modifier.weight(1f))
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bg)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
-            filters(Modifier.fillMaxWidth())
-            Spacer(Modifier.height(4.dp))
-            list(Modifier.fillMaxWidth())
-        }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        filters(Modifier.fillMaxWidth())
+        Spacer(Modifier.height(4.dp))
+        list(Modifier.fillMaxWidth())
     }
 
     // XREF Dialog when tapping a string

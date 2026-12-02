@@ -10,53 +10,31 @@ import org.junit.Test
 class WindowLayoutTest {
 
     @Test
-    fun portraitPhoneKeepsBottomBarAndSingleColumn() {
+    fun portraitPhoneIsNotShort() {
         val layout = windowLayout(widthDp = 393, heightDp = 851)
         assertFalse(layout.isLandscape)
-        assertFalse(layout.useRail)
-        assertFalse(layout.twoPane)
-        assertFalse(layout.immersive)
+        assertFalse(layout.isShort)
     }
 
     @Test
-    fun wideLandscapePhoneKeepsThePortraitShell() {
+    fun landscapePhoneIsShortAndScrollsTheFilesColumn() {
         val layout = windowLayout(widthDp = 851, heightDp = 393)
         assertTrue(layout.isLandscape)
-        assertFalse(layout.useRail)
-        assertFalse(layout.twoPane)
-        assertFalse(layout.immersive)
+        assertTrue(layout.isShort)
     }
 
     @Test
-    fun narrowLandscapePhoneKeepsSingleColumn() {
+    fun narrowLandscapePhoneIsShort() {
         val layout = windowLayout(widthDp = 568, heightDp = 320)
         assertTrue(layout.isLandscape)
-        assertFalse(layout.useRail)
-        assertFalse(layout.twoPane)
-        // Rotation no longer changes the chrome: bars stay, as in portrait.
-        assertFalse(layout.immersive)
+        assertTrue(layout.isShort)
     }
 
     @Test
-    fun mediumLandscapeKeepsTheBottomBar() {
-        val layout = windowLayout(widthDp = 650, heightDp = 360)
-        assertFalse(layout.useRail)
-        assertFalse(layout.twoPane)
-    }
-
-    @Test
-    fun portraitTabletKeepsItsExistingChrome() {
+    fun portraitTabletIsNotShort() {
         val layout = windowLayout(widthDp = 800, heightDp = 1280)
         assertFalse(layout.isLandscape)
-        assertFalse(layout.useRail)
-        assertFalse(layout.twoPane)
-    }
-
-    @Test
-    fun squareWindowIsNotTreatedAsLandscape() {
-        val layout = windowLayout(widthDp = 600, heightDp = 600)
-        assertFalse(layout.isLandscape)
-        assertFalse(layout.useRail)
+        assertFalse(layout.isShort)
     }
 
     /**

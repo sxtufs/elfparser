@@ -19,21 +19,14 @@ data class WindowLayout(
     val isLandscape: Boolean
 ) {
     /**
-     * Rotation keeps the portrait shell: no immersive bars, no rail, no
-     * side-by-side panes. A landscape window shows the same column, scrolled,
-     * which is what a turned phone is expected to look like.
+     * Landscape is just the portrait screen turned on its side, so the only
+     * thing the layout still reacts to is a window too short to stack the
+     * header and file cards above the symbol list.
      */
-    val immersive: Boolean get() = false
-
-    /** Navigation rail instead of the bottom bar. */
-    val useRail: Boolean get() = false
-
-    /** Side-by-side panes instead of one stacked column. */
-    val twoPane: Boolean get() = false
+    val isShort: Boolean get() = heightDp < SHORT_MAX_HEIGHT_DP
 
     companion object {
-        const val RAIL_MIN_WIDTH_DP = 600
-        const val TWO_PANE_MIN_WIDTH_DP = 720
+        const val SHORT_MAX_HEIGHT_DP = 520
     }
 }
 

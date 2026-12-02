@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.ui.components.EmulationPanel
-import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
@@ -66,8 +65,6 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
             }
         }
     }
-
-    val wide = rememberWindowLayout().twoPane
 
     Column(
         modifier = Modifier
@@ -281,53 +278,6 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        if (wide) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.weight(0.38f).fillMaxHeight()) {
-                    picker()
-                }
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 10.dp)
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(colors.border)
-                )
-                Column(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
-                    if (selected == null) {
-                        // Landscape keeps the picker and the panel side by side,
-                        // so the empty panel gets a deliberate placeholder
-                        // instead of one sentence floating in a blank pane.
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    tint = colors.primary.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(30.dp)
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "No function selected",
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    "Pick a function on the left to run it.",
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    } else {
-                        detail()
-                    }
-                }
-            }
-        } else {
-            if (selected == null) picker() else detail()
-        }
+        if (selected == null) picker() else detail()
     }
 }

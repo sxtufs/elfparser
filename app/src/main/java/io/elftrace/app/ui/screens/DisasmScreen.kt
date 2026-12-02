@@ -41,7 +41,6 @@ import io.elftrace.app.core.models.PatchPropagationReport
 import io.elftrace.app.core.models.PropagatedPatch
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.components.EmulationPanel
-import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -50,7 +49,6 @@ import io.elftrace.app.viewmodel.ELFTraceViewModel
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
-    val wide = rememberWindowLayout().twoPane
     val instructions by viewModel.instructions.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
@@ -169,50 +167,25 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     )
                 }
             }
-
-            if (wide) {
-                // Landscape: the actions ride beside the symbol name as icon
-                // buttons, the way a desktop binary tool keeps its toolstrip
-                // compact so the code gets the height.
-                Spacer(Modifier.width(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconAction(Icons.Default.PlayArrow, "Run function") { showEmulateDialog = true }
-                    IconAction(Icons.Default.ArrowForward, "Go to address") {
-                        gotoAddressInput = ""
-                        showGotoDialog = true
-                    }
-                    IconAction(Icons.Default.AccountTree, "Call hierarchy") {
-                        viewModel.loadHierarchy(currentAddr) { hierarchy ->
-                            callHierarchy = hierarchy
-                            showHierarchyDialog = true
-                        }
-                    }
-                }
-            }
         }
 
-        if (!wide) {
-            Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(6.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
-                ActionPill("Go to", Icons.Default.ArrowForward, Modifier.weight(1f)) {
-                    gotoAddressInput = ""
-                    showGotoDialog = true
-                }
-                // Four pills have to share a 360 dp row: "Calls" keeps its label
-                // whole where "Hierarchy" would ellipsise.
-                ActionPill("Calls", Icons.Default.AccountTree, Modifier.weight(1f)) {
-                    viewModel.loadHierarchy(currentAddr) { hierarchy ->
-                        callHierarchy = hierarchy
-                        showHierarchyDialog = true
-                    }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
+            ActionPill("Go to", Icons.Default.ArrowForward, Modifier.weight(1f)) {
+                gotoAddressInput = ""
+                showGotoDialog = true
+            }
+            // Four pills have to share a 360 dp row: "Calls" keeps its label
+            // whole where "Hierarchy" would ellipsise.
+            ActionPill("Calls", Icons.Default.AccountTree, Modifier.weight(1f)) {
+                viewModel.loadHierarchy(currentAddr) { hierarchy ->
+                    callHierarchy = hierarchy
+                    showHierarchyDialog = true
                 }
             }
         }
@@ -221,19 +194,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         // Virtualized Disassembly LazyColumn with Momentum Fling & Native Text Selection
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
-            // Landscape gives the code its own card, the way the desktop tool
-            // frames the listing, so the monospace rows sit on a surface
-            // instead of on the window background.
-            Box(
-                modifier = if (wide) {
-                    Modifier
-                        .fillMaxSize()
-                        .background(colors.surface, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                } else {
-                    Modifier.fillMaxSize()
-                }
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 flingBehavior = rememberMomentumFlingBehavior(),
@@ -286,31 +247,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             text = ins.op_str,
                             color = colors.operands,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = if (wide) Modifier.weight(1f) else Modifier
+                            fontSize = 12.sp
                         )
-
-                        // Wide windows have room for the annotation on the same
-                        // line, so every instruction stays one row tall in
-                        // landscape instead of doubling when it has a comment.
-                        if (wide && !ins.comment.isNullOrEmpty()) {
-                            Text(
-                                text = ins.comment,
-                                color = colors.annotation,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier
-                                    .widthIn(max = 380.dp)
-                                    .padding(start = 12.dp)
-                            )
-                        }
                     }
 
-                        // In-Line Annotation (Strings, JNI API calls, Syscalls) - cleanly visible on mobile screens!
-                        if (!wide && !ins.comment.isNullOrEmpty()) {
+                    // In-Line Annotation (Strings, JNI API calls, Syscalls) - cleanly visible on mobile screens!
+                        if (!ins.comment.isNullOrEmpty()) {
                             Row(modifier = Modifier.padding(start = 86.dp, top = 1.dp)) {
                                 Text(
                                     text = ins.comment,
@@ -337,9 +279,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 containerColor = colors.surface,
                 tonalElevation = 0.dp,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                // On a wide window the default 640dp sheet floats in the middle
-                // of the scrim; let it grow so the groups get breathing room.
-                sheetMaxWidth = if (wide) 880.dp else BottomSheetDefaults.SheetMaxWidth,
+                sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
                 dragHandle = null
             ) {
                 Box(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
@@ -1339,28 +1279,6 @@ private fun PropagationReviewDialog(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun IconAction(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val colors = LocalELFTraceColors.current
-    OutlinedButton(
-        onClick = onClick,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-        contentPadding = PaddingValues(0.dp),
-        shape = RoundedCornerShape(8.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            colors.primary.copy(alpha = 0.35f)
-        ),
-        modifier = Modifier.size(width = 34.dp, height = 30.dp)
-    ) {
-        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(16.dp))
     }
 }
 
