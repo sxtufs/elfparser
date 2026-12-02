@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronRight
@@ -40,9 +39,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -270,22 +272,29 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "ELFTrace",
-                            fontSize = 22.sp,
-                            lineHeight = 24.sp,
-                            color = colors.textPrimary,
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
+                                withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
+                            },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 20.sp,
+                            lineHeight = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp,
+                            letterSpacing = 0.2.sp,
                             maxLines = 1,
                             softWrap = false
                         )
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Native binary workbench",
-                            fontSize = 10.5.sp,
-                            lineHeight = 12.sp,
+                            text = "Native binary analysis",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
                             color = colors.textSecondary,
+                            letterSpacing = 0.4.sp,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -624,13 +633,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth().height(36.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             "Recover Functions",
                             fontSize = 12.sp,
@@ -787,12 +789,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             if (info.e_machine == 40 && sym.thumb) {
                                 MetaChip("THUMB")
                             }
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = colors.textSecondary.copy(alpha = 0.5f),
-                                modifier = Modifier.size(14.dp)
-                            )
                         }
                     }
                 }
