@@ -491,6 +491,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
         if (elfInfo != null) {
             val info = elfInfo!!
+            // Dependencies can be a dozen sonames; collapsed to two lines so the
+            // symbol list below keeps most of the screen.
+            var depsExpanded by remember(currentFileName) { mutableStateOf(false) }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -545,9 +548,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.border))
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(4.dp))
 
                     val archName = when (info.e_machine) {
                         183 -> "AArch64 (ARM64)"
@@ -564,11 +567,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         MetadataRow(
                             "DEPENDENCIES",
                             info.libraries.joinToString(", "),
-                            "${info.libraries.size} libraries"
+                            "${info.libraries.size} libraries",
+                            maxLines = if (depsExpanded) Int.MAX_VALUE else 1,
+                            onClick = { depsExpanded = !depsExpanded }
                         )
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = {
                             viewModel.recoverFunctions { res ->
@@ -583,9 +588,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                        modifier = Modifier.fillMaxWidth().height(36.dp)
                     ) {
                         Icon(
                             Icons.Default.Search,
@@ -1112,12 +1117,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 private fun MetadataRow(
     label: String,
     value: String,
-    trailing: String? = null
+    trailing: String? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    onClick: (() -> Unit)? = null
 ) {
     val colors = LocalELFTraceColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    onClickLabel = "Show all dependencies",
+                    role = Role.Button,
+                    onClick = onClick
+                ) else Modifier
+            )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
@@ -1135,6 +1149,8 @@ private fun MetadataRow(
             fontFamily = FontFamily.Monospace,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         if (trailing != null) {

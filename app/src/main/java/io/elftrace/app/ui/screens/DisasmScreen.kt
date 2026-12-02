@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CallMade
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -334,50 +333,26 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp)
                         .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
                 ) {
-                    // Grabber: the sheet has no title bar, so this is the only
-                    // affordance that says "drag me down".
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(32.dp)
-                            .height(3.dp)
-                            .background(colors.border, RoundedCornerShape(2.dp))
-                    )
-                    Spacer(Modifier.height(12.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Eyebrow("INSTRUCTION")
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = "0x${"%08X".format(ins.address)}",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                color = colors.address,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "${ins.mnemonic} ${ins.op_str}".trim(),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { selectedInsn = null },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    Column(Modifier.fillMaxWidth()) {
+                        Eyebrow("INSTRUCTION")
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "0x${"%08X".format(ins.address)}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = colors.address,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = "${ins.mnemonic} ${ins.op_str}".trim(),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (!ins.comment.isNullOrEmpty()) {
                         Spacer(Modifier.height(6.dp))
@@ -541,7 +516,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
-                            Text("Frida Hook", color = colors.annotation, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text("Frida Hook", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -564,21 +539,15 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             },
                             enabled = undoDepth > 0,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.card,
-                                contentColor = RedAccent
-                            ),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (undoDepth > 0) RedAccent.copy(alpha = 0.45f) else colors.border
-                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text(
                                 if (undoDepth > 0) "Undo $undoDepth" else "Undo",
-                                color = if (undoDepth > 0) RedAccent else colors.textSecondary,
-                                fontWeight = FontWeight.SemiBold,
+                                color = if (undoDepth > 0) colors.primary else colors.textSecondary,
+                                fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 softWrap = false
