@@ -108,15 +108,14 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { innerPadding ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         if (layout.useRail) {
                             AppNavigationRail(
                                 currentScreen = currentScreen,
                                 onNavigate = viewModel::navigateTo,
-                                colors = colors
+                                colors = colors,
+                                insets = innerPadding
                             )
                         }
                         Surface(
@@ -125,6 +124,7 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxHeight(),
                             color = colors.bg
                         ) {
+                            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                             when (currentScreen) {
                                 Screen.Files -> HomeScreen(viewModel)
 
@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 Screen.Plugins -> PluginsScreen(viewModel)
+                            }
                             }
                         }
                     }
@@ -259,38 +260,87 @@ private fun BottomNavBar(
 private fun AppNavigationRail(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
-    colors: ELFTraceColors
+    colors: ELFTraceColors,
+    insets: PaddingValues
 ) {
-    Row(modifier = Modifier.fillMaxHeight()) {
-        NavigationRail(
+    Row(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(80.dp)
+            // The rail paints its own full-height strip, so a camera cutout or
+            // a revealed status bar leaves a surface band, never a bg gap; the
+            // safe insets move the items inside it instead.
+            .background(colors.surface)
+    ) {
+        Column(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxHeight()
-                .width(84.dp),
-            containerColor = colors.surface
+                .padding(insets),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            navDestinations.forEach { destination ->
-                NavigationRailItem(
-                    selected = currentScreen == destination.screen,
-                    onClick = { onNavigate(destination.screen) },
-                    icon = { Icon(destination.icon, contentDescription = destination.label) },
-                    label = {
-                        Text(
-                            destination.label,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    alwaysShowLabel = true,
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = colors.primary,
-                        selectedTextColor = colors.primary,
-                        unselectedIconColor = colors.textSecondary,
-                        unselectedTextColor = colors.textSecondary,
-                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                    )
+            // The mark anchors the rail top and its divider lands on the tab
+            // bar's bottom edge beside it, so the two columns share one line
+            // instead of the rail starting with a bare icon at the screen edge.
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "ET",
+                    color = colors.primary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(1.dp)
+                    .background(colors.border)
+            )
+            Spacer(Modifier.height(6.dp))
+
+            navDestinations.forEach { destination ->
+                val selected = currentScreen == destination.screen
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 9.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) colors.primary.copy(alpha = 0.16f)
+                            else Color.Transparent
+                        )
+                        .clickable { onNavigate(destination.screen) }
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        destination.icon,
+                        contentDescription = destination.label,
+                        tint = if (selected) colors.primary else colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        destination.label,
+                        color = if (selected) colors.primary else colors.textSecondary,
+                        fontSize = 9.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            Spacer(Modifier.weight(1f))
         }
         Box(
             modifier = Modifier
