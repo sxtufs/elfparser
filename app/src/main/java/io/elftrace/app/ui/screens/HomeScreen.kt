@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -435,72 +434,94 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
 
         if (showBookmarksDialog) {
-            AlertDialog(
-                onDismissRequest = { showBookmarksDialog = false },
-                text = {
-                    Column {
-                        Text("Bookmarks", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        if (bookmarks.isEmpty()) {
+            // Same shape as the other sheets: fixed title and footer, the list
+            // owns the middle and scrolls, and the card never exceeds the cap.
+            Dialog(onDismissRequest = { showBookmarksDialog = false }) {
+                BoxWithConstraints {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = dialogMaxHeight(maxHeight))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "No bookmarks yet. Open a function and tap the star in the Code header.",
-                                fontSize = 12.sp
+                                "Bookmarks",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
                             )
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .heightIn(max = dialogMaxHeight(0.5f, 260.dp))
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                bookmarks.forEach { bookmark ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                showBookmarksDialog = false
-                                                viewModel.navigateTo(Screen.Code)
-                                                viewModel.selectFunction(bookmark.address, bookmark.name)
-                                            }
-                                            .padding(vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = bookmark.name,
-                                                fontSize = 12.sp,
-                                                color = colors.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "0x%08X".format(bookmark.address),
-                                                fontSize = 10.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = colors.textSecondary
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.removeBookmark(bookmark.id) },
-                                            modifier = Modifier.size(26.dp)
+                            if (bookmarks.isEmpty()) {
+                                Text(
+                                    "No bookmarks yet. Open a function and tap the star in the Code header.",
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                                ) {
+                                    bookmarks.forEach { bookmark ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    showBookmarksDialog = false
+                                                    viewModel.navigateTo(Screen.Code)
+                                                    viewModel.selectFunction(bookmark.address, bookmark.name)
+                                                }
+                                                .padding(vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = "Remove bookmark",
-                                                tint = colors.textSecondary,
-                                                modifier = Modifier.size(13.dp)
-                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = bookmark.name,
+                                                    fontSize = 12.sp,
+                                                    color = colors.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "0x%08X".format(bookmark.address),
+                                                    fontSize = 10.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = colors.textSecondary
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { viewModel.removeBookmark(bookmark.id) },
+                                                modifier = Modifier.size(26.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Remove bookmark",
+                                                    tint = colors.textSecondary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                DialogCloseButton(onClick = { showBookmarksDialog = false })
+                            }
                         }
-                        Spacer(Modifier.height(4.dp))
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showBookmarksDialog = false }) { Text("Close") }
                 }
-            )
+            }
         }
 
         if (elfInfo != null) {
@@ -867,7 +888,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Select Native Library from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
@@ -919,11 +940,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { showApkPicker = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogTextButton(label = "Cancel", onClick = { showApkPicker = false })
                         }
                     }
                 }
@@ -939,7 +957,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(
                             text = "Installed Apps",
                             color = colors.primary,
@@ -1004,11 +1022,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { showInstalledPicker = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogTextButton(label = "Cancel", onClick = { showInstalledPicker = false })
                         }
                     }
                 }
@@ -1138,19 +1153,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         }
                                     }
                                 }
-                                if (layoutScroll.canScrollForward) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
-                                            .height(20.dp)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(Color.Transparent, colors.surface)
-                                                )
-                                            )
-                                    )
-                                }
                             }
                             Row(
                                 modifier = Modifier
@@ -1158,13 +1160,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(
-                                    onClick = { showBinaryDialog = false },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    Text("Close", color = colors.textSecondary, fontSize = 12.sp)
-                                }
+                                DialogCloseButton(onClick = { showBinaryDialog = false })
                             }
                         }
                     }

@@ -231,7 +231,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
@@ -264,11 +264,8 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { selectedString = null }) {
-                                Text("Close", color = colors.primary)
-                            }
+                        DialogFooter {
+                            DialogCloseButton(onClick = { selectedString = null })
                         }
                     }
                 }

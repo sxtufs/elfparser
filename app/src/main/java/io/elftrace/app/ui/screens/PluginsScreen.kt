@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.VisualTransformation
@@ -279,14 +280,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { confirmPatchAllFor = null }) {
-                            Text("Cancel", color = colors.textSecondary)
-                        }
-                        TextButton(onClick = {
+                    DialogFooter {
+                        DialogTextButton(label = "Cancel", onClick = { confirmPatchAllFor = null })
+                        Spacer(Modifier.width(4.dp))
+                        DialogTextButton(label = "Patch all", tint = colors.primary, bold = true, onClick = {
                             confirmPatchAllFor = null
                             val patchable = target.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
                             if (patchable.isEmpty()) {
@@ -300,9 +297,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                                     ).show()
                                 }
                             }
-                        }) {
-                            Text("Patch all", color = colors.primary, fontWeight = FontWeight.SemiBold)
-                        }
+                        })
                     }
                 }
             }
@@ -378,10 +373,11 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showAddDialog = false }) {
-                            Text("Cancel", color = colors.textSecondary)
-                        }
-                        TextButton(
+                        DialogTextButton(label = "Cancel", onClick = { showAddDialog = false })
+                        DialogTextButton(
+                            label = "Add",
+                            tint = colors.primary,
+                            bold = true,
                             enabled = rulePattern.isNotBlank(),
                             onClick = {
                                 val pat = rulePattern.trim()
@@ -414,9 +410,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                                     showAddDialog = false
                                 }
                             }
-                        ) {
-                            Text("Add", color = colors.primary)
-                        }
+                        )
                     }
                 }
             }
@@ -748,8 +742,8 @@ private fun RhaiEditorDialog(
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.78f)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                .heightIn(max = dialogMaxHeight(LocalConfiguration.current.screenHeightDp.dp))
+                .padding(16.dp)
                 .navigationBarsPadding()
                 .imePadding()
         ) {
@@ -826,9 +820,7 @@ private fun RhaiEditorDialog(
                         fontSize = 11.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onClose) {
-                        Text("Close", color = colors.textSecondary)
-                    }
+                    DialogCloseButton(onClick = onClose)
                     Button(
                         onClick = {
                             val manifest = viewModel.importPluginJson(script.trim()).getOrNull()
@@ -845,9 +837,10 @@ private fun RhaiEditorDialog(
                             contentColor = colors.primary
                         ),
                         border = BorderStroke(1.dp, colors.primary),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
-                        Text("Save & Run", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Save & Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

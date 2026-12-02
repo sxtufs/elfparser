@@ -372,10 +372,12 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            TextButton(onClick = { editingRow = null }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
-                            TextButton(onClick = {
+                            DialogTextButton(label = "Cancel", onClick = { editingRow = null })
+                            DialogTextButton(
+                                label = "Apply",
+                                tint = colors.primary,
+                                bold = true,
+                                onClick = {
                                 val clean = editHexInput.replace(" ", "").replace(",", "").trim()
                                 if (clean.isEmpty() || clean.length % 2 != 0 || !clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
                                     Toast.makeText(context, "Invalid hex bytes", Toast.LENGTH_SHORT).show()
@@ -392,9 +394,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         }
                                     }
                                 }
-                            }) {
-                                Text("Apply", color = colors.primary, fontWeight = FontWeight.Bold)
-                            }
+                            })
                         }
                     }
                 }
@@ -411,7 +411,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -539,9 +539,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { showGotoDialog = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                            DialogTextButton(label = "Cancel", onClick = { showGotoDialog = false })
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {

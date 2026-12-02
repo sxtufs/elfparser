@@ -146,7 +146,7 @@ fun McpServerDialog(
         ) {
             Column(
                 Modifier
-                    .padding(18.dp)
+                    .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -181,18 +181,15 @@ fun McpServerDialog(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                DialogFooter {
                     if (showSettings) {
-                        TextButton(onClick = { showSettings = false }) {
-                            Text("Cancel", color = colors.textSecondary)
-                        }
-                        TextButton(onClick = { applySettings() }) { Text("Save", color = CyanAccent) }
+                        DialogTextButton(label = "Cancel", onClick = { showSettings = false })
+                        Spacer(Modifier.width(4.dp))
+                        DialogTextButton(label = "Save", onClick = { applySettings() }, tint = CyanAccent, bold = true)
                     } else {
-                        TextButton(onClick = { showSettings = true }) {
-                            Text("Settings", color = CyanAccent)
-                        }
-                        TextButton(onClick = onDismiss) { Text("Close", color = colors.textSecondary) }
+                        DialogTextButton(label = "Settings", onClick = { showSettings = true }, tint = CyanAccent)
+                        Spacer(Modifier.width(4.dp))
+                        DialogCloseButton(onClick = onDismiss)
                     }
                 }
             }

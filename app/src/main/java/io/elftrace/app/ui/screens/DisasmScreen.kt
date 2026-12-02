@@ -496,13 +496,16 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             enabled = undoDepth > 0,
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (undoDepth > 0) RedAccent.copy(alpha = 0.55f) else colors.border
+                            ),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text(
                                 if (undoDepth > 0) "Undo $undoDepth" else "Undo",
-                                color = if (undoDepth > 0) colors.primary else colors.textSecondary,
+                                color = if (undoDepth > 0) RedAccent else colors.textSecondary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -547,7 +550,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Go to Address (VMA)", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text("Enter virtual address to disassemble:", color = colors.textSecondary, fontSize = 11.sp)
@@ -568,11 +571,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 cursorColor = colors.primary
                             )
                         )
-                        Spacer(Modifier.height(12.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { showGotoDialog = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogTextButton(label = "Cancel", onClick = { showGotoDialog = false })
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
@@ -611,7 +611,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("$countText: $xrefDialogTitle", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         // Only true call sites (bl/blx) are safe to NOP in bulk.
@@ -625,11 +625,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     "This NOPs the call at each caller site. Continue?",
                                     color = colors.textSecondary, fontSize = 11.sp
                                 )
-                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                    TextButton(onClick = { confirmPatchAll = false }) {
-                                        Text("No", color = colors.textSecondary)
-                                    }
-                                    TextButton(onClick = {
+                                DialogFooter(horizontalArrangement = Arrangement.End) {
+                                    DialogTextButton(label = "No", onClick = { confirmPatchAll = false })
+                                    DialogTextButton(label = "Patch all", tint = colors.primary, bold = true, onClick = {
                                         confirmPatchAll = false
                                         viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
                                             Toast.makeText(
@@ -638,9 +636,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }
-                                    }) {
-                                        Text("Patch all", color = colors.primary, fontWeight = FontWeight.Bold)
-                                    }
+                                    })
                                 }
                                 Spacer(Modifier.height(8.dp))
                             }
@@ -671,20 +667,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        DialogFooter {
                             if (callers.isNotEmpty()) {
-                                TextButton(onClick = { confirmPatchAll = true }) {
-                                    Text("Patch All", color = colors.annotation, fontWeight = FontWeight.Normal)
-                                }
+                                DialogTextButton(label = "Patch All", tint = colors.annotation, onClick = { confirmPatchAll = true })
+                                Spacer(Modifier.width(4.dp))
                             }
-                            TextButton(onClick = { showXrefDialog = false }) {
-                                Text("Close", color = colors.primary)
-                            }
+                            DialogCloseButton(onClick = { showXrefDialog = false })
                         }
                     }
                 }
@@ -702,7 +690,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(
                             text = shortTitle,
                             color = colors.primary,
@@ -842,11 +830,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { showHierarchyDialog = false }) {
-                                Text("Close", color = colors.primary)
-                            }
+                        DialogFooter {
+                            DialogCloseButton(onClick = { showHierarchyDialog = false })
                         }
                     }
                 }
@@ -862,7 +847,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Frida Hook Script", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Box(
@@ -883,15 +868,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showFridaDialog = false }) {
-                                Text("Close", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogCloseButton(onClick = { showFridaDialog = false })
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
@@ -919,7 +897,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Rename Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text("Enter new name for 0x${"%08X".format(currentAddr)}:", color = colors.textSecondary, fontSize = 11.sp)
@@ -937,15 +915,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 unfocusedTextColor = colors.textPrimary
                             )
                         )
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showRenameDialog = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogTextButton(label = "Cancel", onClick = { showRenameDialog = false })
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
@@ -1011,7 +982,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Assemble / Edit Instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -1040,15 +1011,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             color = colors.textSecondary,
                             fontSize = 10.sp
                         )
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showAssembleDialog = false }) {
-                                Text("Cancel", color = colors.textSecondary)
-                            }
+                        DialogFooter {
+                            DialogTextButton(label = "Cancel", onClick = { showAssembleDialog = false })
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
@@ -1175,7 +1139,7 @@ private fun PropagationReviewDialog(
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                 Text(
                     "Propagate Patch",
                     color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 15.sp
@@ -1249,15 +1213,13 @@ private fun PropagationReviewDialog(
                 // does not reserve a separate bottom area (which produced large
                 // empty gaps when the result was a single short line).
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = colors.textSecondary)
-                    }
+                DialogFooter {
+                    DialogTextButton(label = "Cancel", onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
-                    TextButton(
+                    DialogTextButton(
+                        label = "Apply " + selected.size,
+                        tint = colors.primary,
+                        bold = true,
                         enabled = !loading && selected.isNotEmpty(),
                         onClick = {
                             viewModel.propagatePatch(seedAddr, mode, "quick", patchValue, dryRun = false) { applied ->
@@ -1273,9 +1235,7 @@ private fun PropagationReviewDialog(
                                 onDismiss()
                             }
                         }
-                    ) {
-                        Text("Apply " + selected.size, color = colors.primary, fontWeight = FontWeight.Bold)
-                    }
+                    )
                 }
             }
         }
