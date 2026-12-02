@@ -2702,8 +2702,7 @@ pub fn emulate_function(
             .map(|(start, end)| format!("{:#x}-{:#x}", start, end))
             .collect();
         return Err(format!(
-            "{:#x} is not inside an executable segment or code section (executable ranges: {}). \
-             Pick a function address from list_functions or xrefs.",
+            "{:#x} is not inside an executable segment or code section (executable ranges: {})",
             address,
             if ranges.is_empty() {
                 "none".to_string()

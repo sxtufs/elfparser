@@ -73,7 +73,7 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp,
                     modifier = Modifier
-                        .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                        .background(colors.border.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -250,8 +250,12 @@ fun EmulationPanel(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(onClick = { report = null }) {
-                    Text("Run again", color = colors.textSecondary)
+                OutlinedButton(
+                    onClick = { report = null },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Run again", fontSize = 12.sp)
                 }
                 if (onClose != null) {
                     Spacer(Modifier.width(8.dp))
