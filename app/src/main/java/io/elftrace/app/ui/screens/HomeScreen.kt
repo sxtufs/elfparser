@@ -382,6 +382,16 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        // Landscape is short: the file cards scroll inside a bounded pane so
+        // the filter row and the symbol list keep a real height instead of
+        // being squeezed to a sliver. Portrait keeps the flowing column.
+        Column(
+            modifier = if (windowLayout.twoPane) {
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            }
+        ) {
         Spacer(Modifier.height(8.dp))
 
         if (recentSessions.isNotEmpty()) {
@@ -641,7 +651,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
+            }
+        }
 
+        if (elfInfo != null) {
+            val info = elfInfo!!
+            // Symbols pane: the filter row, the search field and the list own
+            // the remaining height, so a filter tap always has a visible list
+            // to change.
+            Column(
+                modifier = if (windowLayout.twoPane) Modifier.weight(1.1f) else Modifier
+            ) {
             Spacer(Modifier.height(8.dp))
 
             var showSearch by remember { mutableStateOf(false) }
@@ -792,6 +812,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 }
+            }
             }
         }
 
