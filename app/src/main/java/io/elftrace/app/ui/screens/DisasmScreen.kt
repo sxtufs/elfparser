@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CallMade
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -67,7 +66,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var xrefDialogTitle by remember { mutableStateOf("Cross-References") }
 
     var showHierarchyDialog by remember { mutableStateOf(false) }
-    var showDepsDialog by remember { mutableStateOf(false) }
     var callHierarchy by remember { mutableStateOf(CallHierarchy()) }
 
     var showGotoDialog by remember { mutableStateOf(false) }
@@ -182,7 +180,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     val pill = Modifier.height(30.dp)
                     ActionPill("Run", Icons.Default.PlayArrow, pill) { showEmulateDialog = true }
-                    ActionPill("Deps", Icons.Default.Link, pill) { showDepsDialog = true }
                     ActionPill("Go to", Icons.Default.ArrowForward, pill) {
                         gotoAddressInput = ""
                         showGotoDialog = true
@@ -205,7 +202,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
-                ActionPill("Deps", Icons.Default.Link, Modifier.weight(1f)) { showDepsDialog = true }
                 ActionPill("Go to", Icons.Default.ArrowForward, Modifier.weight(1f)) {
                     gotoAddressInput = ""
                     showGotoDialog = true
@@ -735,121 +731,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             TextButton(onClick = { showXrefDialog = false }) {
                                 Text("Close", color = colors.primary)
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Dependencies Sheet: the same list the Files tab shows, reachable from
-        // where you actually notice a missing import — while reading the code.
-        if (showDepsDialog) {
-            val libs = elfInfo?.libraries.orEmpty()
-            ModalBottomSheet(
-                onDismissRequest = { showDepsDialog = false },
-                containerColor = colors.surface,
-                tonalElevation = 0.dp,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                sheetMaxWidth = if (wide) 880.dp else BottomSheetDefaults.SheetMaxWidth,
-                dragHandle = null
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 20.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("DEPENDENCIES")
-                        Spacer(Modifier.weight(1f))
-                        if (libs.isNotEmpty()) MetaChip("${libs.size} LINKED")
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = elfInfo?.soname?.takeIf { it.isNotBlank() } ?: "this binary",
-                        color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Shared libraries resolved at load time. A missing one is why a JNI method can fail before it runs.",
-                        color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.border))
-                    if (libs.isEmpty()) {
-                        Spacer(Modifier.height(18.dp))
-                        Text(
-                            text = "None",
-                            color = colors.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "This binary is static or self-contained: it needs no other .so at load time.",
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = if (wide) 360.dp else 420.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            libs.forEachIndexed { index, lib ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.Link,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = lib,
-                                        color = colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (index != libs.lastIndex) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(1.dp)
-                                            .background(colors.border.copy(alpha = 0.5f))
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        OutlinedButton(
-                            onClick = { showDepsDialog = false },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
-                        ) {
-                            Text("Close", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
