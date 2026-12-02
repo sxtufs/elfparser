@@ -545,7 +545,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Go to Address (VMA)", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -609,7 +609,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("$countText: $xrefDialogTitle", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -649,7 +649,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             Text("No callers or references found for this address in the binary.", color = colors.textSecondary, fontSize = 12.sp)
                         } else {
                             LazyColumn(
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                 flingBehavior = rememberMomentumFlingBehavior(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -700,7 +700,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
@@ -773,7 +773,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -803,7 +803,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -860,7 +860,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Frida Hook Script", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -868,7 +868,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 280.dp)
+                                .weight(1f, fill = false)
                                 .background(colors.card, RoundedCornerShape(8.dp))
                                 .padding(10.dp)
                                 .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
@@ -917,7 +917,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Rename Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -984,7 +984,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     EmulationPanel(
                         address = currentAddr,
@@ -996,7 +996,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         onClose = { showEmulateDialog = false },
                         modifier = Modifier
                             .padding(16.dp)
-                            .heightIn(max = 460.dp)
+                            .heightIn(max = dialogMaxHeight(0.66f, 460.dp))
                             .verticalScroll(rememberScrollState())
                     )
                 }
@@ -1009,7 +1009,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Assemble / Edit Instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -1173,7 +1173,7 @@ private fun PropagationReviewDialog(
             shape = RoundedCornerShape(16.dp),
             color = colors.card,
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
@@ -1219,7 +1219,7 @@ private fun PropagationReviewDialog(
                             color = colors.textSecondary, fontSize = 12.sp
                         )
                         Spacer(Modifier.height(6.dp))
-                        LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                             items(r.entries) { e ->
                                 val isCandidate = e.status == "candidate"
                                 Row(verticalAlignment = Alignment.CenterVertically) {

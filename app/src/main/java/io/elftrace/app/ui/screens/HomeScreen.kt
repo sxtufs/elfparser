@@ -448,7 +448,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         } else {
                             Column(
                                 modifier = Modifier
-                                    .heightIn(max = 300.dp)
+                                    .heightIn(max = dialogMaxHeight(0.5f, 260.dp))
                                     .verticalScroll(rememberScrollState())
                             ) {
                                 bookmarks.forEach { bookmark ->
@@ -864,13 +864,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Select Native Library from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                             flingBehavior = rememberMomentumFlingBehavior(),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -936,7 +936,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
@@ -955,7 +955,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Text("Loading…", color = colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
                         }
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(installedApps, key = { it.pkg }) { app ->
@@ -1026,7 +1026,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = maxHeight * 0.9f)
+                            .heightIn(max = dialogMaxHeight(maxHeight))
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Column(

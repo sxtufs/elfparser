@@ -229,7 +229,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(16.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -240,7 +240,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                             Text("No direct instruction references found.", color = colors.textSecondary, fontSize = 12.sp)
                         } else {
                             LazyColumn(
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                 flingBehavior = rememberMomentumFlingBehavior(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {

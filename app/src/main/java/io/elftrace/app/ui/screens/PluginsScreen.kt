@@ -322,10 +322,12 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 shape = RoundedCornerShape(18.dp),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
