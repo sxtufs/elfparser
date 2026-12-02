@@ -566,12 +566,12 @@ private fun PluginCard(
                         Surface(
                             color = colors.surface,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, colors.annotation.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = "Results capped at ${report.total_findings} — more matches exist and were not shown.",
-                                color = AmberAccent,
+                                color = colors.annotation,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             )
@@ -601,7 +601,7 @@ private fun PluginFindingRow(
     val colors = LocalELFTraceColors.current
     val sevColor = when (finding.severity.lowercase()) {
         "high" -> RedAccent
-        "medium" -> AmberAccent
+        "medium" -> colors.annotation
         else -> GreenAccent
     }
 

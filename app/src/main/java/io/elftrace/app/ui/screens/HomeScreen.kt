@@ -1165,7 +1165,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 Text(seg.p_type, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                                 Text(
                                                     seg.flags,
-                                                    color = if (isExec) AmberAccent else colors.address,
+                                                    color = if (isExec) colors.annotation else colors.address,
                                                     fontFamily = FontFamily.Monospace,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold
@@ -1211,7 +1211,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 )
                                                 Text(
                                                     sec.flags,
-                                                    color = if (isExec) AmberAccent else colors.address,
+                                                    color = if (isExec) colors.annotation else colors.address,
                                                     fontFamily = FontFamily.Monospace,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold

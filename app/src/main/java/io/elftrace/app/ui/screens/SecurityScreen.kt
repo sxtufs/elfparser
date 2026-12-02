@@ -92,7 +92,7 @@ fun SecurityScreen(viewModel: ELFTraceViewModel) {
                     ) { item ->
                         val sevColor = when (item.severity.lowercase()) {
                             "high" -> RedAccent
-                            "medium" -> AmberAccent
+                            "medium" -> colors.annotation
                             else -> GreenAccent
                         }
 
