@@ -1,8 +1,8 @@
 package io.elftrace.app
 
-import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -43,19 +43,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Pin the status-bar icon style to the app's own theme. The default call
+        // reads the system night mode, so an app forced dark on a light phone
+        // got dark icons on its dark background.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ) { viewModel.isDarkMode.value }
+        )
         installDecompilerBackend()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
 
             val view = LocalView.current
             if (!view.isInEditMode) {
-                SideEffect {
-                    val window = (view.context as Activity).window
-                    val insetsController = WindowCompat.getInsetsController(window, view)
-                    insetsController.isAppearanceLightStatusBars = !isDark
-                    insetsController.isAppearanceLightNavigationBars = !isDark
-                }
+                SideEffect { syncSystemBarIcons(isDark) }
             }
 
             // Rotation keeps the portrait shell, so the system bars stay put in
@@ -132,6 +135,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // SystemUI can re-apply the system-night-mode icon style when the window
+    // regains focus, so the app's own choice is re-asserted on resume and focus.
+    override fun onResume() {
+        super.onResume()
+        syncSystemBarIcons(viewModel.isDarkMode.value)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) syncSystemBarIcons(viewModel.isDarkMode.value)
+    }
+
+    private fun syncSystemBarIcons(isDark: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
+    }
+
     /**
      * The native decompiler backend needs two directories that only the app can
      * name: the processor spec (shipped as an asset, unpacked once) and a
@@ -180,7 +201,9 @@ private fun BottomNavBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(24.dp),
         color = colors.surface,
