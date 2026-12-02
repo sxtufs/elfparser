@@ -171,20 +171,20 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
 
             if (wide) {
-                // Landscape: the actions ride beside the symbol name, so the
-                // header stays one compact row and the code gets the height.
+                // Landscape: the actions ride beside the symbol name as icon
+                // buttons, the way a desktop binary tool keeps its toolstrip
+                // compact so the code gets the height.
                 Spacer(Modifier.width(10.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val pill = Modifier.height(30.dp)
-                    ActionPill("Run", Icons.Default.PlayArrow, pill) { showEmulateDialog = true }
-                    ActionPill("Go to", Icons.Default.ArrowForward, pill) {
+                    IconAction(Icons.Default.PlayArrow, "Run function") { showEmulateDialog = true }
+                    IconAction(Icons.Default.ArrowForward, "Go to address") {
                         gotoAddressInput = ""
                         showGotoDialog = true
                     }
-                    ActionPill("Hierarchy", Icons.Default.AccountTree, pill) {
+                    IconAction(Icons.Default.AccountTree, "Call hierarchy") {
                         viewModel.loadHierarchy(currentAddr) { hierarchy ->
                             callHierarchy = hierarchy
                             showHierarchyDialog = true
@@ -221,6 +221,19 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         // Virtualized Disassembly LazyColumn with Momentum Fling & Native Text Selection
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
+            // Landscape gives the code its own card, the way the desktop tool
+            // frames the listing, so the monospace rows sit on a surface
+            // instead of on the window background.
+            Box(
+                modifier = if (wide) {
+                    Modifier
+                        .fillMaxSize()
+                        .background(colors.surface, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 flingBehavior = rememberMomentumFlingBehavior(),
@@ -310,6 +323,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1325,6 +1339,28 @@ private fun PropagationReviewDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    OutlinedButton(
+        onClick = onClick,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+        contentPadding = PaddingValues(0.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            colors.primary.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.size(width = 34.dp, height = 30.dp)
+    ) {
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(16.dp))
     }
 }
 
