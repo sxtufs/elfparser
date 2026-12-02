@@ -14,7 +14,7 @@ class DialogSizingTest {
 
     @Test
     fun `short window keeps a margin around the card`() {
-        assertEquals(288.dp, dialogMaxHeight(400.dp))
+        assertEquals(272f, dialogMaxHeight(400.dp).value, 0.01f)
     }
 
     @Test

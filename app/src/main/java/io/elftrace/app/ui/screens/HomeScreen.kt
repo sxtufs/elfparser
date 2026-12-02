@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -1054,95 +1055,115 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                                 Spacer(Modifier.height(10.dp))
                             }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp)
-                            ) {
-                                when (binaryTab) {
-                                    0 -> {
-                                        MetadataRow("SONAME", info.soname.ifEmpty { "—" })
-                                        MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
-                                        if (info.libraries.isEmpty()) {
-                                            Text(
-                                                "Statically linked — no shared dependencies.",
-                                                fontSize = 11.5.sp,
-                                                color = colors.textSecondary,
-                                                modifier = Modifier.padding(vertical = 12.dp)
-                                            )
-                                        } else {
-                                            Spacer(Modifier.height(4.dp))
-                                            info.libraries.forEach { lib ->
+                            val layoutScroll = rememberScrollState()
+                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(layoutScroll)
+                                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                                ) {
+                                    when (binaryTab) {
+                                        0 -> {
+                                            MetadataRow("SONAME", info.soname.ifEmpty { "—" })
+                                            MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
+                                            if (info.libraries.isEmpty()) {
                                                 Text(
-                                                    text = lib,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 18.sp,
-                                                    color = colors.textPrimary,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(vertical = 5.dp)
+                                                    "Statically linked — no shared dependencies.",
+                                                    fontSize = 11.5.sp,
+                                                    color = colors.textSecondary,
+                                                    modifier = Modifier.padding(vertical = 12.dp)
                                                 )
+                                            } else {
+                                                Spacer(Modifier.height(4.dp))
+                                                info.libraries.forEach { lib ->
+                                                    Text(
+                                                        text = lib,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 18.sp,
+                                                        color = colors.textPrimary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 5.dp)
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    1 -> info.segments.forEach { seg ->
-                                        val isExec = seg.flags.contains("X")
-                                        val target = when {
-                                            seg.vaddr > 0L -> seg.vaddr
-                                            isExec && info.entry > 0L -> info.entry
-                                            else -> seg.offset
+                                        1 -> info.segments.forEach { seg ->
+                                            val isExec = seg.flags.contains("X")
+                                            val target = when {
+                                                seg.vaddr > 0L -> seg.vaddr
+                                                isExec && info.entry > 0L -> info.entry
+                                                else -> seg.offset
+                                            }
+                                            LayoutRow(
+                                                name = seg.p_type,
+                                                detail = "0x${seg.vaddr.toString(16)}  ·  0x${seg.filesz.toString(16)} B",
+                                                flags = seg.flags,
+                                                isExec = isExec,
+                                                onClickLabel = if (isExec) "Open segment code" else "Open segment bytes",
+                                                onClick = if (target > 0L) {
+                                                    {
+                                                        showBinaryDialog = false
+                                                        viewModel.selectFunction(target, seg.p_type)
+                                                        viewModel.codeSubTab.value = if (isExec) 0 else 3
+                                                        viewModel.navigateTo(Screen.Code)
+                                                    }
+                                                } else null
+                                            )
+                                            Spacer(Modifier.height(4.dp))
                                         }
-                                        LayoutRow(
-                                            name = seg.p_type,
-                                            detail = "0x${seg.vaddr.toString(16)}  ·  0x${seg.filesz.toString(16)} B",
-                                            flags = seg.flags,
-                                            isExec = isExec,
-                                            onClickLabel = if (isExec) "Open segment code" else "Open segment bytes",
-                                            onClick = if (target > 0L) {
-                                                {
-                                                    showBinaryDialog = false
-                                                    viewModel.selectFunction(target, seg.p_type)
-                                                    viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                    viewModel.navigateTo(Screen.Code)
-                                                }
-                                            } else null
-                                        )
-                                        Spacer(Modifier.height(4.dp))
+                                        else -> info.sections.forEach { sec ->
+                                            val isExec = sec.flags.contains("X")
+                                            val vaddr = sec.vaddr
+                                            LayoutRow(
+                                                name = sec.name.ifEmpty { "<unnamed>" },
+                                                detail = "0x${vaddr.toString(16)}  ·  0x${sec.size.toString(16)} B",
+                                                flags = sec.flags,
+                                                isExec = isExec,
+                                                onClickLabel = "Open section",
+                                                onClick = if (vaddr > 0L) {
+                                                    {
+                                                        showBinaryDialog = false
+                                                        viewModel.selectFunction(vaddr, sec.name.ifEmpty { "section" })
+                                                        viewModel.codeSubTab.value = if (isExec) 0 else 3
+                                                        viewModel.navigateTo(Screen.Code)
+                                                    }
+                                                } else null
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                        }
                                     }
-                                    else -> info.sections.forEach { sec ->
-                                        val isExec = sec.flags.contains("X")
-                                        val vaddr = sec.vaddr
-                                        LayoutRow(
-                                            name = sec.name.ifEmpty { "<unnamed>" },
-                                            detail = "0x${vaddr.toString(16)}  ·  0x${sec.size.toString(16)} B",
-                                            flags = sec.flags,
-                                            isExec = isExec,
-                                            onClickLabel = "Open section",
-                                            onClick = if (vaddr > 0L) {
-                                                {
-                                                    showBinaryDialog = false
-                                                    viewModel.selectFunction(vaddr, sec.name.ifEmpty { "section" })
-                                                    viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                    viewModel.navigateTo(Screen.Code)
-                                                }
-                                            } else null
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                    }
+                                }
+                                if (layoutScroll.canScrollForward) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(20.dp)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color.Transparent, colors.surface)
+                                                )
+                                            )
+                                    )
                                 }
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(onClick = { showBinaryDialog = false }) {
-                                    Text("Close", color = colors.textSecondary)
+                                TextButton(
+                                    onClick = { showBinaryDialog = false },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Close", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             }
                         }

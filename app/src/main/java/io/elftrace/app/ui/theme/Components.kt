@@ -108,18 +108,18 @@ fun MetaChip(
 enum class MetaTone { Annotation, Muted, Action }
 
 /**
- * Height one dialog card may occupy: a compact share of the window (72 %,
+ * Height one dialog card may occupy: a compact share of the window (68 %,
  * never more than 520 dp). Every dialog that can grow with its content caps
  * its surface with this and lets the list scroll inside it
  * (`Modifier.weight(1f, fill = false)`), so a sheet never pushes its title or
  * action row off-screen and short content still shrink-wraps.
  */
 @Composable
-fun dialogMaxHeight(fraction: Float = 0.72f, max: Dp = 520.dp): Dp {
+fun dialogMaxHeight(fraction: Float = 0.68f, max: Dp = 520.dp): Dp {
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     return dialogMaxHeight(screenHeight, fraction, max)
 }
 
 /** Same cap measured against the space a dialog actually has (insets, keyboard). */
-fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.72f, max: Dp = 520.dp): Dp =
+fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.68f, max: Dp = 520.dp): Dp =
     minOf(windowHeight * fraction, max)
