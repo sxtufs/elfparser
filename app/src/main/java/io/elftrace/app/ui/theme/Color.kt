@@ -19,6 +19,7 @@ data class ELFTraceColors(
     val changedReg: Color,
     val changedRegBg: Color,
     val annotation: Color,
+    val annotationBg: Color,
     val isDark: Boolean
 )
 
@@ -39,6 +40,7 @@ val DarkThemeColors = ELFTraceColors(
     changedReg = Color(0xFFFF5252),
     changedRegBg = Color(0x33FF5252),
     annotation = Color(0xFFD4A72C),  // Desaturated gold — reads as a comment, not a headline
+    annotationBg = Color(0x1FD4A72C),// 12% of the same gold, a faint badge under it
     isDark = true
 )
 
@@ -58,7 +60,8 @@ val LightThemeColors = ELFTraceColors(
     register = Color(0xFFD97706),    // Warm deep amber/brown
     changedReg = Color(0xFFDC2626),  // Crimson red
     changedRegBg = Color(0xFFFFEBE9),// Soft pink-red highlight
-    annotation = Color(0xFF92702A),  // Muted bronze, readable on white
+    annotation = Color(0xFF8A5C00),  // Deep gold: warm, not the olive bronze it used to be
+    annotationBg = Color(0xFFF7EFDD),// Warm cream badge, so the chip keeps its shape on white
     isDark = false
 )
 

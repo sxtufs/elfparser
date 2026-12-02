@@ -86,7 +86,7 @@ fun MetaChip(
     }
     Surface(
         shape = RoundedCornerShape(4.dp),
-        color = fg.copy(alpha = 0.12f),
+        color = if (tone == MetaTone.Annotation) colors.annotationBg else fg.copy(alpha = 0.12f),
         modifier = modifier
     ) {
         Box(contentAlignment = Alignment.Center) {
