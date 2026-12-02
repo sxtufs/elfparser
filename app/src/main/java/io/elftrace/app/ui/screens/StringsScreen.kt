@@ -102,6 +102,31 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 label = { Text("Unreferenced", fontSize = 11.sp) }
             )
         }
+
+        if (wide) {
+            // The rail is mostly empty under the chips, so it carries the
+            // counts and the reference split instead of blank space.
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "${filtered.size} of ${stringsList.size}",
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "strings shown",
+                color = colors.textSecondary,
+                fontSize = 10.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "${xrefFor.size} referenced",
+                color = colors.textSecondary,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
         }
     }
 
@@ -170,8 +195,15 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 .background(colors.bg)
                 .padding(8.dp)
         ) {
-            filters(Modifier.width(260.dp).fillMaxHeight())
-            Spacer(Modifier.width(12.dp))
+            filters(Modifier.width(248.dp).fillMaxHeight())
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colors.border)
+            )
+            Spacer(Modifier.width(10.dp))
             list(Modifier.weight(1f))
         }
     } else {

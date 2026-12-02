@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -167,51 +168,47 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 
+            if (wide) {
+                // Landscape: the actions ride beside the symbol name, so the
+                // header stays one compact row and the code gets the height.
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val pill = Modifier.height(30.dp)
+                    ActionPill("Run", Icons.Default.PlayArrow, pill) { showEmulateDialog = true }
+                    ActionPill("Go to", Icons.Default.ArrowForward, pill) {
+                        gotoAddressInput = ""
+                        showGotoDialog = true
+                    }
+                    ActionPill("Hierarchy", Icons.Default.AccountTree, pill) {
+                        viewModel.loadHierarchy(currentAddr) { hierarchy ->
+                            callHierarchy = hierarchy
+                            showHierarchyDialog = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!wide) {
             Spacer(Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
-                    onClick = { showEmulateDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Run", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
+                ActionPill("Go to", Icons.Default.ArrowForward, Modifier.weight(1f)) {
+                    gotoAddressInput = ""
+                    showGotoDialog = true
                 }
-
-                OutlinedButton(
-                    onClick = {
-                        gotoAddressInput = ""
-                        showGotoDialog = true
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Go to", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        viewModel.loadHierarchy(currentAddr) { hierarchy ->
-                            callHierarchy = hierarchy
-                            showHierarchyDialog = true
-                        }
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Hierarchy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                ActionPill("Hierarchy", Icons.Default.AccountTree, Modifier.weight(1f)) {
+                    viewModel.loadHierarchy(currentAddr) { hierarchy ->
+                        callHierarchy = hierarchy
+                        showHierarchyDialog = true
+                    }
                 }
             }
         }
@@ -1309,5 +1306,25 @@ private fun PropagationReviewDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ActionPill(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    OutlinedButton(
+        onClick = onClick,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        modifier = modifier
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -230,15 +231,41 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                 Column(modifier = Modifier.weight(0.38f).fillMaxHeight()) {
                     picker()
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp)
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(colors.border)
+                )
                 Column(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
                     if (selected == null) {
-                        Text(
-                            "Pick a function to run it.",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
+                        // Landscape keeps the picker and the panel side by side,
+                        // so the empty panel gets a deliberate placeholder
+                        // instead of one sentence floating in a blank pane.
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = colors.primary.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "No function selected",
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "Pick a function on the left to run it.",
+                                    color = colors.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     } else {
                         detail()
                     }
