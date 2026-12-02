@@ -284,17 +284,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             softWrap = false
                         )
                         Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Native binary analysis",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
-                            color = colors.textSecondary,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        // Landscape drops the strapline: the banner sits beside
+                        // the list now, so the width goes to the wordmark.
+                        if (!windowLayout.twoPane) {
+                            Text(
+                                text = "Native binary analysis",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                color = colors.textSecondary,
+                                letterSpacing = 0.4.sp,
+                                    maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {

@@ -280,10 +280,13 @@ private fun AppNavigationRail(
     colors: ELFTraceColors,
     insets: PaddingValues
 ) {
+    // Wide enough for an 84dp column of tiles *plus* the cutout inset, instead
+    // of squeezing the tiles into what is left of a fixed width.
+    val startInset = insets.calculateStartPadding(LocalLayoutDirection.current)
     Row(
         modifier = Modifier
             .fillMaxHeight()
-            .width(80.dp)
+            .width(84.dp + startInset)
             // The rail paints its own full-height strip, so a camera cutout or
             // a revealed status bar leaves a surface band, never a bg gap; the
             // safe insets move the items inside it instead.
@@ -328,34 +331,34 @@ private fun AppNavigationRail(
                 val selected = currentScreen == destination.screen
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 9.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .width(64.dp)
+                        .height(72.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
                             if (selected) colors.primary.copy(alpha = 0.16f)
                             else Color.Transparent
                         )
-                        .clickable { onNavigate(destination.screen) }
-                        .padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .clickable { onNavigate(destination.screen) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         destination.icon,
                         contentDescription = destination.label,
                         tint = if (selected) colors.primary else colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(26.dp)
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         destination.label,
                         color = if (selected) colors.primary else colors.textSecondary,
-                        fontSize = 9.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(12.dp))
             }
             Spacer(Modifier.weight(1f))
         }
