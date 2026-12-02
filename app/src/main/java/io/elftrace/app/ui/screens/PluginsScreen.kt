@@ -84,29 +84,53 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Plugins & Recipes", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    Eyebrow("PLUGINS & RECIPES")
+                    Spacer(Modifier.height(3.dp))
                     val totalFindings = plugins.sumOf { it.lastReport?.total_findings ?: 0 }
-                    Text(
-                        text = "${plural(plugins.size, "plugin")} • ${plural(totalFindings, "finding")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showEditor = true }) {
-                        Icon(Icons.Default.Code, contentDescription = "Rhai Editor", tint = AmberAccent)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MetaChip(plural(plugins.size, "plugin").uppercase(), tone = MetaTone.Muted)
+                        Spacer(Modifier.width(5.dp))
+                        MetaChip(
+                            plural(totalFindings, "finding").uppercase(),
+                            tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
+                        )
                     }
-                    IconButton(onClick = { showAddDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Quick Rule", tint = colors.primary)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    OutlinedButton(
+                        onClick = { showEditor = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { showAddDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(
                         enabled = bridge != null && !isRunning,
-                        onClick = { viewModel.runAllEnabledPlugins() }
+                        onClick = { viewModel.runAllEnabledPlugins() },
+                        modifier = Modifier.size(40.dp)
                     ) {
                         if (isRunning) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
                         } else {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "Run All", tint = colors.primary)
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = "Run All",
+                                tint = if (bridge != null) colors.primary else colors.textSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
@@ -124,17 +148,19 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = "${loadErrors.size} built-in plugin(s) failed to load",
+                        text = "${loadErrors.size} built-in plugin${if (loadErrors.size == 1) "" else "s"} failed to load",
                         color = RedAccent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Spacer(Modifier.height(3.dp))
                     loadErrors.forEach { err ->
                         Text(
-                            text = "• $err",
+                            text = err,
                             color = colors.textSecondary,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(vertical = 1.dp)
                         )
                     }
                 }
@@ -291,7 +317,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         }) {
-                            Text("Patch all", color = AmberAccent, fontWeight = FontWeight.SemiBold)
+                            Text("Patch all", color = colors.primary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -458,48 +484,28 @@ private fun PluginCard(
                             letterSpacing = 0.1.sp
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (!plugin.manifest.script.isNullOrBlank()) {
-                            Text(
-                                text = "RHAI",
-                                color = AmberAccent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            MetaChip("RHAI", tone = MetaTone.Action)
                         }
                         if (!plugin.isBuiltIn) {
-                            Text(
-                                text = "CUSTOM",
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
-                            )
+                            MetaChip("CUSTOM", tone = MetaTone.Muted)
                         }
                         if (plugin.manifest.rules.isNotEmpty()) {
-                            Text(
-                                text = plural(plugin.manifest.rules.size, "rule"),
-                                color = colors.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
                         }
                         if (report != null) {
-                            val countColor = if (report.total_findings > 0) AmberAccent else GreenAccent
-                            Text(
-                                text = if (report.error != null) "Error" else plural(report.total_findings, "match"),
-                                color = if (report.error != null) RedAccent else countColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (report.truncated) {
-                                Text(
-                                    text = "capped",
-                                    color = AmberAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium
+                            if (report.error != null) {
+                                MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
+                            } else {
+                                MetaChip(
+                                    plural(report.total_findings, "match").uppercase(),
+                                    tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
                                 )
+                            }
+                            if (report.truncated) {
+                                MetaChip("CAPPED")
                             }
                         }
                     }
@@ -675,7 +681,10 @@ private fun PluginFindingRow(
                     }
                     Button(
                         onClick = onPatch,
-                        colors = ButtonDefaults.buttonColors(containerColor = AmberAccent),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = Color.White
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.height(30.dp)
                     ) {
@@ -847,9 +856,9 @@ private fun RhaiEditorDialog(
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.Transparent,
-                            contentColor = AmberAccent
+                            contentColor = colors.primary
                         ),
-                        border = BorderStroke(1.dp, AmberAccent),
+                        border = BorderStroke(1.dp, colors.primary),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text("Save & Run", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

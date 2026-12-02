@@ -9,16 +9,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,6 +32,7 @@ import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.rememberWindowLayout
+import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -74,35 +79,65 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
         // it in landscape, where it would otherwise cost the panel its height.
         val picker: @Composable () -> Unit = {
             Column(modifier = Modifier.fillMaxHeight()) {
-            OutlinedTextField(
-                value = filter,
-                onValueChange = { filter = it },
-                label = { Text("Filter Function or Address") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.primary) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.border,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary,
-                    focusedLabelColor = colors.primary,
-                    unfocusedLabelColor = colors.textSecondary,
-                    cursorColor = colors.primary
-                )
-            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.card,
+                border = BorderStroke(1.dp, if (filter.isNotEmpty()) colors.primary.copy(alpha = 0.5f) else colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp).height(40.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    BasicTextField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (filter.isEmpty()) {
+                                Text(
+                                    "Filter function or address",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                    if (filter.isNotEmpty()) {
+                        IconButton(onClick = { filter = "" }, modifier = Modifier.size(24.dp)) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear filter",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${functions.size} functions",
-                    color = colors.textSecondary,
-                    fontSize = 11.sp
-                )
+                Eyebrow("${functions.size} FUNCTIONS")
                 Spacer(Modifier.weight(1f))
                 OutlinedButton(
                     onClick = {
@@ -120,13 +155,14 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     },
                     enabled = info != null && !recovering,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.height(30.dp)
                 ) {
                     Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
 
             when {
                 info == null -> Text(
@@ -151,28 +187,37 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         key = { it.value },
                         contentType = { "function" }
                     ) { fn ->
+                        val isSelected = selected?.value == fn.value
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = colors.card),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, colors.border),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) colors.primary.copy(alpha = 0.12f) else colors.card
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) colors.primary.copy(alpha = 0.55f) else colors.border
+                            ),
                             modifier = Modifier.fillMaxWidth().clickable { selected = fn }
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = fn.displayName,
-                                    color = colors.textPrimary,
+                                    color = if (isSelected) colors.primary else colors.textPrimary,
+                                    fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(Modifier.height(1.dp))
                                 Text(
                                     text = "0x${"%08X".format(fn.value)}" +
-                                        if (fn.size > 0) " · ${fn.size} bytes" else "",
-                                    color = colors.address,
+                                        if (fn.size > 0) "  ·  ${fn.size} bytes" else "",
+                                    color = colors.textSecondary,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp
                                 )
@@ -199,15 +244,25 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = target.displayName,
-                    color = colors.textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = target.displayName,
+                        color = colors.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "0x${"%08X".format(target.value)}",
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
             }
             Column(
                 modifier = Modifier

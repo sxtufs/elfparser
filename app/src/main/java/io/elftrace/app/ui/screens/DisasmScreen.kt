@@ -14,12 +14,14 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CallMade
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -140,17 +142,18 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = shortTitle,
-                        color = colors.primary,
-                        fontSize = 13.sp,
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(1.dp))
                     Text(
-                        text = "VMA: 0x${"%08X".format(currentAddr)}",
-                        color = colors.textSecondary,
-                        fontSize = 10.sp,
+                        text = "0x${"%08X".format(currentAddr)}",
+                        color = colors.address,
+                        fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1
                     )
@@ -162,7 +165,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Icon(
                         Icons.Default.Star,
                         contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                        tint = if (isBookmarked) Color(0xFFFFB300) else colors.textSecondary,
+                        tint = if (isBookmarked) colors.annotation else colors.textSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -227,11 +230,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     key = { it.address },
                     contentType = { "instruction" }
                 ) { ins ->
+                    val isCurrent = selectedInsn?.address == ins.address
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
                             .clickable { selectedInsn = ins }
-                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -316,6 +322,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 containerColor = colors.surface,
                 tonalElevation = 0.dp,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                // On a wide window the default 640dp sheet floats in the middle
+                // of the scrim; let it grow so the groups get breathing room.
+                sheetMaxWidth = if (wide) 880.dp else BottomSheetDefaults.SheetMaxWidth,
                 dragHandle = null
             ) {
                 Box(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
@@ -325,32 +334,65 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp)
                         .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
                 ) {
-                    Text(
-                        text = "Instruction Analysis",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold
+                    // Grabber: the sheet has no title bar, so this is the only
+                    // affordance that says "drag me down".
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(32.dp)
+                            .height(3.dp)
+                            .background(colors.border, RoundedCornerShape(2.dp))
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "0x${"%08X".format(ins.address)}: ${ins.mnemonic} ${ins.op_str}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        color = colors.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Eyebrow("INSTRUCTION")
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "0x${"%08X".format(ins.address)}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                color = colors.address,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = "${ins.mnemonic} ${ins.op_str}".trim(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { selectedInsn = null },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     if (!ins.comment.isNullOrEmpty()) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = ins.comment,
                             color = colors.annotation,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
                     SectionLabel("PATCH", colors)
                     Spacer(Modifier.height(6.dp))
 
@@ -375,7 +417,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(8.dp),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
                                 modifier = Modifier.weight(1f).height(34.dp)
                             ) {
@@ -401,7 +443,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f).height(42.dp)
                             ) {
                                 Text("Jump", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -419,7 +461,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Find XREFs", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -444,7 +486,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Assemble", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -458,7 +500,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Propagate", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -479,7 +521,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Rename", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -496,7 +538,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Frida Hook", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -522,15 +564,21 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             },
                             enabled = undoDepth > 0,
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.card,
+                                contentColor = RedAccent
+                            ),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (undoDepth > 0) RedAccent.copy(alpha = 0.45f) else colors.border
+                            ),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text(
                                 if (undoDepth > 0) "Undo $undoDepth" else "Undo",
-                                color = if (undoDepth > 0) colors.primary else colors.textSecondary,
-                                fontWeight = FontWeight.Bold,
+                                color = if (undoDepth > 0) RedAccent else colors.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 softWrap = false
@@ -551,7 +599,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             },
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
                             Text("Export .so", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -613,7 +661,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(50)
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Jump", color = Color.White, fontWeight = FontWeight.Bold)
                             }
@@ -743,7 +791,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(colors.card, RoundedCornerShape(50))
+                                .background(colors.card, RoundedCornerShape(8.dp))
                                 .padding(2.dp)
                         ) {
                             val callersCount = callHierarchy.callers.size
@@ -754,7 +802,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     .weight(1f)
                                     .background(
                                         if (selectedTab == 0) colors.primary else Color.Transparent,
-                                        RoundedCornerShape(50)
+                                        RoundedCornerShape(8.dp)
                                     )
                                     .clickable { selectedTab = 0 }
                                     .padding(vertical = 6.dp),
@@ -773,7 +821,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     .weight(1f)
                                     .background(
                                         if (selectedTab == 1) colors.primary else Color.Transparent,
-                                        RoundedCornerShape(50)
+                                        RoundedCornerShape(8.dp)
                                     )
                                     .clickable { selectedTab = 1 }
                                     .padding(vertical = 6.dp),
@@ -927,7 +975,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     showFridaDialog = false
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(50)
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Copy Script", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
@@ -985,7 +1033,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(50)
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Save", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
@@ -1089,7 +1137,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     showAssembleDialog = false
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(50)
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Patch", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
@@ -1320,11 +1368,22 @@ private fun ActionPill(
     OutlinedButton(
         onClick = onClick,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            colors.primary.copy(alpha = 0.35f)
+        ),
         modifier = modifier
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(3.dp))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.2.sp,
+            maxLines = 1
+        )
     }
 }

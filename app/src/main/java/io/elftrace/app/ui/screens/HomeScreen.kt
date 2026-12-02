@@ -264,31 +264,39 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = "ELFTrace",
-                            fontSize = 17.sp,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Native binary analysis",
-                            fontSize = 10.5.sp,
-                            color = colors.textSecondary,
-                            lineHeight = 12.sp
-                        )
+                        Eyebrow("ELF TRACE", color = colors.primary.copy(alpha = 0.9f))
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "Native binary workbench",
+                                fontSize = 15.sp,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "ELF · ARM · X86",
+                                fontSize = 9.5.sp,
+                                color = colors.textSecondary,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {
                             mcpRunning = McpServer.isRunning()
                             showSettingsMenu = true
-                        }) {
+                        }, modifier = Modifier.size(38.dp)) {
                             Icon(
                                 Icons.Default.Settings,
                                 contentDescription = "Settings",
-                                tint = colors.textSecondary
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(Modifier.width(4.dp))
@@ -308,13 +316,15 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Text(
                                 text = "Apps",
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -326,10 +336,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 containerColor = colors.primary,
                                 contentColor = Color.White
                             ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(36.dp)
                         ) {
-                            Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Open",
@@ -370,13 +381,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Text(
-                        text = "Recent",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textSecondary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    Eyebrow("RECENT")
                     // One scrollable line of chips instead of a full row per
                     // session: the card keeps a fixed height no matter how
                     // many recents are stored (capped at 10 in WorkspaceStore).
@@ -502,40 +508,50 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.primary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                        )
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Eyebrow("LOADED BINARY")
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = currentFileName.ifEmpty { "ELF Header Metadata" },
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = { showHeadersDialog = true },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                modifier = Modifier.height(28.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Headers", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Headers", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                             OutlinedButton(
                                 onClick = { il2cppPicker.launch(arrayOf("application/json", "*/*")) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                modifier = Modifier.height(28.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Il2Cpp JSON", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Il2Cpp JSON", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                             OutlinedButton(
                                 onClick = { showBookmarksDialog = true },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                modifier = Modifier.height(28.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Text("Bookmarks", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Bookmarks", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+
+                    Spacer(Modifier.height(12.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.border))
+                    Spacer(Modifier.height(10.dp))
 
                     val archName = when (info.e_machine) {
                         183 -> "AArch64 (ARM64)"
@@ -546,13 +562,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         else -> "Machine ${info.e_machine}"
                     }
 
-                    Text("Architecture:  $archName (64-bit: ${info.is_64})", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.textPrimary)
-                    Text("Entrypoint:    0x${"%08X".format(info.entry)}", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.address)
+                    MetadataRow("ARCHITECTURE", "$archName  ·  ${if (info.is_64) "64-bit" else "32-bit"}")
+                    MetadataRow("ENTRYPOINT", "0x${"%08X".format(info.entry)}")
                     if (info.libraries.isNotEmpty()) {
-                        Text("Dependencies:  ${info.libraries.joinToString(", ")}", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.hexBytes)
+                        MetadataRow(
+                            "DEPENDENCIES",
+                            info.libraries.joinToString(", "),
+                            "${info.libraries.size} libraries"
+                        )
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedButton(
                         onClick = {
                             viewModel.recoverFunctions { res ->
@@ -567,12 +587,20 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.fillMaxWidth().height(30.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(40.dp)
                     ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "Recover Functions",
-                            fontSize = 10.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -590,13 +618,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf("all" to "All", "funcs" to "Functions", "jni" to "JNI").forEach { (key, label) ->
-                    FilterChip(
+                    ChoiceChip(
+                        label = label,
                         selected = symFilter == key,
-                        onClick = { symFilter = key },
-                        label = { Text(label, fontSize = 11.sp) }
+                        onClick = { symFilter = key }
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                Eyebrow(
+                    text = "${info.syms.size} SYMBOLS",
+                    modifier = Modifier.padding(end = 4.dp)
+                )
                 IconButton(onClick = {
                     showSearch = !showSearch
                     if (!showSearch) searchQuery = ""
@@ -605,7 +637,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         if (showSearch) Icons.Default.Close else Icons.Default.Search,
                         contentDescription = if (showSearch) "Close Search" else "Search",
                         tint = colors.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -697,27 +729,37 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = sym.displayName,
                                     color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "0x${"%08X".format(sym.value)} (${sym.size} B)",
-                                    color = colors.address,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "0x${"%08X".format(sym.value)}  ·  ${sym.size} B",
+                                    color = colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp
                                 )
                             }
                             if (info.e_machine == 40 && sym.thumb) {
-                                Text("THUMB", color = AmberAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                MetaChip("THUMB")
                             }
+                            Icon(
+                                Icons.Default.ArrowForward,
+                                contentDescription = null,
+                                tint = colors.textSecondary.copy(alpha = 0.5f),
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                     }
                 }
@@ -1063,6 +1105,46 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             )
         }
     }
+    }
+}
+
+/**
+ * One label/value line of binary metadata: fixed-width label column so the
+ * values line up down the card instead of drifting with label length.
+ */
+@Composable
+private fun MetadataRow(
+    label: String,
+    value: String,
+    trailing: String? = null
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            color = colors.textSecondary,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp,
+            modifier = Modifier.width(96.dp).padding(top = 1.dp)
+        )
+        Text(
+            text = value,
+            color = colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            MetaChip(trailing, tone = MetaTone.Muted)
+        }
     }
 }
 
