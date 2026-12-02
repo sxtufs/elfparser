@@ -73,7 +73,7 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp,
                     modifier = Modifier
-                        .background(colors.border.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
+                        .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }

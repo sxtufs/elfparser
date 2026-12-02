@@ -315,15 +315,17 @@ impl Emulation {
             ArchKind::X86_32 => "the first stack slot",
         };
         let past = if fault.address == 0 {
-            String::new()
+            format!("the {} at 0 hit a null this/self ({})", fault.access, this)
         } else {
-            format!(", {:#x} past it", fault.address)
+            format!(
+                "the {} at {:#x} went past a null this/self ({})",
+                fault.access, fault.address, this
+            )
         };
         Some(format!(
-            "the {} at {:#x} is a null pointer: no arguments were given, so this/self ({}) is 0{}. \
+            "{past}: no arguments were given, so the pointer is 0. \
              C++ methods need the object as the first argument and a free function that takes a \
-             struct or a buffer needs one too; a pointer from a live process is the only way past this",
-            fault.access, fault.address, this, past
+             struct or a buffer needs one too; a pointer from a live process is the only way past this"
         ))
     }
 }
