@@ -60,8 +60,8 @@ val LightThemeColors = ELFTraceColors(
     register = Color(0xFFD97706),    // Warm deep amber/brown
     changedReg = Color(0xFFDC2626),  // Crimson red
     changedRegBg = Color(0xFFFFEBE9),// Soft pink-red highlight
-    annotation = Color(0xFF8A5C00),  // Deep gold: warm, not the olive bronze it used to be
-    annotationBg = Color(0xFFF7EFDD),// Warm cream badge, so the chip keeps its shape on white
+    annotation = Color(0xFF9C5C05),  // Warm amber, the day-mode sibling of dark's #D4A72C (5.4:1 on card)
+    annotationBg = Color(0xFFFCF3E2),// Amber-tinted badge, so the chip keeps its shape and its warmth
     isDark = false
 )
 
