@@ -19,17 +19,17 @@ data class WindowLayout(
     val isLandscape: Boolean
 ) {
     /**
-     * Landscape runs immersive: the system bars hide, because 48dp of chrome is
-     * a large share of a ~320dp tall window and carries nothing the
-     * disassembler needs.
+     * Rotation keeps the portrait shell: no immersive bars, no rail, no
+     * side-by-side panes. A landscape window shows the same column, scrolled,
+     * which is what a turned phone is expected to look like.
      */
-    val immersive: Boolean get() = isLandscape
+    val immersive: Boolean get() = false
 
     /** Navigation rail instead of the bottom bar. */
-    val useRail: Boolean get() = isLandscape && widthDp >= RAIL_MIN_WIDTH_DP
+    val useRail: Boolean get() = false
 
     /** Side-by-side panes instead of one stacked column. */
-    val twoPane: Boolean get() = isLandscape && widthDp >= TWO_PANE_MIN_WIDTH_DP
+    val twoPane: Boolean get() = false
 
     companion object {
         const val RAIL_MIN_WIDTH_DP = 600

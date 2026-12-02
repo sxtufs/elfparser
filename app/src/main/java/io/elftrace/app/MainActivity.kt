@@ -60,24 +60,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Landscape is short: hiding the status and navigation bars hands
-            // ~48dp back to the code. Swiping from an edge still reveals them,
-            // and portrait keeps the normal system chrome.
-            if (!view.isInEditMode) {
-                DisposableEffect(layout.immersive) {
-                    val window = (view.context as Activity).window
-                    val controller = WindowCompat.getInsetsController(window, view)
-                    controller.systemBarsBehavior =
-                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    if (layout.immersive) {
-                        controller.hide(WindowInsetsCompat.Type.systemBars())
-                    } else {
-                        controller.show(WindowInsetsCompat.Type.systemBars())
-                    }
-                    onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
-                }
-            }
-
+            // Rotation keeps the portrait shell, so the system bars stay put in
+            // either orientation.
             ELFTraceTheme(darkTheme = isDark) {
                 val colors = LocalELFTraceColors.current
                 val currentScreen by viewModel.currentScreen.collectAsState()
@@ -91,13 +75,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = colors.bg,
-                    // Immersive landscape still has to dodge a camera cutout,
-                    // which safeDrawing carries once the bars are hidden.
-                    contentWindowInsets = if (layout.immersive) {
-                        WindowInsets.safeDrawing
-                    } else {
-                        ScaffoldDefaults.contentWindowInsets
-                    },
+                    contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
                     bottomBar = {
                         if (!layout.useRail) {
                             BottomNavBar(

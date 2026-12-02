@@ -19,12 +19,12 @@ class WindowLayoutTest {
     }
 
     @Test
-    fun wideLandscapePhoneGetsRailPanesAndImmersive() {
+    fun wideLandscapePhoneKeepsThePortraitShell() {
         val layout = windowLayout(widthDp = 851, heightDp = 393)
         assertTrue(layout.isLandscape)
-        assertTrue(layout.useRail)
-        assertTrue(layout.twoPane)
-        assertTrue(layout.immersive)
+        assertFalse(layout.useRail)
+        assertFalse(layout.twoPane)
+        assertFalse(layout.immersive)
     }
 
     @Test
@@ -33,14 +33,14 @@ class WindowLayoutTest {
         assertTrue(layout.isLandscape)
         assertFalse(layout.useRail)
         assertFalse(layout.twoPane)
-        // Immersive follows orientation, not width: height is what is scarce.
-        assertTrue(layout.immersive)
+        // Rotation no longer changes the chrome: bars stay, as in portrait.
+        assertFalse(layout.immersive)
     }
 
     @Test
-    fun mediumLandscapeGetsTheRailButKeepsOneColumn() {
+    fun mediumLandscapeKeepsTheBottomBar() {
         val layout = windowLayout(widthDp = 650, heightDp = 360)
-        assertTrue(layout.useRail)
+        assertFalse(layout.useRail)
         assertFalse(layout.twoPane)
     }
 
