@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
@@ -30,6 +32,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -491,9 +494,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
         if (elfInfo != null) {
             val info = elfInfo!!
-            // Dependencies can be a dozen sonames; collapsed to two lines so the
-            // symbol list below keeps most of the screen.
-            var depsExpanded by remember(currentFileName) { mutableStateOf(false) }
+            // Dependencies and header facts are two sub-rows of the card; the
+            // dependency row is the default and lists every soname at once, so
+            // nothing has to be expanded to be read.
+            var binaryTab by remember(currentFileName) { mutableStateOf(0) }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -521,14 +525,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { showHeadersDialog = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("Headers", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
                             OutlinedButton(
                                 onClick = { il2cppPicker.launch(arrayOf("application/json", "*/*")) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
@@ -563,13 +559,96 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                     MetadataRow("ARCHITECTURE", "$archName  ·  ${if (info.is_64) "64-bit" else "32-bit"}")
                     MetadataRow("ENTRYPOINT", "0x${"%08X".format(info.entry)}")
-                    if (info.libraries.isNotEmpty()) {
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Two sub-rows: what the image links against, and its own
+                    // header facts. Dependencies is the default and prints every
+                    // soname — no expand tap, nothing clipped under the button.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.card,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(2.dp).selectableGroup(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BinaryTab(
+                                    label = "Dependencies",
+                                    count = info.libraries.size.takeIf { it > 0 },
+                                    selected = binaryTab == 0,
+                                    onClick = { binaryTab = 0 }
+                                )
+                                BinaryTab(
+                                    label = "Headers",
+                                    count = null,
+                                    selected = binaryTab == 1,
+                                    onClick = { binaryTab = 1 }
+                                )
+                            }
+                        }
+                        if (binaryTab == 1) {
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "Segments & sections  ›",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Open segments and sections"
+                                    ) { showHeadersDialog = true }
+                                    .heightIn(min = 40.dp)
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    if (binaryTab == 0) {
+                        if (info.libraries.isEmpty()) {
+                            Text(
+                                "Statically linked — no shared dependencies.",
+                                fontSize = 11.sp,
+                                color = colors.textSecondary
+                            )
+                        } else {
+                            // Two mono columns keep a dozen sonames scannable
+                            // without spending a full line on each.
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                info.libraries.chunked(2).forEach { pair ->
+                                    Row(Modifier.fillMaxWidth()) {
+                                        pair.forEach { lib ->
+                                            Text(
+                                                text = lib,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                            )
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        MetadataRow("SONAME", info.soname.ifEmpty { "—" })
+                        MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
                         MetadataRow(
-                            "DEPENDENCIES",
-                            info.libraries.joinToString(", "),
-                            "${info.libraries.size} libraries",
-                            maxLines = if (depsExpanded) Int.MAX_VALUE else 1,
-                            onClick = { depsExpanded = !depsExpanded }
+                            "LAYOUT",
+                            "${info.segments.size} segments  ·  ${info.sections.size} sections"
                         )
                     }
 
@@ -1156,6 +1235,57 @@ private fun MetadataRow(
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             MetaChip(trailing, tone = MetaTone.Muted)
+        }
+    }
+}
+
+/**
+ * One segment of the file card's sub-row switch. Selection reads three ways —
+ * a teal 1.5 dp stroke (3:1 against the card), a tinted fill and a heavier
+ * weight — so it never leans on colour alone, and TalkBack hears it as a
+ * selected tab. The label stays `textPrimary`: teal at 11 sp on a light tint is
+ * only ~3.3:1, below the 4.5:1 small-text floor.
+ */
+@Composable
+private fun BinaryTab(
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, colors.primary, RoundedCornerShape(6.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1
+        )
+        if (count != null) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = count.toString(),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = colors.textSecondary,
+                maxLines = 1
+            )
         }
     }
 }
