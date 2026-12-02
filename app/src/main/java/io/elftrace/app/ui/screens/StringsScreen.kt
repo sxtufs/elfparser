@@ -20,11 +20,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.StringItem
 import io.elftrace.app.core.models.XRefItem
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StringsScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
@@ -54,12 +55,12 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
+    val wide = rememberWindowLayout().twoPane
+
+    // The search field and the filters are one block: full width above the
+    // list in portrait, a 260dp rail in landscape so the list keeps the height.
+    val filters: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier = modifier) {
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
@@ -80,9 +81,10 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(6.dp))
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
                 selected = refFilter == "all",
@@ -100,11 +102,12 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 label = { Text("Unreferenced", fontSize = 11.sp) }
             )
         }
+        }
+    }
 
-        Spacer(Modifier.height(4.dp))
-
+    val list: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize(),
             flingBehavior = rememberMomentumFlingBehavior(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -158,8 +161,33 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 }
             }
         }
+    }
 
-        // XREF Dialog when tapping a string
+    if (wide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.bg)
+                .padding(8.dp)
+        ) {
+            filters(Modifier.width(260.dp).fillMaxHeight())
+            Spacer(Modifier.width(12.dp))
+            list(Modifier.weight(1f))
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.bg)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            filters(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(4.dp))
+            list(Modifier.fillMaxWidth())
+        }
+    }
+
+    // XREF Dialog when tapping a string
         if (selectedString != null) {
             val str = selectedString!!
             val count = xrefsList.size
@@ -217,6 +245,5 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
-        }
-    }
+}
 }

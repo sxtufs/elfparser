@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.ui.components.EmulationPanel
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -60,14 +61,18 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
+    val wide = rememberWindowLayout().twoPane
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        val target = selected
-        if (target == null) {
+        // One list of functions: shown above the panel in portrait and beside
+        // it in landscape, where it would otherwise cost the panel its height.
+        val picker: @Composable () -> Unit = {
+            Column(modifier = Modifier.fillMaxHeight()) {
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
@@ -175,7 +180,12 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
-        } else {
+            }
+        }
+
+        val detail: @Composable () -> Unit = {
+            val target = selected
+            if (target != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -212,6 +222,30 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     emulate = viewModel::emulateFunction
                 )
             }
+            }
+        }
+
+        if (wide) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.weight(0.38f).fillMaxHeight()) {
+                    picker()
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
+                    if (selected == null) {
+                        Text(
+                            "Pick a function to run it.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    } else {
+                        detail()
+                    }
+                }
+            }
+        } else {
+            if (selected == null) picker() else detail()
         }
     }
 }

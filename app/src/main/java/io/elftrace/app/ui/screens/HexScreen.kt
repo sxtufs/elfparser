@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -55,11 +56,14 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
     val coroutineScope = rememberCoroutineScope()
     var dialogMode by remember { mutableStateOf("goto") } // "goto" or "search"
 
-    // Break raw bytes into 8-byte rows (perfect fit for mobile screens & ARM64 4-byte alignment)
-    val rows = remember(hexBytes, startAddress) {
+    // Break raw bytes into rows: 8 bytes in portrait, 16 in a landscape window
+    // where the width is there and every visible row is worth two.
+    val wide = rememberWindowLayout().twoPane
+    val bytesPerRow = if (wide) 16 else 8
+    val rows = remember(hexBytes, startAddress, bytesPerRow) {
         val list = mutableListOf<HexRow>()
-        for (i in hexBytes.indices step 8) {
-            val chunkLen = minOf(8, hexBytes.size - i)
+        for (i in hexBytes.indices step bytesPerRow) {
+            val chunkLen = minOf(bytesPerRow, hexBytes.size - i)
             val chunk = hexBytes.sliceArray(i until i + chunkLen)
             val rowAddr = startAddress + i
             list.add(HexRow(address = rowAddr, bytes = chunk))
@@ -201,11 +205,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         key = { _, row -> row.address },
                         contentType = { _, _ -> "hex_row" }
                     ) { _, row ->
-                        val part1 = row.bytes.take(4).joinToString(" ") { "%02X".format(it) }
-                        val part2 = if (row.bytes.size > 4) {
-                            row.bytes.drop(4).joinToString(" ") { "%02X".format(it) }
-                        } else ""
-                        val hexFormatted = "$part1  $part2"
+                        val hexFormatted = row.bytes.toList()
+                            .chunked(4)
+                            .joinToString("  ") { group ->
+                                group.joinToString(" ") { "%02X".format(it) }
+                            }
 
                         val ascii = row.bytes.map { b ->
                             val c = (b.toInt() and 0xFF).toChar()
@@ -223,6 +227,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     selectedRow = if (isSelected) null else row
                                 }
                                 .padding(vertical = 2.dp, horizontal = 2.dp),
+                            wide = wide,
                             addressContent = {
                                 Text(
                                     text = "%08X".format(row.address),
@@ -591,7 +596,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                             }
                                         }
                                         if (matchIdx >= 0) {
-                                            val rowIdx = matchIdx / 8
+                                            val rowIdx = matchIdx / bytesPerRow
                                             if (rowIdx in rows.indices) {
                                                 selectedRow = rows[rowIdx]
                                                 coroutineScope.launch {
@@ -652,6 +657,7 @@ private fun evalHexExpr(input: String): Long? {
 @Composable
 private fun HexRowLayout(
     modifier: Modifier = Modifier,
+    wide: Boolean = false,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
@@ -663,7 +669,7 @@ private fun HexRowLayout(
     ) {
         // Address / offset column.
         Box(
-            modifier = Modifier.weight(0.24f),
+            modifier = Modifier.weight(if (wide) 0.17f else 0.24f),
             contentAlignment = Alignment.CenterStart
         ) {
             addressContent()
@@ -671,7 +677,7 @@ private fun HexRowLayout(
 
         // Hex column.
         Box(
-            modifier = Modifier.weight(0.52f),
+            modifier = Modifier.weight(if (wide) 0.64f else 0.52f),
             contentAlignment = Alignment.Center
         ) {
             hexContent()
@@ -679,7 +685,7 @@ private fun HexRowLayout(
 
         // ASCII column.
         Box(
-            modifier = Modifier.weight(0.24f),
+            modifier = Modifier.weight(if (wide) 0.19f else 0.24f),
             contentAlignment = Alignment.CenterEnd
         ) {
             asciiContent()

@@ -28,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +39,7 @@ import io.elftrace.app.core.models.PatchPropagationReport
 import io.elftrace.app.core.models.PropagatedPatch
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.components.EmulationPanel
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -46,6 +48,7 @@ import io.elftrace.app.viewmodel.ELFTraceViewModel
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
+    val wide = rememberWindowLayout().twoPane
     val instructions by viewModel.instructions.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
@@ -266,12 +269,31 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             text = ins.op_str,
                             color = colors.operands,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            modifier = if (wide) Modifier.weight(1f) else Modifier
                         )
+
+                        // Wide windows have room for the annotation on the same
+                        // line, so every instruction stays one row tall in
+                        // landscape instead of doubling when it has a comment.
+                        if (wide && !ins.comment.isNullOrEmpty()) {
+                            Text(
+                                text = ins.comment,
+                                color = colors.annotation,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier
+                                    .widthIn(max = 380.dp)
+                                    .padding(start = 12.dp)
+                            )
+                        }
                     }
 
                         // In-Line Annotation (Strings, JNI API calls, Syscalls) - cleanly visible on mobile screens!
-                        if (!ins.comment.isNullOrEmpty()) {
+                        if (!wide && !ins.comment.isNullOrEmpty()) {
                             Row(modifier = Modifier.padding(start = 86.dp, top = 1.dp)) {
                                 Text(
                                     text = ins.comment,

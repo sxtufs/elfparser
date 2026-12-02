@@ -40,9 +40,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.components.McpServerIcon
 import io.elftrace.app.ui.components.ThemeToggleIcon
 import io.elftrace.app.ui.theme.*
@@ -231,10 +233,20 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    Column(
+    val windowLayout = rememberWindowLayout()
+    // Landscape is wide and short: keep the file list at a readable measure
+    // instead of stretching every card to the edges, and let the rail carry
+    // navigation.
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
+            .background(colors.bg),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = if (windowLayout.twoPane) 820.dp else Dp.Unspecified)
+            .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Box(Modifier.fillMaxWidth()) {
@@ -1050,6 +1062,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 onDismiss = { showMcpDialog = false }
             )
         }
+    }
     }
 }
 

@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -35,6 +38,7 @@ import io.elftrace.app.core.models.PluginFinding
 import io.elftrace.app.core.models.PluginManifest
 import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
@@ -43,6 +47,7 @@ import io.elftrace.app.viewmodel.Screen
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
+    val wide = rememberWindowLayout().twoPane
     val plugins by viewModel.plugins.collectAsState()
     val isRunning by viewModel.isRunningPlugins.collectAsState()
     val bridge by viewModel.bridge.collectAsState()
@@ -154,16 +159,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(8.dp))
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = viewModel.pluginsListState,
-            flingBehavior = rememberMomentumFlingBehavior(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(
-                items = plugins,
-                key = { it.manifest.id }
-            ) { plugin ->
+        val pluginCard: @Composable (LoadedPlugin) -> Unit = { plugin ->
                 PluginCard(
                     plugin = plugin,
                     isExpanded = expandedPluginId == plugin.manifest.id,
@@ -221,6 +217,31 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 )
+        }
+
+        // Wide landscape has the room for two columns of recipe cards; the
+        // Adaptive column count still gives one column on a phone in
+        // landscape, where 420dp of card would not fit twice.
+        if (wide) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 340.dp),
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(plugins, key = { it.manifest.id }) { plugin -> pluginCard(plugin) }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = viewModel.pluginsListState,
+                flingBehavior = rememberMomentumFlingBehavior(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(
+                    items = plugins,
+                    key = { it.manifest.id }
+                ) { plugin -> pluginCard(plugin) }
             }
         }
     }

@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,12 +18,16 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.elftrace.app.core.JNIBridge
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.screens.*
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -39,6 +44,7 @@ class MainActivity : ComponentActivity() {
         installDecompilerBackend()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
+            val layout = rememberWindowLayout()
 
             val view = LocalView.current
             if (!view.isInEditMode) {
@@ -47,6 +53,24 @@ class MainActivity : ComponentActivity() {
                     val insetsController = WindowCompat.getInsetsController(window, view)
                     insetsController.isAppearanceLightStatusBars = !isDark
                     insetsController.isAppearanceLightNavigationBars = !isDark
+                }
+            }
+
+            // Landscape is short: hiding the status and navigation bars hands
+            // ~48dp back to the code. Swiping from an edge still reveals them,
+            // and portrait keeps the normal system chrome.
+            if (!view.isInEditMode) {
+                DisposableEffect(layout.immersive) {
+                    val window = (view.context as Activity).window
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (layout.immersive) {
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                    onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
                 }
             }
 
@@ -63,121 +87,80 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = colors.bg,
+                    // Immersive landscape still has to dodge a camera cutout,
+                    // which safeDrawing carries once the bars are hidden.
+                    contentWindowInsets = if (layout.immersive) {
+                        WindowInsets.safeDrawing
+                    } else {
+                        ScaffoldDefaults.contentWindowInsets
+                    },
                     bottomBar = {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border),
-                            shadowElevation = 3.dp
-                        ) {
-                            NavigationBar(
-                                containerColor = Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(68.dp)
-                            ) {
-                                NavigationBarItem(
-                                    selected = currentScreen == Screen.Files,
-                                    onClick = { viewModel.navigateTo(Screen.Files) },
-                                    icon = { Icon(Icons.Default.Folder, contentDescription = "Files") },
-                                    label = { Text("Files", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.primary,
-                                        selectedTextColor = colors.primary,
-                                        unselectedIconColor = colors.textSecondary,
-                                        unselectedTextColor = colors.textSecondary,
-                                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                                    )
-                                )
-                                NavigationBarItem(
-                                    selected = currentScreen == Screen.Code,
-                                    onClick = { viewModel.navigateTo(Screen.Code) },
-                                    icon = { Icon(Icons.Default.Code, contentDescription = "Code") },
-                                    label = { Text("Code", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.primary,
-                                        selectedTextColor = colors.primary,
-                                        unselectedIconColor = colors.textSecondary,
-                                        unselectedTextColor = colors.textSecondary,
-                                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                                    )
-                                )
-                                NavigationBarItem(
-                                    selected = currentScreen == Screen.Analysis,
-                                    onClick = { viewModel.navigateTo(Screen.Analysis) },
-                                    icon = { Icon(Icons.Default.Search, contentDescription = "Analysis") },
-                                    label = { Text("Analysis", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.primary,
-                                        selectedTextColor = colors.primary,
-                                        unselectedIconColor = colors.textSecondary,
-                                        unselectedTextColor = colors.textSecondary,
-                                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                                    )
-                                )
-                                NavigationBarItem(
-                                    selected = currentScreen == Screen.Plugins,
-                                    onClick = { viewModel.navigateTo(Screen.Plugins) },
-                                    icon = { Icon(Icons.Default.Extension, contentDescription = "Plugins") },
-                                    label = { Text("Plugins", fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.primary,
-                                        selectedTextColor = colors.primary,
-                                        unselectedIconColor = colors.textSecondary,
-                                        unselectedTextColor = colors.textSecondary,
-                                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                                    )
-                                )
-                            }
+                        if (!layout.useRail) {
+                            BottomNavBar(
+                                currentScreen = currentScreen,
+                                onNavigate = viewModel::navigateTo,
+                                colors = colors
+                            )
                         }
                     }
                 ) { innerPadding ->
-                    Surface(
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding),
-                        color = colors.bg
+                            .padding(innerPadding)
                     ) {
-                        when (currentScreen) {
-                            Screen.Files -> HomeScreen(viewModel)
+                        if (layout.useRail) {
+                            AppNavigationRail(
+                                currentScreen = currentScreen,
+                                onNavigate = viewModel::navigateTo,
+                                colors = colors
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            color = colors.bg
+                        ) {
+                            when (currentScreen) {
+                                Screen.Files -> HomeScreen(viewModel)
 
-                            Screen.Code -> {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    ELFTraceTopTabBar(
-                                        selectedTabIndex = codeTab,
-                                        tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
-                                        onTabSelected = { viewModel.codeSubTab.value = it }
-                                    )
+                                Screen.Code -> {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        ELFTraceTopTabBar(
+                                            selectedTabIndex = codeTab,
+                                            tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
+                                            onTabSelected = { viewModel.codeSubTab.value = it },
+                                            compact = layout.useRail
+                                        )
 
-                                    when (codeTab) {
-                                        0 -> DisasmScreen(viewModel)
-                                        1 -> DecompileScreen(viewModel)
-                                        2 -> FlowchartScreen(viewModel)
-                                        3 -> HexScreen(viewModel)
+                                        when (codeTab) {
+                                            0 -> DisasmScreen(viewModel)
+                                            1 -> DecompileScreen(viewModel)
+                                            2 -> FlowchartScreen(viewModel)
+                                            3 -> HexScreen(viewModel)
+                                        }
                                     }
                                 }
-                            }
 
-                            Screen.Analysis -> {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    ELFTraceTopTabBar(
-                                        selectedTabIndex = analysisTab,
-                                        tabs = listOf("Strings", "Emulate"),
-                                        onTabSelected = { viewModel.analysisSubTab.value = it }
-                                    )
+                                Screen.Analysis -> {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        ELFTraceTopTabBar(
+                                            selectedTabIndex = analysisTab,
+                                            tabs = listOf("Strings", "Emulate"),
+                                            onTabSelected = { viewModel.analysisSubTab.value = it },
+                                            compact = layout.useRail
+                                        )
 
-                                    when (analysisTab) {
-                                        0 -> StringsScreen(viewModel)
-                                        else -> EmulateScreen(viewModel)
+                                        when (analysisTab) {
+                                            0 -> StringsScreen(viewModel)
+                                            else -> EmulateScreen(viewModel)
+                                        }
                                     }
                                 }
-                            }
 
-                            Screen.Plugins -> PluginsScreen(viewModel)
+                                Screen.Plugins -> PluginsScreen(viewModel)
+                            }
                         }
                     }
                 }
@@ -221,6 +204,110 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
+ * Bottom navigation for portrait, where height is plentiful and a wide bar is
+ * the familiar Android pattern.
+ */
+@Composable
+private fun BottomNavBar(
+    currentScreen: Screen,
+    onNavigate: (Screen) -> Unit,
+    colors: ELFTraceColors
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        shadowElevation = 3.dp
+    ) {
+        NavigationBar(
+            containerColor = Color.Transparent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+        ) {
+            navDestinations.forEach { destination ->
+                NavigationBarItem(
+                    selected = currentScreen == destination.screen,
+                    onClick = { onNavigate(destination.screen) },
+                    icon = { Icon(destination.icon, contentDescription = destination.label) },
+                    label = { Text(destination.label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                        indicatorColor = colors.primary.copy(alpha = 0.18f)
+                    )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Landscape navigation: the same four destinations in an 84dp rail, so the
+ * bottom ~90dp of a ~320dp tall window goes back to the disassembly.
+ */
+@Composable
+private fun AppNavigationRail(
+    currentScreen: Screen,
+    onNavigate: (Screen) -> Unit,
+    colors: ELFTraceColors
+) {
+    Row(modifier = Modifier.fillMaxHeight()) {
+        NavigationRail(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(84.dp),
+            containerColor = colors.surface
+        ) {
+            navDestinations.forEach { destination ->
+                NavigationRailItem(
+                    selected = currentScreen == destination.screen,
+                    onClick = { onNavigate(destination.screen) },
+                    icon = { Icon(destination.icon, contentDescription = destination.label) },
+                    label = {
+                        Text(
+                            destination.label,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    alwaysShowLabel = true,
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                        indicatorColor = colors.primary.copy(alpha = 0.18f)
+                    )
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(colors.border)
+        )
+    }
+}
+
+private data class NavDestination(val screen: Screen, val icon: ImageVector, val label: String)
+
+private val navDestinations = listOf(
+    NavDestination(Screen.Files, Icons.Default.Folder, "Files"),
+    NavDestination(Screen.Code, Icons.Default.Code, "Code"),
+    NavDestination(Screen.Analysis, Icons.Default.Search, "Analysis"),
+    NavDestination(Screen.Plugins, Icons.Default.Extension, "Plugins")
+)
+
+/**
  * Standardized Floating Rounded-Card Top Navigation Container for ELFTrace.
  * Applies uniform horizontal insets, rounded corners, surface background, and clipped active indicator.
  */
@@ -228,13 +315,14 @@ class MainActivity : ComponentActivity() {
 fun ELFTraceTopTabBar(
     selectedTabIndex: Int,
     tabs: List<String>,
-    onTabSelected: (Int) -> Unit
+    onTabSelected: (Int) -> Unit,
+    compact: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 3.dp else 6.dp),
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.border),
@@ -259,6 +347,7 @@ fun ELFTraceTopTabBar(
                 Tab(
                     selected = selectedTabIndex == index,
                     onClick = { onTabSelected(index) },
+                    modifier = Modifier.height(if (compact) 36.dp else 48.dp),
                     text = {
                         Text(
                             text = title,
