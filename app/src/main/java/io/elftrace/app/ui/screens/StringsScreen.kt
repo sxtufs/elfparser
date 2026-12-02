@@ -1,5 +1,6 @@
 package io.elftrace.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -7,13 +8,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,23 +66,62 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     // list in portrait, a 260dp rail in landscape so the list keeps the height.
     val filters: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier = modifier) {
-        OutlinedTextField(
-            value = search,
-            onValueChange = { search = it },
-            label = { Text("Filter String or Address") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.primary) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.primary,
-                unfocusedBorderColor = colors.border,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                focusedLabelColor = colors.primary,
-                unfocusedLabelColor = colors.textSecondary,
-                cursorColor = colors.primary
-            )
-        )
+        // Same control as the Emulate picker: one 40dp surface with the glyph
+        // inside the field, so both Analysis panes open the same way.
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.card,
+            border = BorderStroke(
+                1.dp,
+                if (search.isNotEmpty()) colors.primary.copy(alpha = 0.5f) else colors.border
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp).height(40.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                BasicTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        if (search.isEmpty()) {
+                            Text(
+                                "Filter string or address",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        inner()
+                    }
+                )
+                if (search.isNotEmpty()) {
+                    IconButton(onClick = { search = "" }, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear filter",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.height(6.dp))
 

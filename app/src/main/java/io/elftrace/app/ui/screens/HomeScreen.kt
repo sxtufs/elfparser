@@ -264,28 +264,24 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Eyebrow("ELF TRACE", color = colors.primary.copy(alpha = 0.9f))
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = "Native binary workbench",
-                                fontSize = 15.sp,
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "ELF · ARM · X86",
-                                fontSize = 9.5.sp,
-                                color = colors.textSecondary,
-                                letterSpacing = 0.8.sp,
-                                maxLines = 1,
-                                modifier = Modifier.padding(bottom = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = "ELFTrace",
+                            fontSize = 22.sp,
+                            lineHeight = 24.sp,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "Native binary workbench",
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {
