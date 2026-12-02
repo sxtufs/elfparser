@@ -541,7 +541,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
-                            Text("Frida Hook", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text("Frida Hook", color = colors.annotation, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -1196,23 +1196,23 @@ private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
     return null
 }
 
-/**
- * Patch Propagation review dialog.
- *
- * Dry-run on open (nothing written) -> list every candidate / skip with a
- * checkbox -> "Apply N" re-runs propagation for the confirmed subset.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SectionLabel(text: String, colors: ELFTraceColors) {
     Text(
         text,
         color = colors.textSecondary,
         fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.2.sp
     )
 }
+
+/**
+ * Patch Propagation review dialog.
+ *
+ * Dry-run on open (nothing written) -> list every candidate / skip with a
+ * checkbox -> "Apply N" re-runs propagation for the confirmed subset.
+ */
 
 @Composable
 private fun PropagationReviewDialog(

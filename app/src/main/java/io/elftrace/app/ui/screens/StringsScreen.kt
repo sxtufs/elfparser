@@ -238,7 +238,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
-                        Text("\"${str.string}\"", color = AmberAccent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
+                        Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
                         Spacer(Modifier.height(8.dp))
                         if (xrefsList.isEmpty()) {
                             Text("No direct instruction references found.", color = colors.textSecondary, fontSize = 12.sp)
