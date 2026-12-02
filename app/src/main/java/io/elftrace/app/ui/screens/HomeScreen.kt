@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -97,6 +98,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var isLoadingApps by remember { mutableStateOf(false) }
     var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
     var showHeadersDialog by remember { mutableStateOf(false) }
+    var showBinaryDialog by remember { mutableStateOf(false) }
     var headersTab by remember { mutableStateOf(0) } // 0 = Segments, 1 = Sections
     var showMcpDialog by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
@@ -494,11 +496,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
         if (elfInfo != null) {
             val info = elfInfo!!
-            // Dependencies and header facts are two sub-rows of the card; the
-            // dependency row is the default and lists every soname at once, so
-            // nothing has to be expanded to be read.
-            var binaryTab by remember(currentFileName) { mutableStateOf(0) }
-
+            // Dependencies and header facts open in one sheet, so the card keeps
+            // a single row and the symbol list below gets the height back.
             Card(
                 colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(12.dp),
@@ -562,93 +561,47 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Two sub-rows: what the image links against, and its own
-                    // header facts. Dependencies is the default and prints every
-                    // soname — no expand tap, nothing clipped under the button.
+                    // One row for both facts. Tapping it opens the sheet with
+                    // Dependencies and Headers side by side, so the sonames stop
+                    // eating the height the symbol list needs.
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.card)
+                            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open dependencies and headers"
+                            ) { showBinaryDialog = true }
+                            .heightIn(min = 42.dp)
+                            .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.card,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(2.dp).selectableGroup(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                BinaryTab(
-                                    label = "Dependencies",
-                                    count = info.libraries.size.takeIf { it > 0 },
-                                    selected = binaryTab == 0,
-                                    onClick = { binaryTab = 0 }
-                                )
-                                BinaryTab(
-                                    label = "Headers",
-                                    count = null,
-                                    selected = binaryTab == 1,
-                                    onClick = { binaryTab = 1 }
-                                )
-                            }
-                        }
-                        if (binaryTab == 1) {
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                "Segments & sections  ›",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = "Open segments and sections"
-                                    ) { showHeadersDialog = true }
-                                    .heightIn(min = 40.dp)
-                                    .padding(horizontal = 8.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    if (binaryTab == 0) {
-                        if (info.libraries.isEmpty()) {
-                            Text(
-                                "Statically linked — no shared dependencies.",
-                                fontSize = 11.sp,
-                                color = colors.textSecondary
-                            )
-                        } else {
-                            // Two mono columns keep a dozen sonames scannable
-                            // without spending a full line on each.
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                info.libraries.chunked(2).forEach { pair ->
-                                    Row(Modifier.fillMaxWidth()) {
-                                        pair.forEach { lib ->
-                                            Text(
-                                                text = lib,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp,
-                                                color = colors.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                            )
-                                        }
-                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        MetadataRow("SONAME", info.soname.ifEmpty { "—" })
-                        MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
-                        MetadataRow(
-                            "LAYOUT",
-                            "${info.segments.size} segments  ·  ${info.sections.size} sections"
+                        Text(
+                            text = "Dependencies",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        MetaChip(
+                            text = info.libraries.size.takeIf { it > 0 }?.toString() ?: "STATIC",
+                            tone = MetaTone.Muted
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "Headers",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textSecondary
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
 
@@ -1035,6 +988,113 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        // Dependencies + header facts, opened from the file card's single row.
+        if (showBinaryDialog && elfInfo != null) {
+            val info = elfInfo!!
+            var binaryTab by remember { mutableStateOf(0) }
+            Dialog(onDismissRequest = { showBinaryDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(
+                            text = "Dependencies & Headers",
+                            color = colors.primary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = binaryTab == 0,
+                                onClick = { binaryTab = 0 },
+                                label = {
+                                    Text(
+                                        "Dependencies (${info.libraries.size})",
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            )
+                            FilterChip(
+                                selected = binaryTab == 1,
+                                onClick = { binaryTab = 1 },
+                                label = { Text("Headers", fontSize = 11.sp) }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (binaryTab == 0) {
+                            if (info.libraries.isEmpty()) {
+                                Text(
+                                    "Statically linked — no shared dependencies.",
+                                    fontSize = 11.5.sp,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                    flingBehavior = rememberMomentumFlingBehavior(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    items(info.libraries) { lib ->
+                                        Text(
+                                            text = lib,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            lineHeight = 18.sp,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            MetadataRow("SONAME", info.soname.ifEmpty { "—" })
+                            MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
+                            MetadataRow(
+                                "LAYOUT",
+                                "${info.segments.size} segments  ·  ${info.sections.size} sections"
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    showBinaryDialog = false
+                                    showHeadersDialog = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text("Segments & sections", fontSize = 11.5.sp)
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { showBinaryDialog = false }) {
+                                Text("Close", color = colors.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ELF Headers & Segments Inspector Dialog
         if (showHeadersDialog && elfInfo != null) {
             val info = elfInfo!!
@@ -1235,57 +1295,6 @@ private fun MetadataRow(
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             MetaChip(trailing, tone = MetaTone.Muted)
-        }
-    }
-}
-
-/**
- * One segment of the file card's sub-row switch. Selection reads three ways —
- * a teal 1.5 dp stroke (3:1 against the card), a tinted fill and a heavier
- * weight — so it never leans on colour alone, and TalkBack hears it as a
- * selected tab. The label stays `textPrimary`: teal at 11 sp on a light tint is
- * only ~3.3:1, below the 4.5:1 small-text floor.
- */
-@Composable
-private fun BinaryTab(
-    label: String,
-    count: Int?,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = LocalELFTraceColors.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
-            .then(
-                if (selected) {
-                    Modifier.border(1.5.dp, colors.primary, RoundedCornerShape(6.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .heightIn(min = 40.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-            maxLines = 1
-        )
-        if (count != null) {
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = count.toString(),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = colors.textSecondary,
-                maxLines = 1
-            )
         }
     }
 }
