@@ -59,6 +59,36 @@ data class ElfInfo(
         val exec = sections.filter { it.flags.contains('X') }
         return exec.isEmpty() || exec.any { address >= it.vaddr && address < it.vaddr + it.size }
     }
+
+    /** Argument-less constructor of the class that owns [address], or null.
+     *  Mirrors the emulator's own lookup: a C++ method shares its class prefix
+     *  with `<class>C1Ev` / `<class>C2Ev`, and the name has to continue there
+     *  as a member would — a name-length digit or a constructor/destructor
+     *  `C`/`D` — not run on into some unrelated word. */
+    fun constructorFor(address: Long): SymsDTO? {
+        val thumbBit = emuArch == EmuArch.ARM32
+        val target = syms.firstOrNull {
+            it.value == address || (thumbBit && it.value == (address or 1L))
+        }?.sym ?: return null
+        if (!target.startsWith("_ZN")) return null
+        var best: SymsDTO? = null
+        for (sym in syms) {
+            val prefix = sym.sym.removeSuffix("C2Ev").takeIf { it != sym.sym }
+                ?: sym.sym.removeSuffix("C1Ev").takeIf { it != sym.sym }
+                ?: continue
+            if (!target.startsWith(prefix) || target.length <= prefix.length) continue
+            val next = target[prefix.length]
+            if (next.isDigit() || next == 'C' || next == 'D') {
+                val at = if (thumbBit) sym.value and 1L.inv() else sym.value
+                if (at != 0L && at != address) {
+                    if (best?.sym?.endsWith("C1Ev") != true) best = sym
+                }
+            }
+        }
+        return best?.let {
+            if (thumbBit) it.copy(value = it.value and 1L.inv()) else it
+        }
+    }
 }
 
 data class SymsDTO(

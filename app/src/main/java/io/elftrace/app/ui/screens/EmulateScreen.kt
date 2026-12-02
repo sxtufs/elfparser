@@ -208,6 +208,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     address = target.value,
                     name = target.displayName,
                     arch = info?.emuArch ?: EmuArch.UNKNOWN,
+                    constructorName = info?.constructorFor(target.value)?.displayName,
                     emulate = viewModel::emulateFunction
                 )
             }

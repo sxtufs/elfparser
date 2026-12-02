@@ -25,6 +25,9 @@ fun EmulationPanel(
     address: Long,
     name: String? = null,
     arch: EmuArch = EmuArch.UNKNOWN,
+    /** Class constructor that builds the receiver for [address], when the
+     *  symbol table has one. Its presence is what adds `Run with object`. */
+    constructorName: String? = null,
     emulate: (Long, String, (EmulationReport) -> Unit) -> Unit,
     onRunningChange: (Boolean) -> Unit = {},
     onClose: (() -> Unit)? = null,
@@ -48,6 +51,15 @@ fun EmulationPanel(
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
+            if (constructorName != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Constructor ${constructorName} available",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -99,6 +111,37 @@ fun EmulationPanel(
                 fontSize = 10.sp
             )
             Spacer(Modifier.height(14.dp))
+            val start: (Boolean) -> Unit = { withObject ->
+                running = true
+                val args = argsInput.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val obj = org.json.JSONObject()
+                if (args.isNotEmpty()) {
+                    obj.put("args", org.json.JSONArray(args))
+                }
+                if (stringInput.isNotBlank()) {
+                    obj.put("stack_string", stringInput)
+                }
+                if (withObject) {
+                    obj.put("construct_this", true)
+                }
+                emulate(address, obj.toString()) { rep ->
+                    running = false
+                    report = rep
+                }
+            }
+            if (constructorName != null) {
+                OutlinedButton(
+                    onClick = { start(true) },
+                    enabled = !running,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    Text("Run with object", color = colors.primary, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -115,23 +158,7 @@ fun EmulationPanel(
                     Spacer(Modifier.width(8.dp))
                 }
                 Button(
-                    onClick = {
-                        running = true
-                        val args = argsInput.split(',')
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                        val obj = org.json.JSONObject()
-                        if (args.isNotEmpty()) {
-                            obj.put("args", org.json.JSONArray(args))
-                        }
-                        if (stringInput.isNotBlank()) {
-                            obj.put("stack_string", stringInput)
-                        }
-                        emulate(address, obj.toString()) { rep ->
-                            running = false
-                            report = rep
-                        }
-                    },
+                    onClick = { start(false) },
                     enabled = !running,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {

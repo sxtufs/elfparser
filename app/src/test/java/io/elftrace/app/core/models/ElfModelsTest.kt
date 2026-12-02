@@ -57,6 +57,65 @@ class ElfModelsTest {
         assertTrue(ElfInfo().isExecutable(0x1234))
     }
 
+    // --- ElfInfo.constructorFor ------------------------------------------
+
+    @Test
+    fun `constructorFor finds the same-class constructor of a method`() {
+        val info = ElfInfo(
+            syms = listOf(
+                SymsDTO(sym = "_ZN8EmuThing5valueEv", value = 0x1000),
+                SymsDTO(sym = "_ZN8EmuThingC2Ev", value = 0x1100),
+                SymsDTO(sym = "_ZN8EmuThingC1Ev", value = 0x1200)
+            )
+        )
+        assertEquals("_ZN8EmuThingC1Ev", info.constructorFor(0x1000)?.sym)
+    }
+
+    @Test
+    fun `constructorFor ignores a class prefix that runs on into the name`() {
+        val info = ElfInfo(
+            syms = listOf(
+                SymsDTO(sym = "_ZN8EmuThingX5valueEv", value = 0x1000),
+                SymsDTO(sym = "_ZN8EmuThingC1Ev", value = 0x1100)
+            )
+        )
+        assertNull(info.constructorFor(0x1000))
+    }
+
+    @Test
+    fun `constructorFor falls back to the base-object constructor`() {
+        val info = ElfInfo(
+            syms = listOf(
+                SymsDTO(sym = "_ZN8EmuThing5valueEv", value = 0x1000),
+                SymsDTO(sym = "_ZN8EmuThingC2Ev", value = 0x1100)
+            )
+        )
+        assertEquals("_ZN8EmuThingC2Ev", info.constructorFor(0x1000)?.sym)
+    }
+
+    @Test
+    fun `constructorFor ignores names that are not C++ methods`() {
+        val info = ElfInfo(
+            syms = listOf(
+                SymsDTO(sym = "emu_value", value = 0x1000),
+                SymsDTO(sym = "_ZN8EmuThingC1Ev", value = 0x1100)
+            )
+        )
+        assertNull(info.constructorFor(0x1000))
+    }
+
+    @Test
+    fun `constructorFor accepts a Thumb symbol only on ARM32`() {
+        val syms = listOf(
+            SymsDTO(sym = "_ZN8EmuThing5valueEv", value = 0x1001),
+            SymsDTO(sym = "_ZN8EmuThingC1Ev", value = 0x1201)
+        )
+        val arm32 = ElfInfo(e_machine = 40, syms = syms)
+        assertEquals("_ZN8EmuThingC1Ev", arm32.constructorFor(0x1000)?.sym)
+        assertEquals(0x1200L, arm32.constructorFor(0x1000)?.value)
+        assertNull(ElfInfo(e_machine = 183, syms = syms).constructorFor(0x1000))
+    }
+
     // --- Instruction.bytesHex -------------------------------------------
 
     @Test
