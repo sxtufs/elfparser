@@ -55,4 +55,19 @@ class EmulationTextTest {
         )
         assertEquals("Single sentence.", terseNote("  Single   sentence  "))
     }
+
+    @Test
+    fun aNoteThatRepeatsARowIsNotShownAgain() {
+        val refusal = "JNI function slot 29 is not available in the emulator: it needs a real class, " +
+            "method or object from a live JVM"
+        assertEquals(emptyList<String>(), novelNotes(listOf(refusal), listOf(refusal)))
+    }
+
+    @Test
+    fun repeatedNotesKeepOnlyTheirFirstLine() {
+        assertEquals(
+            listOf("First note.", "Second note."),
+            novelNotes(listOf("First note.", "First note.  ", "Second note."))
+        )
+    }
 }

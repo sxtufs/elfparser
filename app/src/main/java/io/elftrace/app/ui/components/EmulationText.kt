@@ -32,3 +32,24 @@ internal fun terseNote(note: String): String {
     val first = flat.substringBefore(". ").trim().trimEnd('.')
     return if (first.isEmpty()) flat else "$first."
 }
+
+/**
+ * The notes still worth a line: the engine repeats a result row verbatim (its
+ * JNI refusal, a stop note) and repeats its own sentences, so a note whose
+ * first sentence is already on screen — or already in the list — is dropped.
+ */
+internal fun novelNotes(notes: List<String>, alreadyShown: List<String> = emptyList()): List<String> {
+    val shown = alreadyShown.map { flatText(it) }.toMutableList()
+    val kept = mutableListOf<String>()
+    for (note in notes) {
+        val terse = terseNote(note)
+        val seen = flatText(terse)
+        if (seen.isEmpty() || shown.any { it == seen }) continue
+        shown += seen
+        kept += terse
+    }
+    return kept
+}
+
+private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
+

@@ -2,6 +2,7 @@ package io.elftrace.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,7 +68,14 @@ fun EmulationPanel(
             ) {
                 PanelLabel("INPUTS", colors)
                 Spacer(Modifier.weight(1f))
-                Text("optional", color = colors.textSecondary, fontSize = 10.sp)
+                Text(
+                    text = "Optional",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
@@ -220,14 +228,15 @@ fun EmulationPanel(
                         colors
                     )
                 }
-                if (current.warnings.isNotEmpty()) {
+                val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused))
+                if (notes.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = colors.border)
                     Spacer(Modifier.height(8.dp))
                     PanelLabel("NOTES", colors)
-                    current.warnings.forEach { w ->
+                    notes.forEach { note ->
                         Text(
-                            text = terseNote(w),
+                            text = note,
                             color = colors.textSecondary,
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
@@ -258,22 +267,15 @@ fun EmulationPanel(
     }
 }
 
-/** The stop reason as a short human sentence, with a leading state dot. */
+/** The stop reason as a short human sentence. */
 @Composable
 private fun EmuStopLine(reason: String, colors: ELFTraceColors) {
-    val text = prettyStopReason(reason)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .background(
-                    if (reason == "returned") colors.primary else colors.textSecondary,
-                    androidx.compose.foundation.shape.CircleShape
-                )
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(text, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-    }
+    Text(
+        text = prettyStopReason(reason),
+        color = colors.textPrimary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium
+    )
 }
 
 @Composable
