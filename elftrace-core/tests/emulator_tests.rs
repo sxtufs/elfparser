@@ -197,7 +197,7 @@ fn fixture_bytes_stay_in_sync_with_the_context() {
     assert_eq!(&fixture_bytes()[..], &ctx.raw[..]);
 }
 
-// ---- ARM32 (armv7) fixture: tests/fixtures/arm32_sample.so -------------------
+// ARM32 (armv7) fixture: tests/fixtures/arm32_sample.so
 
 fn arm32_context() -> ElfContext {
     let path = format!(
@@ -270,7 +270,7 @@ fn arm32_rejects_more_than_four_register_arguments() {
     assert!(error.contains("at most 4"), "{error}");
 }
 
-// ---- x86-64 and i386 fixtures: tests/fixtures/x86_sample{,32}.so ------------
+// x86-64 and i386 fixtures: tests/fixtures/x86_sample{,32}.so
 
 fn x86_run(fixture: &str, name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
     let path = format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), fixture);

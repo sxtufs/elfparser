@@ -1578,9 +1578,7 @@ fn test_p4_hotfix_no_regression_on_simple_functions() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Batch E regression guards — bugs seen in real commercial .so output
-// ---------------------------------------------------------------------------
 
 /// `movi v0.2d, #0` must be preserved as Asm, not emitted as a variable named "v0.2d".
 /// C identifiers cannot contain '.', so emitting the raw NEON lane notation fails to compile.
@@ -1787,9 +1785,7 @@ fn test_batch_e_assemble_patch_compiles_clean() {
     assert_compiles(&c, "batch_e_assemblePatch");
 }
 
-// ---------------------------------------------------------------------------
 // Batch F regression guards — blr argument forwarding and return value
-// ---------------------------------------------------------------------------
 
 /// `blr xN` with no explicitly written argument registers must emit the AAPCS
 /// argument prefix (x0-x3) — the caller is forwarding its own parameters.
@@ -1872,9 +1868,7 @@ fn test_batch_f_blr_respects_explicit_args() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Batch G regression guard — sub-register aliasing
-// ---------------------------------------------------------------------------
 
 /// `wN = ...` must zero-extend into the parent `xN` (matching ARM64 hardware
 /// semantics where w-writes zero the upper 32 bits), and `wN` reads must

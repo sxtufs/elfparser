@@ -66,7 +66,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        // Toolbar
         Card(
             colors = CardDefaults.cardColors(containerColor = colors.surface),
             shape = RoundedCornerShape(12.dp),
@@ -809,7 +808,7 @@ private fun RhaiEditorDialog(
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
                 )
 
-                // Script editor — a plain scrollable text field, mono font.
+                // Script editor: plain scrollable text field, mono font.
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = colors.bg,

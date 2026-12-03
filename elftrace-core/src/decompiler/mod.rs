@@ -404,7 +404,6 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         }
     }
 
-    // Group into blocks
     let mut blocks = Vec::new();
     let mut current_block = Vec::new();
 

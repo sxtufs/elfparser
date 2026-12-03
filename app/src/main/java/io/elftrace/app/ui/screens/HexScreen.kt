@@ -74,7 +74,6 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        // Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -142,7 +141,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        // Mobile-Optimized 8-Byte Hex View Card (Full horizontal width distribution)
+        // 8-byte rows, the width a phone column fits.
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -157,7 +156,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     flingBehavior = momentumFling,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Header Row (Shared Column Alignment)
+                    // Column header, aligned with the row layout below.
                     item(key = "hex_header") {
                         HexRowLayout(
                             modifier = Modifier.padding(bottom = 4.dp),
@@ -261,7 +260,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Byte Inspector & Quick Actions Bar (when a row is tapped)
+        // Inspector for the tapped row.
         selectedRow?.let { sel ->
             Spacer(Modifier.height(4.dp))
             val u32 = if (sel.bytes.size >= 4) {
@@ -660,7 +659,7 @@ private fun HexRowLayout(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Address / offset column.
+        // Address / offset
         Box(
             modifier = Modifier.weight(0.24f),
             contentAlignment = Alignment.CenterStart
@@ -668,7 +667,7 @@ private fun HexRowLayout(
             addressContent()
         }
 
-        // Hex column.
+        // Hex bytes
         Box(
             modifier = Modifier.weight(0.52f),
             contentAlignment = Alignment.Center
@@ -676,7 +675,7 @@ private fun HexRowLayout(
             hexContent()
         }
 
-        // ASCII column.
+        // ASCII rendering
         Box(
             modifier = Modifier.weight(0.24f),
             contentAlignment = Alignment.CenterEnd

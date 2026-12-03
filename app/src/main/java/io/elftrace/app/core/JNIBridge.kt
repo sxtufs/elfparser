@@ -116,7 +116,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Function discovery for stripped binaries (recovers sub_XXXXXXXX).
         @JvmStatic private external fun discoverFunctions(handle: Long, maxScanned: Long): String
 
-        // Unicorn emulation of one AArch64 function. argsJson: {"args":[..], "stack_string":".."}.
+        // Unicorn emulation of one function. argsJson: {"args":[..], "stack_string":".."}.
         @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String): String
     }
 
@@ -271,8 +271,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     }
 
     /**
-     * Run one AArch64 function on Unicorn. `address` is the image-relative
-     * virtual address to start at (prefer a function start). `argsJson` is
+     * Run one function (AArch64, ARM32 or x86) on Unicorn. `address` is the
+     * image-relative virtual address to start at (prefer a function start). `argsJson` is
      * optional: `{"args":["0x1","42"], "stack_string":"hello"}`. The report
      * carries the return value, imports called, memory writes and any strings
      * the function built. Nothing is patched: emulation never writes the file.

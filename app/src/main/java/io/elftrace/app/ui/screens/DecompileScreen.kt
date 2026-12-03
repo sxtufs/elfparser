@@ -304,7 +304,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
         val momentumFling = rememberMomentumFlingBehavior()
 
-        // Selectable Monospaced Code View with Syntax Highlighting
+        // Selectable code view with syntax highlighting.
         Box(
             modifier = Modifier
                 .fillMaxSize()

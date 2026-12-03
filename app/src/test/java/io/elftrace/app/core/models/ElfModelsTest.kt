@@ -13,7 +13,7 @@ class ElfModelsTest {
 
     private val gson = Gson()
 
-    // --- SymsDTO derived properties -------------------------------------
+    // SymsDTO derived properties
 
     @Test
     fun `displayName prefers demangled then jni then raw symbol`() {
@@ -36,7 +36,7 @@ class ElfModelsTest {
         assertFalse(SymsDTO(sym = "pthread_create").isJni)
     }
 
-    // --- ElfInfo.isExecutable --------------------------------------------
+    // ElfInfo.isExecutable
 
     @Test
     fun `isExecutable admits code sections and rejects data sections`() {
@@ -57,7 +57,7 @@ class ElfModelsTest {
         assertTrue(ElfInfo().isExecutable(0x1234))
     }
 
-    // --- ElfInfo.constructorFor ------------------------------------------
+    // ElfInfo.constructorFor
 
     @Test
     fun `constructorFor finds the same-class constructor of a method`() {
@@ -116,7 +116,7 @@ class ElfModelsTest {
         assertNull(ElfInfo(e_machine = 183, syms = syms).constructorFor(0x1000))
     }
 
-    // --- Instruction.bytesHex -------------------------------------------
+    // Instruction.bytesHex
 
     @Test
     fun `bytesHex masks signed bytes to two uppercase hex digits`() {
@@ -129,7 +129,7 @@ class ElfModelsTest {
         assertEquals("", Instruction().bytesHex)
     }
 
-    // --- Gson wire contract ---------------------------------------------
+    // Gson wire contract
     // These guard the JSON field names the Rust side emits: a rename here
     // silently blanks a screen without any other test failing.
 

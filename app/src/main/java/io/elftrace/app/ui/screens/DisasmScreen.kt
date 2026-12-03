@@ -188,7 +188,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(8.dp))
 
-        // Virtualized Disassembly LazyColumn with Momentum Fling & Native Text Selection
+        // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
@@ -247,7 +247,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         )
                     }
 
-                    // In-Line Annotation (Strings, JNI API calls, Syscalls) - cleanly visible on mobile screens!
+                    // Inline annotations: strings, JNI calls, syscalls.
                         if (!ins.comment.isNullOrEmpty()) {
                             Row(modifier = Modifier.padding(start = 86.dp, top = 1.dp)) {
                                 Text(
@@ -265,7 +265,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Quick Patch / Jump / XREF Bottom Sheet
+        // Quick patch / jump / XREF sheet.
         if (selectedInsn != null) {
             val ins = selectedInsn!!
             val branchTarget = parseBranchTarget(ins.mnemonic, ins.op_str)
@@ -323,8 +323,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     SectionLabel("PATCH", colors)
                     Spacer(Modifier.height(6.dp))
 
-                    // Quick patch: one compact row of 4 chips (was a 2x2 grid of
-                    // 42dp buttons that dominated the sheet height).
+                    // One compact row of four chips keeps the sheet short.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -537,7 +536,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         }
 
-        // Go-to-address dialog
         if (showGotoDialog) {
             AlertDialog(onDismissRequest = { showGotoDialog = false }) {
                 Surface(
@@ -592,7 +590,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 
-        // Cross-reference dialog
         if (showXrefDialog) {
             val count = xrefsList.size
             val countText = when (count) {
@@ -675,7 +672,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Call Hierarchy Dialog (Callers & Callees Tree)
         if (showHierarchyDialog) {
             var selectedTab by remember { mutableStateOf(if (callHierarchy.callers.isNotEmpty()) 0 else 1) }
 
@@ -696,7 +692,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         )
                         Spacer(Modifier.height(8.dp))
 
-                        // Sub-tabs: Callers vs Callees
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -750,7 +745,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         val momentumFling = rememberMomentumFlingBehavior()
 
                         if (selectedTab == 0) {
-                            // Callers List
                             if (callHierarchy.callers.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                     Text("No incoming callers found in binary.", color = colors.textSecondary, fontSize = 12.sp)
@@ -780,7 +774,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         } else {
-                            // Callees List
                             if (callHierarchy.callees.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                     Text("No outgoing function calls from this routine.", color = colors.textSecondary, fontSize = 12.sp)
@@ -834,7 +827,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Frida hook script dialog
         if (showFridaDialog) {
             AlertDialog(onDismissRequest = { showFridaDialog = false }) {
                 Surface(
@@ -884,7 +876,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Rename function dialog
         if (showRenameDialog) {
             AlertDialog(onDismissRequest = { showRenameDialog = false }) {
                 Surface(
@@ -935,7 +926,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Assemble / edit instruction dialog
+        // Patch propagation review.
         if (showPropagateDialog) {
             PropagationReviewDialog(
                 viewModel = viewModel,

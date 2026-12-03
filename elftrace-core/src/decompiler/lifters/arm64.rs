@@ -1484,7 +1484,6 @@ impl InstructionLifter for Arm64Lifter {
     }
 }
 
-// Helpers
 fn resolve_cond_arm64(last_cmp: &Option<IrExpr>, suffix: &str, _ty: IrType) -> Option<IrExpr> {
     let last = last_cmp.as_ref()?;
     let (l, r, cmp_ty) = match last {

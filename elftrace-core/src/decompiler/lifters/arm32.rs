@@ -1048,7 +1048,6 @@ impl InstructionLifter for Arm32Lifter {
     }
 }
 
-// Helpers
 fn clean_imm(s: &str) -> String {
     let t = s.trim();
     if let Some(stripped) = t.strip_prefix('#') {

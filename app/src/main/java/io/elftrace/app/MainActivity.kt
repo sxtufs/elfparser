@@ -245,10 +245,7 @@ private val navDestinations = listOf(
     NavDestination(Screen.Plugins, Icons.Default.Extension, "Plugins")
 )
 
-/**
- * Standardized Floating Rounded-Card Top Navigation Container for ELFTrace.
- * Applies uniform horizontal insets, rounded corners, surface background, and clipped active indicator.
- */
+/** Rounded-card top navigation bar shared by the portrait and landscape shells. */
 @Composable
 fun ELFTraceTopTabBar(
     selectedTabIndex: Int,

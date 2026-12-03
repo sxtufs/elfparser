@@ -77,7 +77,7 @@ fun McpServerDialog(
     /**
      * Waits until the server reports [up] or about a second passes, and returns
      * what it reports then. The listener starts and stops on its own thread, so
-     * the previous fixed sleeps sometimes checked the old state.
+     * polling is safer than a fixed sleep.
      */
     suspend fun awaitRunning(up: Boolean): Boolean {
         repeat(20) {

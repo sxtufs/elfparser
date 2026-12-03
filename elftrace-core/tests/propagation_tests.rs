@@ -14,9 +14,7 @@ use elftrace::propagation::{
     PropagationMode,
 };
 
-// ---------------------------------------------------------------------------
 // Pure matcher
-// ---------------------------------------------------------------------------
 
 #[test]
 fn exact_match_finds_identical_slice() {
@@ -49,9 +47,7 @@ fn matcher_rejects_out_of_bounds_and_bad_mask() {
     assert!(!template_matches_at(&data, &template, &mask_bad, 0));
 }
 
-// ---------------------------------------------------------------------------
 // Operand wildcarding (AArch64)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn aarch64_mask_clears_operand_fields_only() {
@@ -148,9 +144,7 @@ fn arm32_register_differences_still_match() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// End-to-end (fixture-gated)
-// ---------------------------------------------------------------------------
+// End-to-end tests, gated on the fixture directory.
 
 fn fixture_dir() -> String {
     std::env::var("ELFTRACE_FIXTURES_DIR")

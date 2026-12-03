@@ -1105,7 +1105,6 @@ impl InstructionLifter for X86_64Lifter {
     }
 }
 
-// Helpers
 fn parse_x86_target(ops: &str, _next_pc: u64) -> Option<u64> {
     let t = ops.trim().trim_start_matches("0x").trim_start_matches("0X");
     u64::from_str_radix(t, 16).ok()

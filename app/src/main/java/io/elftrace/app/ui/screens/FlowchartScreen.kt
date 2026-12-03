@@ -413,7 +413,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 )
             }
         } else {
-            // Interactive 2D Pan & Zoom Graph Canvas
+            // Pannable, zoomable graph canvas.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -441,7 +441,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                         }
                 ) {
-                    // Edges Layer
+                    // Edges, drawn under the nodes.
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         for (edge in graph.edges) {
                             val from = layouts[edge.fromId] ?: continue
@@ -507,7 +507,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 )
                             )
 
-                            // Arrowhead at (endX, endY)
                             val angle = if (isBackEdge) {
                                 atan2(endY - (endY - 40f), endX - (max(from.x + from.width, to.x + to.width) + 48f))
                             } else {
@@ -530,7 +529,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
 
-                    // Nodes Layer
                     for ((id, node) in layouts) {
                         val isSelected = selectedBlockId == id
                         val outEdges = graph.edges.filter { it.fromId == id }

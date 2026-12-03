@@ -23,51 +23,51 @@ data class ELFTraceColors(
     val isDark: Boolean
 )
 
-// Softer, eye-friendly dark mode (Atom / GitHub Dark charcoal, not harsh pitch black)
+// Dark palette: charcoal base, not pure black.
 val DarkThemeColors = ELFTraceColors(
     bg = Color(0xFF181A1F),
     surface = Color(0xFF21252B),
     card = Color(0xFF282C34),
     border = Color(0xFF3E4451),
-    primary = Color(0xFF00ACC1),     // Calm, comfortable teal-cyan (zero neon glare)
+    primary = Color(0xFF00ACC1),     // Calm teal-cyan.
     textPrimary = Color(0xFFECEFF1),
     textSecondary = Color(0xFF90A4AE),
-    address = Color(0xFF81C784),     // Soft pastel green
+    address = Color(0xFF81C784),     // Soft green.
     hexBytes = Color(0xFF78909C),
     mnemonic = Color(0xFF80D8FF),    // Sky blue
     operands = Color(0xFFCFD8DC),
-    register = Color(0xFFE6C06A),    // Soft amber, dimmed for eye comfort
+    register = Color(0xFFE6C06A),    // Dimmed amber.
     changedReg = Color(0xFFFF5252),
     changedRegBg = Color(0x33FF5252),
-    annotation = Color(0xFFD4A72C),  // Desaturated gold — reads as a comment, not a headline
-    annotationBg = Color(0x1FD4A72C),// 12% of the same gold, a faint badge under it
+    annotation = Color(0xFFD4A72C),  // Desaturated gold: reads as a comment, not a headline.
+    annotationBg = Color(0x1FD4A72C),// 12% of the same gold, a faint badge.
     isDark = true
 )
 
-// Calibrated Eye-Comfort Light Mode (Soft, blended, zero eye strain)
+// Light palette: soft, blended surfaces.
 val LightThemeColors = ELFTraceColors(
-    bg = Color(0xFFF8F9FA),          // Soft off-white paper canvas
-    surface = Color(0xFFFFFFFF),     // Pure surface
+    bg = Color(0xFFF8F9FA),          // Off-white paper.
+    surface = Color(0xFFFFFFFF),
     card = Color(0xFFFFFFFF),
-    border = Color(0xFFE2E8F0),      // Gentle border
-    primary = Color(0xFF0284C7),     // Clean, modern sky-blue (blends seamlessly)
-    textPrimary = Color(0xFF1E293B), // Deep readable charcoal
+    border = Color(0xFFE2E8F0),
+    primary = Color(0xFF0284C7),     // Sky blue.
+    textPrimary = Color(0xFF1E293B), // Charcoal text.
     textSecondary = Color(0xFF64748B),
-    address = Color(0xFF16A34A),     // Crisp readable forest green
+    address = Color(0xFF16A34A),     // Forest green.
     hexBytes = Color(0xFF64748B),    // Muted slate grey
-    mnemonic = Color(0xFF0284C7),    // Keyword blue
-    operands = Color(0xFF1E293B),    // High-contrast charcoal
-    register = Color(0xFFD97706),    // Warm deep amber/brown
-    changedReg = Color(0xFFDC2626),  // Crimson red
-    changedRegBg = Color(0xFFFFEBE9),// Soft pink-red highlight
+    mnemonic = Color(0xFF0284C7),    // Keyword blue.
+    operands = Color(0xFF1E293B),    // Charcoal operands.
+    register = Color(0xFFD97706),    // Deep amber.
+    changedReg = Color(0xFFDC2626),  // Crimson.
+    changedRegBg = Color(0xFFFFEBE9),// Soft pink-red highlight.
     annotation = Color(0xFF9C5C05),  // Warm amber, the day-mode sibling of dark's #D4A72C (5.4:1 on card)
-    annotationBg = Color(0xFFFCF3E2),// Amber-tinted badge, so the chip keeps its shape and its warmth
+    annotationBg = Color(0xFFFCF3E2),// Amber-tinted badge fill.
     isDark = false
 )
 
 val LocalELFTraceColors = compositionLocalOf { DarkThemeColors }
 
-// Global fallback accessors
+// Fallback accents for code outside a composition.
 val CyanAccent get() = Color(0xFF00ACC1)
 val GreenAccent get() = Color(0xFF4CAF50)
 // Warm sand, not signal orange: annotation must never outrank disassembly text.

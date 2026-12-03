@@ -929,7 +929,6 @@ impl ElfContext {
         let is_64 = obj_file.is_64();
         let entry = obj_file.entry();
 
-        // Determine e_machine value
         let e_machine = match obj_file.architecture() {
             object::Architecture::Aarch64 => 183, // EM_AARCH64
             object::Architecture::Arm => 40,      // EM_ARM

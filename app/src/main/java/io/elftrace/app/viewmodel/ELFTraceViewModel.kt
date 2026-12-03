@@ -657,8 +657,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val isRunningPlugins: StateFlow<Boolean> = _isRunningPlugins.asStateFlow()
 
     private fun defaultBuiltInPlugins(): List<LoadedPlugin> {
-        // Load plugin manifests from assets/plugins/*.json (P1 refactor:
-        // previously an ~700-line inline listOf of raw JSON strings).
+        // Plugin manifests live in assets/plugins/*.json.
         val builtInJsons: List<String> = try {
             val names = appContext.assets.list("plugins")
                 ?.filter { it.endsWith(".json") }

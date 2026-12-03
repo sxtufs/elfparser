@@ -133,8 +133,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    // Stream-based, zero-copy file picker:
-    // Safely handles 1GB+ APKs by streaming ZIP headers without copying the giant archive to disk.
+    // Streams ZIP headers instead of the archive, so 1 GB+ APKs stay cheap.
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -144,7 +143,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                 val fileName = queryFileName(context, selectedUri)
 
-                // Read first 4 magic bytes to determine file type in 1 millisecond
+                // Probe the first 4 magic bytes.
                 val header = ByteArray(4)
                 var bytesRead = 0
                 try {
@@ -157,7 +156,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 val isZip = bytesRead == 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
 
                 if (isElf) {
-                    // Direct ELF shared library (.so) - small file, copy directly to cache
+                    // .so: copy into the cache.
                     val tempFile = File(context.cacheDir, "input_target.so")
                     try {
                         openRequiredStream(context, selectedUri).use { input ->
@@ -174,7 +173,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 } else if (isZip) {
-                    // APK / XAPK / ZIP bundle - stream-scan .so libraries WITHOUT copying 1GB+ archive to storage!
+                    // APK / XAPK / ZIP: stream-scan the .so entries.
                     val soList = mutableListOf<ApkSoEntry>()
                     try {
                         context.contentResolver.openInputStream(selectedUri)?.use { stream ->
@@ -186,7 +185,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     if (name.endsWith(".so", ignoreCase = true)) {
                                         soList.add(ApkSoEntry(name, entry.size.coerceAtLeast(0)))
                                     } else if (name.endsWith(".apk", ignoreCase = true)) {
-                                        // Scan nested split APK inside .xapk bundle
+                                        // Split APK nested inside an .xapk bundle.
                                         try {
                                             val nestedZip = ZipInputStream(zip)
                                             var nestedEntry = nestedZip.nextEntry
@@ -216,7 +215,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 } else {
-                    // Generic binary - try loading directly
+                    // Anything else: load it directly.
                     val tempFile = File(context.cacheDir, "input_target")
                     try {
                         openRequiredStream(context, selectedUri).use { input ->
@@ -674,7 +673,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             var showSearch by remember { mutableStateOf(false) }
 
-            // Filter chips row with collapsible search trigger at the right end
+            // Filter chips with the search toggle at the right.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -766,7 +765,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 
-            // Virtualized Symbol List with Momentum Fling
+            // Symbol list.
             LazyColumn(
                 modifier = if (windowLayout.isShort) {
                     Modifier.fillMaxWidth().height(280.dp)
@@ -846,7 +845,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         symbolsPane()
     }
 
-    // Loading Dialog during background APK stream scan / SO extraction
+    // Shown while an APK is scanned or a .so extracted.
         if (isScanningApk || isExtractingSo) {
             Dialog(onDismissRequest = {}) {
                 Surface(
@@ -876,7 +875,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // APK Native Library Selection Dialog (Zero-Copy Stream Extraction).
+        // Pick a native library found in the APK.
         // Entries from an installed app carry an apkPath and selectedApkUri is
         // null, so the guard accepts either source.
         if (showApkPicker && (selectedApkUri != null || apkSoList.any { it.apkPath != null })) {
@@ -950,7 +949,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Installed Apps Picker: choose an app, stream-scan its APK(s) for native .so
+        // Installed apps: scan the app's APKs for native libraries.
         if (showInstalledPicker) {
             Dialog(onDismissRequest = { showInstalledPicker = false }) {
                 Surface(
@@ -1349,8 +1348,8 @@ private fun MetadataRow(
 }
 
 /**
- * Stream-extracts ONLY the requested .so file from the APK/ZIP Uri directly.
- * Never writes or copies the giant 1GB+ APK archive to storage!
+ * Stream-extracts only the requested .so from an APK/ZIP Uri; the archive
+ * itself is never copied to storage.
  */
 private fun extractSoFromUri(context: Context, uri: Uri, entryName: String, outFile: File): Boolean {
     return try {

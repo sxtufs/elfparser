@@ -409,10 +409,7 @@ pub fn calculate_entropy_report(ctx: &ElfContext) -> EntropyReport {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Salvaged binary facts shown in the Files tab (former Triage tab, trimmed)
-// ---------------------------------------------------------------------------
-
+// Binary facts shown in the Files tab.
 const DT_RUNPATH: u64 = 29;
 const DT_RPATH: u64 = 15;
 

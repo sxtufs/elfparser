@@ -183,9 +183,9 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
         }
     }
 
-    // --- False-positive filtering (Q2) -------------------------------------
-    // The branch scanners below decode EVERY aligned word of every executable
-    // segment, including literal pools and padding embedded in .text. A data
+    // False-positive filtering: the branch scanners below decode EVERY aligned
+    // word of every executable segment, including literal pools and padding
+    // embedded in .text. A data
     // word that happens to look like `bl <target>` is not a real caller.
     //
     // The ONLY safe filter here is: the target must actually live in an

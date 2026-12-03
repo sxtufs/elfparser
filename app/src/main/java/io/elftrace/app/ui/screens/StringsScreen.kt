@@ -214,8 +214,8 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         list(Modifier.fillMaxWidth())
     }
 
-    // XREF Dialog when tapping a string
-        if (selectedString != null) {
+    // XREF dialog for the tapped string.
+    if (selectedString != null) {
             val str = selectedString!!
             val count = xrefsList.size
             val titleText = when (count) {

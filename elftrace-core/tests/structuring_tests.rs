@@ -60,9 +60,7 @@ fn fixture(rel: &str) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Phase A: Pure Graph Dominators & Post-Dominators
-// ---------------------------------------------------------------------------
+// Phase A: dominators and post-dominators
 
 #[test]
 fn test_structuring_dominators_diamond() {
@@ -179,9 +177,7 @@ fn test_structuring_dominators_loop() {
     assert!(loops.is_reducible);
 }
 
-// ---------------------------------------------------------------------------
-// Phase B: Natural Loops Detection & Reducibility
-// ---------------------------------------------------------------------------
+// Phase B: natural loop detection and reducibility
 
 #[test]
 fn test_structuring_loop_simple_while() {
@@ -387,9 +383,7 @@ fn test_structuring_irreducible_rejected() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Phase C & D: Structured Statements on Real Compiled Binaries
-// ---------------------------------------------------------------------------
+// Phase C & D: structured statements on real compiled binaries
 
 #[test]
 fn test_structuring_if_simple() {
@@ -521,9 +515,7 @@ fn test_structuring_while_continue() {
     assert_compiles(&c_code, "f_continue");
 }
 
-// ---------------------------------------------------------------------------
-// Phase F: Fallback Verification & Differential Equivalence
-// ---------------------------------------------------------------------------
+// Phase F: fallback verification and differential equivalence
 
 #[test]
 fn test_structuring_irreducible_falls_back_to_goto() {

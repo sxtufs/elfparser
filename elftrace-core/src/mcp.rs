@@ -46,10 +46,6 @@ const MAX_CACHED_FILES: usize = 8;
 
 const MAX_HTTP_BODY: usize = 16 * 1024 * 1024;
 
-// ---------------------------------------------------------------------------
-// Request context
-// ---------------------------------------------------------------------------
-
 /// Holds the parsed ELFs for the lifetime of the server.
 ///
 /// A small front-loaded `Vec` is used instead of a `HashMap` so the most
@@ -86,10 +82,6 @@ impl Host {
         Ok(&mut self.files[0].1)
     }
 }
-
-// ---------------------------------------------------------------------------
-// JSON-RPC 2.0 framing
-// ---------------------------------------------------------------------------
 
 struct RpcError {
     code: i64,
@@ -239,10 +231,6 @@ fn truncate_result(text: &str) -> String {
         text.len()
     )
 }
-
-// ---------------------------------------------------------------------------
-// Tool registry
-// ---------------------------------------------------------------------------
 
 fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
@@ -588,10 +576,6 @@ fn bool_prop(description: &str) -> Value {
     json!({"type": "boolean", "description": description})
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
 fn string_arg(args: &Value, key: &str) -> Result<String, String> {
     args.get(key)
         .and_then(Value::as_str)
@@ -704,10 +688,6 @@ fn parse_u64(text: &str) -> Result<u64, String> {
 fn hex(value: u64) -> String {
     format!("0x{value:x}")
 }
-
-// ---------------------------------------------------------------------------
-// Tool implementations
-// ---------------------------------------------------------------------------
 
 fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String> {
     match name {
@@ -1936,10 +1916,6 @@ fn tool_read_bytes(host: &mut Host, args: &Value) -> Result<String, String> {
     .to_string())
 }
 
-// ---------------------------------------------------------------------------
-// stdio transport
-// ---------------------------------------------------------------------------
-
 /// Serve MCP on stdin/stdout: one JSON-RPC message per line, one response line
 /// per request. This is the transport desktop clients launch the binary with.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -1964,10 +1940,6 @@ pub fn serve_stdio() -> std::io::Result<()> {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Streamable HTTP transport
-// ---------------------------------------------------------------------------
 
 /// Serve MCP over Streamable HTTP at `http://<addr>/mcp`.
 ///

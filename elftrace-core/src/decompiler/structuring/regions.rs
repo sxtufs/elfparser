@@ -1281,13 +1281,11 @@ fn collapse_early_exit_ladder(nodes: Vec<StructuredNode>) -> Vec<StructuredNode>
     out
 }
 
-// ---------------------------------------------------------------------------
 // Shared-tail helper extraction: the gotos that inlining and return synthesis
 // deliberately kept (cyclic epilogue chains too big to duplicate per site)
 // are rendered as `static` helper functions. Each goto site becomes
 // `return tail_XXXXXXXX(...);` and the tail body exists exactly once, so the
 // gotos go to zero without the per-site expansion blowup that capped inlining.
-// ---------------------------------------------------------------------------
 
 /// A shared exit tail extracted into a helper function.
 #[derive(Debug, Clone)]
