@@ -1,5 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 pub mod apk;
+pub mod axml;
 pub mod decompiler;
 pub mod disasm;
 pub mod discovery;
@@ -9,6 +10,7 @@ pub mod ghidra;
 pub mod il2cpp;
 pub mod jni_bridge;
 pub mod jni_resolver;
+pub mod manifest;
 pub mod mcp;
 pub mod model;
 pub mod patcher;

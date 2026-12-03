@@ -227,3 +227,212 @@ pub fn pick_library<'a>(
     }
     natives().next()
 }
+
+/// One native library member with the ABI folder it lives in.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NativeLibrary {
+    pub name: String,
+    pub abi: String,
+    pub size: u64,
+}
+
+/// An entry by exact member name.
+pub fn find<'a>(package: &'a Package, name: &str) -> Option<&'a Entry> {
+    package.entries.iter().find(|e| e.name == name)
+}
+
+/// The APK signing schemes present and the SHA-256 of the signer certificate.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Signing {
+    /// `v2`, `v3`, `v3.1` (APK Signing Block) and/or `v1` (JAR signature).
+    pub schemes: Vec<String>,
+    /// Lowercase hex SHA-256 over the first signer certificate's DER encoding.
+    pub signer_sha256: Option<String>,
+    pub error: Option<String>,
+}
+
+const APK_SIG_MAGIC: &[u8; 16] = b"APK Sig Block 42";
+const SIG_V2: u32 = 0x7109_871a;
+const SIG_V3: u32 = 0xf053_68c0;
+const SIG_V3_1: u32 = 0x1b93_ad61;
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    let slice = bytes.get(at..at.checked_add(8)?)?;
+    let mut raw = [0u8; 8];
+    raw.copy_from_slice(slice);
+    Some(u64::from_le_bytes(raw))
+}
+
+/// The pairs region of the APK Signing Block, which sits immediately before
+/// the central directory and ends with its size and magic.
+fn signing_block(bytes: &[u8]) -> Option<&[u8]> {
+    let end = eocd(bytes)?;
+    let cd = read_u32(bytes, end + 16)? as usize;
+    let magic_at = cd.checked_sub(16)?;
+    if bytes.get(magic_at..cd)? != APK_SIG_MAGIC {
+        return None;
+    }
+    let size = usize::try_from(u64_at(bytes, cd - 24)?).ok()?;
+    let start = cd.checked_sub(size.checked_add(8)?)?;
+    let declared = usize::try_from(u64_at(bytes, start)?).ok()?;
+    if declared != size {
+        return None;
+    }
+    bytes.get(start + 8..cd - 24)
+}
+
+/// A length-prefixed byte range: `(content, offset after it)`.
+fn lp(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
+    let len = read_u32(bytes, at)? as usize;
+    let start = at + 4;
+    let end = start.checked_add(len)?;
+    Some((bytes.get(start..end)?, end))
+}
+
+/// Walk v2/v3 scheme block → signers → signer → signed data → certificates
+/// and return the first certificate's DER bytes.
+fn first_certificate(value: &[u8]) -> Option<&[u8]> {
+    let (signers, _) = lp(value, 0)?;
+    let (signer, _) = lp(signers, 0)?;
+    let (signed_data, _) = lp(signer, 0)?;
+    let (_, after_digests) = lp(signed_data, 0)?;
+    let (certificates, _) = lp(signed_data, after_digests)?;
+    let (certificate, _) = lp(certificates, 0)?;
+    (!certificate.is_empty()).then_some(certificate)
+}
+
+/// Read the signing schemes and the signer certificate digest. Never fails:
+/// an unsigned or malformed block is reported in the struct.
+pub fn signing(bytes: &[u8], package: &Package) -> Signing {
+    let mut signing = Signing::default();
+    let has_v1 = package.entries.iter().any(|entry| {
+        let name = entry.name.to_ascii_uppercase();
+        name.starts_with("META-INF/")
+            && (name.ends_with(".RSA") || name.ends_with(".DSA") || name.ends_with(".EC"))
+    });
+
+    let mut certificate: Option<&[u8]> = None;
+    if let Some(pairs) = signing_block(bytes) {
+        let mut offset = 0;
+        while offset + 12 <= pairs.len() {
+            let Some(len) = u64_at(pairs, offset) else {
+                break;
+            };
+            let len = match usize::try_from(len) {
+                Ok(len) if len >= 4 => len,
+                _ => break,
+            };
+            let Some(id) = read_u32(pairs, offset + 8) else {
+                break;
+            };
+            let Some(end) = (offset + 8).checked_add(len) else {
+                break;
+            };
+            let Some(value) = pairs.get(offset + 12..end) else {
+                break;
+            };
+            let scheme = match id {
+                SIG_V2 => Some("v2"),
+                SIG_V3 => Some("v3"),
+                SIG_V3_1 => Some("v3.1"),
+                _ => None,
+            };
+            if let Some(scheme) = scheme {
+                if !signing.schemes.iter().any(|s| s == scheme) {
+                    signing.schemes.push(scheme.to_string());
+                }
+                if certificate.is_none() {
+                    certificate = first_certificate(value);
+                }
+            }
+            offset = end;
+        }
+    }
+    if has_v1 {
+        signing.schemes.push("v1".to_string());
+    }
+    if certificate.is_none()
+        && signing
+            .schemes
+            .iter()
+            .any(|s| s == "v2" || s == "v3" || s == "v3.1")
+    {
+        signing.error = Some("signing block has no readable signer certificate".to_string());
+    }
+    signing.signer_sha256 = certificate.map(|der| {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(der);
+        digest.iter().map(|b| format!("{b:02x}")).collect()
+    });
+    signing
+}
+
+/// Everything phase one of APK support reports about a package.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Summary {
+    pub path: String,
+    pub package: Option<String>,
+    pub version_name: Option<String>,
+    pub version_code: Option<i64>,
+    pub min_sdk: Option<i64>,
+    pub target_sdk: Option<i64>,
+    pub abis: Vec<String>,
+    pub dex_files: Vec<String>,
+    pub libraries: Vec<NativeLibrary>,
+    pub signing: Signing,
+    pub manifest: Option<crate::manifest::Manifest>,
+    /// Why the manifest could not be read, when it could not.
+    pub manifest_error: Option<String>,
+}
+
+/// Read the manifest facts out of an APK buffer.
+pub fn manifest(package: &Package, bytes: &[u8]) -> Result<crate::manifest::Manifest, String> {
+    let entry = find(package, "AndroidManifest.xml")
+        .ok_or("the package has no AndroidManifest.xml at its root")?;
+    let data = extract(bytes, entry)?;
+    crate::manifest::parse(&data)
+}
+
+/// Summarise an APK: identity and SDK range, native libraries, DEX list and
+/// signing. A missing or unreadable manifest is reported, not fatal.
+pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
+    let package = open(path, bytes)?;
+    let (manifest, manifest_error) = match manifest(&package, bytes) {
+        Ok(manifest) => (Some(manifest), None),
+        Err(error) => (None, Some(error)),
+    };
+    let mut dex_files: Vec<String> = package
+        .entries
+        .iter()
+        .filter(|e| e.kind == "dex")
+        .map(|e| e.name.clone())
+        .collect();
+    dex_files.sort();
+    let mut libraries: Vec<NativeLibrary> = package
+        .entries
+        .iter()
+        .filter(|e| e.kind == "native")
+        .map(|e| NativeLibrary {
+            name: e.name.clone(),
+            abi: abi_of(&e.name).unwrap_or_default(),
+            size: e.size,
+        })
+        .collect();
+    libraries.sort_by(|a, b| a.name.cmp(&b.name));
+    let signing = signing(bytes, &package);
+    let detail = manifest.as_ref();
+    Ok(Summary {
+        path: package.path.clone(),
+        package: detail.and_then(|m| m.package.clone()),
+        version_name: detail.and_then(|m| m.version_name.clone()),
+        version_code: detail.and_then(|m| m.version_code),
+        min_sdk: detail.and_then(|m| m.min_sdk),
+        target_sdk: detail.and_then(|m| m.target_sdk),
+        abis: package.abis.clone(),
+        dex_files,
+        libraries,
+        signing,
+        manifest,
+        manifest_error,
+    })
+}

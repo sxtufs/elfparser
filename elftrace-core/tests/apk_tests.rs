@@ -146,3 +146,79 @@ fn a_hostile_size_is_refused() {
     let err = apk::extract(&bytes, &entry).expect_err("oversized entry must be refused");
     assert!(err.contains("limit"), "unexpected error: {err}");
 }
+
+/// Splice an APK Signing Block carrying one v2 signer before the central
+/// directory, the way apksigner lays it out.
+fn with_signing_block(zip: Vec<u8>, cert: &[u8]) -> Vec<u8> {
+    let eocd = zip.len() - 22;
+    let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+
+    let mut certificates = Vec::new();
+    certificates.extend_from_slice(&(cert.len() as u32).to_le_bytes());
+    certificates.extend_from_slice(cert);
+
+    let mut signed_data = Vec::new();
+    signed_data.extend_from_slice(&0u32.to_le_bytes()); // no digests
+    signed_data.extend_from_slice(&(certificates.len() as u32).to_le_bytes());
+    signed_data.extend_from_slice(&certificates);
+    signed_data.extend_from_slice(&0u32.to_le_bytes()); // no attributes
+
+    let mut signer = Vec::new();
+    signer.extend_from_slice(&(signed_data.len() as u32).to_le_bytes());
+    signer.extend_from_slice(&signed_data);
+    signer.extend_from_slice(&0u32.to_le_bytes()); // signatures
+    signer.extend_from_slice(&0u32.to_le_bytes()); // public key
+
+    let mut signers = Vec::new();
+    signers.extend_from_slice(&(signer.len() as u32).to_le_bytes());
+    signers.extend_from_slice(&signer);
+
+    let mut value = Vec::new();
+    value.extend_from_slice(&(signers.len() as u32).to_le_bytes());
+    value.extend_from_slice(&signers);
+
+    let mut pair = Vec::new();
+    pair.extend_from_slice(&((4 + value.len()) as u64).to_le_bytes());
+    pair.extend_from_slice(&0x7109_871au32.to_le_bytes());
+    pair.extend_from_slice(&value);
+
+    // The trailing size counts the pairs plus its own 8 bytes and the magic.
+    let size = (pair.len() + 8 + 16) as u64;
+    let mut block = Vec::new();
+    block.extend_from_slice(&size.to_le_bytes());
+    block.extend_from_slice(&pair);
+    block.extend_from_slice(&size.to_le_bytes());
+    block.extend_from_slice(b"APK Sig Block 42");
+
+    let new_cd = (cd + block.len()) as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(&zip[..cd]);
+    out.extend_from_slice(&block);
+    out.extend_from_slice(&zip[cd..]);
+    let at = out.len() - 22 + 16;
+    out[at..at + 4].copy_from_slice(&new_cd.to_le_bytes());
+    out
+}
+
+#[test]
+fn reads_the_v2_signer_certificate_digest() {
+    let cert = b"FAKE CERT DER";
+    let bytes = with_signing_block(sample(), cert);
+    let package = apk::open("signed.apk", &bytes).expect("zip parses");
+    let signing = apk::signing(&bytes, &package);
+    assert_eq!(signing.schemes, vec!["v2"]);
+    // SHA-256("FAKE CERT DER")
+    assert_eq!(
+        signing.signer_sha256.as_deref(),
+        Some("87cb94b21a6d31739a9db16dc02f39f1720d7c90a664915afc2eb863b729b2ce")
+    );
+}
+
+#[test]
+fn an_unsigned_zip_reports_no_scheme() {
+    let bytes = sample();
+    let package = apk::open("app.apk", &bytes).expect("zip parses");
+    let signing = apk::signing(&bytes, &package);
+    assert!(signing.schemes.is_empty());
+    assert!(signing.signer_sha256.is_none());
+}

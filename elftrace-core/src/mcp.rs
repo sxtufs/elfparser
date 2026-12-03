@@ -236,7 +236,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 32] = [
+const TOOL_NAMES: [&str; 33] = [
     "current_file",
     "list_imports",
     "elf_info",
@@ -269,6 +269,7 @@ const TOOL_NAMES: [&str; 32] = [
     "triage_constant",
     "apk_list",
     "apk_extract",
+    "apk_info",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -530,6 +531,14 @@ fn tool_definitions() -> Value {
                 "entry": string_prop("Exact member name, e.g. lib/arm64-v8a/libfoo.so"),
                 "abi": string_prop("ABI folder to take the first library from (arm64-v8a, armeabi-v7a, x86_64, x86)"),
                 "out": string_prop("Where to write the result; on Android, a bare name lands in the inbox")
+            }), &["path"])
+        },
+        {
+            "name": "apk_info",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex list, and the signing schemes with the signer certificate SHA-256. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "libraries": bool_prop("Include the full native library list (default true)")
             }), &["path"])
         },
         {
@@ -825,6 +834,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "triage_constant" => tool_triage_constant(host, args),
         "apk_list" => tool_apk_list(host, args),
         "apk_extract" => tool_apk_extract(host, args),
+        "apk_info" => tool_apk_info(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2061,6 +2071,16 @@ fn tool_apk_extract(_host: &mut Host, args: &Value) -> Result<String, String> {
         "bytes": data.len(),
     })
     .to_string())
+}
+
+fn tool_apk_info(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (_, bytes) = read_package(&path, args)?;
+    let mut summary = crate::apk::summarize(&path, &bytes)?;
+    if !optional_bool(args, "libraries", true) {
+        summary.libraries.clear();
+    }
+    serde_json::to_string(&summary).map_err(|e| e.to_string())
 }
 
 fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String> {
