@@ -74,11 +74,23 @@ fun McpServerDialog(
         tokenRequired = McpServer.tokenRequired(context)
     }
 
+    /**
+     * Waits until the server reports [up] or about a second passes, and returns
+     * what it reports then. The listener starts and stops on its own thread, so
+     * the previous fixed sleeps sometimes checked the old state.
+     */
+    suspend fun awaitRunning(up: Boolean): Boolean {
+        repeat(20) {
+            if (McpServer.isRunning() == up) return true
+            delay(50)
+        }
+        return McpServer.isRunning() == up
+    }
+
     fun enableServer() {
         McpServerService.start(context, McpServer.port(context))
         scope.launch {
-            delay(300)
-            running = McpServer.isRunning()
+            running = awaitRunning(true)
             refresh()
             if (!running) Toast.makeText(context, "MCP server failed to start", Toast.LENGTH_SHORT).show()
         }
@@ -96,14 +108,13 @@ fun McpServerDialog(
         McpServer.setTokenRequired(context, tokenRequired)
         refresh()
         if (restart) {
-            // The listener closes on its own thread, so give it time before the
-            // new instance tries the same port.
-            McpServerService.stop(context)
+            // start_server stops the previous listener and rebinds on the new
+            // port (or token) itself, so the service is only nudged: stopping it
+            // first would let its own teardown kill the fresh listener, and the
+            // old 400 ms sleep between the two is no longer needed.
+            McpServerService.start(context, McpServer.port(context))
             scope.launch {
-                delay(400)
-                McpServerService.start(context, McpServer.port(context))
-                delay(400)
-                running = McpServer.isRunning()
+                running = awaitRunning(true)
                 refresh()
             }
         }
@@ -123,8 +134,7 @@ fun McpServerDialog(
         if (!on) {
             McpServerService.stop(context)
             scope.launch {
-                delay(150)
-                running = McpServer.isRunning()
+                running = awaitRunning(false)
             }
             return
         }

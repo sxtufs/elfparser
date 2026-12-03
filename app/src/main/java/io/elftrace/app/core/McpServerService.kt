@@ -39,10 +39,23 @@ class McpServerService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        /**
+         * Stops the service, and with it the listener (see [onDestroy]).
+         *
+         * [Context.stopService] rather than an `ACTION_STOP` intent: an
+         * `ACTION_STOP` intent has to arrive through `startService`, which
+         * throws on Android 12+ when the process is in the background. This is
+         * called from the dialog and from the notification's Stop action, and
+         * neither is guaranteed to be a foreground start. No stop intent is
+         * needed — the notification only exists while the service runs.
+         */
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, McpServerService::class.java).apply { action = ACTION_STOP }
-            )
+            val intent = Intent(context, McpServerService::class.java)
+            if (!context.stopService(intent)) {
+                // Nothing to destroy (already stopped): make sure the native
+                // listener is down too, so a toggle back on starts cleanly.
+                JNIBridge.stopMcp()
+            }
         }
     }
 
@@ -56,7 +69,11 @@ class McpServerService : Service() {
             return START_NOT_STICKY
         }
 
-        val port = intent?.getIntExtra(EXTRA_PORT, McpServer.DEFAULT_PORT) ?: McpServer.DEFAULT_PORT
+        // A sticky restart has a null intent: fall back to the saved port, not
+        // the default, or the restarted server binds a port the client URL in
+        // the notification no longer points at.
+        val port = intent?.getIntExtra(EXTRA_PORT, McpServer.port(this))
+            ?: McpServer.port(this)
         // startForeground must come quickly on Android 8+; post a placeholder
         // first, then update it with the real result.
         startForegroundCompat(buildNotification("Starting MCP server…", null))

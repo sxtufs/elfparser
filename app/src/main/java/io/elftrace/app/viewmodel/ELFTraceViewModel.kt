@@ -12,7 +12,9 @@ import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,15 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /// its Unicorn engine are not thread-safe; one thread avoids data races and
     /// concurrent `&`/`&mut` aliasing.
     private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    /**
+     * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
+     * is cancelled before `onCleared`, but a JNI call already executing is not
+     * interrupted — closing the handle on the main thread would free the
+     * `ElfContext` under it. Queueing the close on the same single-threaded
+     * dispatcher serialises it behind whatever native call is in flight.
+     */
+    private val teardownScope = CoroutineScope(SupervisorJob() + nativeDispatcher)
 
     /** Workspace storage: recent files, last position, renames, bookmarks, journal. */
     private val store = WorkspaceStore.create(app)
@@ -254,16 +265,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         super.onCleared()
         // Release the native ElfContext deterministically instead of waiting
-        // for the GC to run a (removed) finalizer. This runs on the main thread
-        // but is the only remaining reference, so no native call can be in
-        // flight on the dispatcher once the ViewModel is being cleared.
-        try {
-            _bridge.value?.close()
-        } catch (_: Throwable) {
-        }
+        // for the GC. This is queued on the native dispatcher so it cannot free
+        // the context underneath a JNI call that is still running (cancelling
+        // viewModelScope does not interrupt one already executing).
+        val bridge = _bridge.value
         _bridge.value = null
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
-        try { store.close() } catch (_: Throwable) {}
+        val store = this.store
+        teardownScope.launch {
+            try {
+                bridge?.close()
+            } catch (_: Throwable) {
+            }
+            try { store.close() } catch (_: Throwable) {}
+        }
     }
 
     fun loadElf(path: String, fileName: String = "", knownKey: String? = null) {

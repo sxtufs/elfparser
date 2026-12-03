@@ -1192,8 +1192,16 @@ impl ElfContext {
             }
             if let Some(sec_end) = sec_addr.checked_add(sec_size) {
                 if vaddr >= sec_addr && vaddr < sec_end {
-                    if let Some((file_off, _)) = section.file_range() {
-                        return Some(file_off + (vaddr - sec_addr));
+                    let delta = vaddr - sec_addr;
+                    // `size()` can exceed the bytes actually present in the file
+                    // (SHT_NOBITS/compressed or a crafted header), so the file
+                    // range, not the section range, bounds the result.
+                    if let Some((file_off, file_size)) = section.file_range() {
+                        if delta < file_size {
+                            if let Some(offset) = file_off.checked_add(delta) {
+                                return Some(offset);
+                            }
+                        }
                     }
                 }
             }

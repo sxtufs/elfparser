@@ -301,8 +301,15 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         // An ARM32 export can sit on a Thumb import veneer: .dynsym names the
         // trampoline, and the function the name really points at lives at a
         // sibling address. Follow that shared name once before giving up.
-        if arm32 && is_thumb_veneer(ctx, address) {
-            let here = &ctx.syms_map[&address];
+        let veneer_here = if arm32 && is_thumb_veneer(ctx, address) {
+            // The veneer test only looks at the bytes at `address`; a stripped
+            // image can have veneer-shaped code with no symbol there, and
+            // indexing the map would panic.
+            ctx.syms_map.get(&address)
+        } else {
+            None
+        };
+        if let Some(here) = veneer_here {
             let sibling = ctx
                 .syms_map
                 .values()

@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import androidx.room.Upsert
 import java.io.File
 import java.security.MessageDigest
@@ -70,6 +71,21 @@ interface WorkspaceDao {
 
     @Query("DELETE FROM sessions WHERE fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 10)")
     suspend fun trimSessions()
+
+    @Query("DELETE FROM renames WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
+    suspend fun trimRenames()
+
+    @Query("DELETE FROM bookmarks WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
+    suspend fun trimBookmarks()
+
+    @Query("DELETE FROM journal WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
+    suspend fun trimJournal()
+
+    @Query("DELETE FROM renames WHERE fileKey = :fileKey")
+    suspend fun forgetRenames(fileKey: String)
+
+    @Query("DELETE FROM bookmarks WHERE fileKey = :fileKey")
+    suspend fun forgetBookmarks(fileKey: String)
 
     @Query("UPDATE sessions SET lastAddress = :address, lastName = :name WHERE fileKey = :fileKey")
     suspend fun savePosition(fileKey: String, address: Long, name: String)
@@ -150,7 +166,7 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
         }
     }
 
-    suspend fun touchSession(fileKey: String, path: String, displayName: String) {
+    suspend fun touchSession(fileKey: String, path: String, displayName: String) = db.withTransaction {
         val existing = db.dao().recentSessions(10).firstOrNull { it.fileKey == fileKey }
         db.dao().upsertSession(
             (existing ?: SessionRecord(fileKey, path, displayName, 0L)).copy(
@@ -159,7 +175,12 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
                 lastOpened = System.currentTimeMillis()
             )
         )
+        // Renames, bookmarks and the journal are keyed by fileKey, so a trimmed
+        // session would leave its rows behind with nothing pointing at them.
         db.dao().trimSessions()
+        db.dao().trimRenames()
+        db.dao().trimBookmarks()
+        db.dao().trimJournal()
     }
 
     suspend fun savePosition(fileKey: String, address: Long, name: String) =
@@ -167,7 +188,12 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
 
     suspend fun recentSessions(limit: Int = 5): List<SessionRecord> = db.dao().recentSessions(limit)
 
-    suspend fun forgetSession(fileKey: String) = db.dao().forgetSession(fileKey)
+    suspend fun forgetSession(fileKey: String) = db.withTransaction {
+        db.dao().forgetSession(fileKey)
+        db.dao().forgetRenames(fileKey)
+        db.dao().forgetBookmarks(fileKey)
+        db.dao().clearJournal(fileKey)
+    }
 
     suspend fun saveRename(fileKey: String, address: Long, name: String) =
         db.dao().saveRename(RenameRecord(fileKey, address, name))

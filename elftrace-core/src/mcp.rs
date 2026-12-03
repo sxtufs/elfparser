@@ -2248,11 +2248,31 @@ fn is_absolute_output(output: &str) -> bool {
 /// clients that cannot send headers); `running_auth` reports which mode is up.
 /// Starting while already running stops the previous instance first.
 pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
-    let listener = TcpListener::bind(addr).map_err(|e| format!("cannot bind {addr}: {e}"))?;
+    // Stop first, then bind. Binding first made a restart on the same port fail
+    // with "address in use" while the old accept loop still held the socket,
+    // leaving the caller with an error even though the old server was alive.
+    // The accept loop notices the stop flag within 50 ms, so retry briefly.
+    stop_server();
+    let mut listener = None;
+    let mut last_err = String::new();
+    for _ in 0..10 {
+        match TcpListener::bind(addr) {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+    let listener = match listener {
+        Some(l) => l,
+        None => return Err(format!("cannot bind {addr}: {last_err}")),
+    };
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
     let url = format!("http://{bound}/mcp");
-
-    stop_server();
 
     let stop = Arc::new(AtomicBool::new(false));
     let token = token.trim();
@@ -2393,9 +2413,12 @@ fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
         .header("authorization")
         .map(|value| {
             let value = value.trim();
-            match value.len() >= 7 && value[..7].eq_ignore_ascii_case("bearer ") {
-                true => value[7..].trim(),
-                false => value,
+            // `get(..7)` instead of `value[..7]`: a client can send a header
+            // whose 7th byte splits a multi-byte character, and slicing by a
+            // non-boundary index panics the connection thread.
+            match value.get(..7) {
+                Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => value[7..].trim(),
+                _ => value,
             }
         })
         .or_else(|| request.header("x-mcp-token"))
@@ -2622,6 +2645,34 @@ mod tests {
             .query_token(),
             None
         );
+    }
+
+    #[test]
+    fn auth_header_with_multibyte_value_does_not_panic() {
+        let with_header = |value: &str| HttpRequest {
+            method: "POST".into(),
+            path: "/mcp".into(),
+            query: String::new(),
+            headers: vec![("Authorization".into(), value.into())],
+            body: String::new(),
+        };
+        // Byte index 7 splits the fourth 'é' (each is two bytes). Slicing the
+        // header at a non-char boundary used to panic the connection thread.
+        assert!(!request_has_token(&with_header("ééééé"), "s3cret"));
+        assert!(!request_has_token(&with_header("Béarer s3cret"), "s3cret"));
+    }
+
+    #[test]
+    fn start_server_can_restart_on_the_same_port() {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = probe.local_addr().unwrap().to_string();
+        drop(probe);
+        assert!(start_server(&addr, "tok").is_ok(), "first start");
+        assert!(
+            start_server(&addr, "tok").is_ok(),
+            "restart on the same port must stop the previous listener first"
+        );
+        stop_server();
     }
 
     #[test]

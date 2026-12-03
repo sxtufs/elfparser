@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -112,7 +113,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 val fileName = queryFileName(context, selectedUri)
                 val tempFile = File(context.cacheDir, fileName)
                 try {
-                    context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                    openRequiredStream(context, selectedUri).use { input ->
                         FileOutputStream(tempFile).use { output -> input.copyTo(output) }
                     }
                     withContext(Dispatchers.Main) {
@@ -150,7 +151,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 var bytesRead = 0
                 try {
                     context.contentResolver.openInputStream(selectedUri)?.use { input ->
-                        bytesRead = input.read(header, 0, 4)
+                        bytesRead = readUpTo(input, header)
                     }
                 } catch (_: Exception) {}
 
@@ -161,7 +162,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     // Direct ELF shared library (.so) - small file, copy directly to cache
                     val tempFile = File(context.cacheDir, "input_target.so")
                     try {
-                        context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                        openRequiredStream(context, selectedUri).use { input ->
                             FileOutputStream(tempFile).use { output -> input.copyTo(output) }
                         }
                         withContext(Dispatchers.Main) {
@@ -220,7 +221,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     // Generic binary - try loading directly
                     val tempFile = File(context.cacheDir, "input_target")
                     try {
-                        context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                        openRequiredStream(context, selectedUri).use { input ->
                             FileOutputStream(tempFile).use { output -> input.copyTo(output) }
                         }
                         withContext(Dispatchers.Main) {
@@ -920,6 +921,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showApkPicker = false
                                                         viewModel.loadElf(extracted.absolutePath, simpleName)
                                                     } else {
+                                                        // A failed stream extraction can leave a
+                                                        // truncated .so behind; never keep it.
+                                                        extracted.delete()
                                                         Toast.makeText(context, "Failed to extract $simpleName", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
@@ -1414,6 +1418,26 @@ private fun extractSoFromUri(context: Context, uri: Uri, entryName: String, outF
     }
 }
 
+/**
+ * `openInputStream` returns null when the URI is gone or the provider refuses.
+ * The `?.use {}` form silently skips the copy in that case, leaving the previous
+ * file in place so the app loads a stale binary under the new name. Fail loudly.
+ */
+private fun openRequiredStream(context: Context, uri: Uri): InputStream =
+    context.contentResolver.openInputStream(uri)
+        ?: throw java.io.IOException("Cannot read the selected file")
+
+/** `InputStream.read` may return fewer bytes than asked for; keep reading. */
+private fun readUpTo(input: InputStream, buffer: ByteArray): Int {
+    var total = 0
+    while (total < buffer.size) {
+        val n = input.read(buffer, total, buffer.size - total)
+        if (n <= 0) break
+        total += n
+    }
+    return total
+}
+
 private fun queryFileName(context: Context, uri: Uri): String {
     var name = "target.so"
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -1422,7 +1446,11 @@ private fun queryFileName(context: Context, uri: Uri): String {
             name = cursor.getString(nameIndex) ?: name
         }
     }
-    return name
+    // DISPLAY_NAME is provider-supplied: a hostile or sloppy provider can send
+    // "../databases/x" or an absolute path, and this name is used as a file name
+    // under cacheDir. Keep only the last path component.
+    val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
+    return base.ifEmpty { "target.so" }
 }
 
 /**

@@ -3,10 +3,26 @@ package io.elftrace.app.core
 import io.elftrace.app.core.models.*
 import com.google.gson.Gson
 
-class JNIBridge private constructor(val handle: Long, val path: String) : java.io.Closeable {
+class JNIBridge private constructor(private val nativeHandle: Long, val path: String) : java.io.Closeable {
 
     private val gson = Gson()
+    @Volatile
     private var isClosed = false
+
+    /**
+     * The native context, for one call.
+     *
+     * Every call runs on the ViewModel's single native dispatcher, which is also
+     * where [close] is queued, so a close cannot land in the middle of a call.
+     * This check is the belt to that brace: a call that reaches a closed bridge
+     * (a stray thread, a late callback after `onCleared`) throws instead of
+     * dereferencing freed native memory and taking the process down with it.
+     */
+    private val handle: Long
+        get() {
+            check(!isClosed) { "JNIBridge($path) is closed" }
+            return nativeHandle
+        }
 
     companion object {
         init {
@@ -312,12 +328,14 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
     fun undoLen(): Int = undoLen(handle)
 
     override fun close() {
-        // Not synchronized: close() is only called from the single native
-        // dispatcher thread (ViewModel) or from onCleared(), never concurrently.
-        if (!isClosed && handle != 0L) {
-            finalize0(handle)
+        // Synchronised so a close queued from teardown cannot interleave with a
+        // second close. The flag is set before the native free: a caller that
+        // races in afterwards sees "closed" instead of a dangling handle.
+        synchronized(this) {
+            if (isClosed) return
             isClosed = true
         }
+        if (nativeHandle != 0L) finalize0(nativeHandle)
     }
 
     // NOTE: no Kotlin finalize() override. It ran on the GC finalizer thread,

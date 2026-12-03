@@ -125,6 +125,15 @@ where
 
 // Native handlers.
 
+/// A zero-length byte array, or `null` when the VM refuses (out of memory).
+/// `new_byte_array(0).unwrap()` would otherwise abort the app on that error.
+unsafe fn empty_byte_array(env: &JNIEnv) -> jbyteArray {
+    match env.new_byte_array(0) {
+        Ok(array) => array.as_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 unsafe fn handle_init(env: &mut JNIEnv, path_str: JString) -> jlong {
     let path: String = match env.get_string(&path_str) {
         Ok(s) => s.into(),
@@ -495,7 +504,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
     length: jint,
 ) -> jbyteArray {
     if handle == 0 || length <= 0 {
-        return env.new_byte_array(0).unwrap().as_raw();
+        return empty_byte_array(&env);
     }
     let ctx = &*(handle as *const ElfContext);
     // Only resolve through the program headers. The previous code silently fell
@@ -504,10 +513,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
     // tool that silent-wrong-data behaviour is worse than an empty result.
     let offset = match ctx.vaddr_to_offset(address as u64) {
         Some(off) => off as usize,
-        None => return env.new_byte_array(0).unwrap().as_raw(),
+        None => return empty_byte_array(&env),
     };
 
-    let len = (length as usize).min(ctx.raw.len().saturating_sub(offset));
+    // A section header may claim a larger file range than the file holds, so
+    // `offset` can land past EOF. Slicing then panics, and a panic across this
+    // `extern "C"` boundary aborts the whole app.
+    if offset >= ctx.raw.len() {
+        return empty_byte_array(&env);
+    }
+    let len = (length as usize)
+        .min(ctx.raw.len() - offset)
+        .min(i32::MAX as usize);
     let slice = &ctx.raw[offset..offset + len];
     let byte_arr = match env.new_byte_array(slice.len() as i32) {
         Ok(a) => a,
