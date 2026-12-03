@@ -405,12 +405,14 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     .background(colors.card, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = flowchartText.ifEmpty { "/* Select a function to view its control flow graph */" },
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp
-                )
+                if (flowchartText.isNotEmpty()) {
+                    Text(
+                        text = flowchartText,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                }
             }
         } else {
             // Pannable, zoomable graph canvas.

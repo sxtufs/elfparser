@@ -75,7 +75,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -88,7 +88,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             onClick = { showEditor = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(30.dp)
                         ) {
                             Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
@@ -98,7 +98,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             onClick = { showAddDialog = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(30.dp)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
@@ -106,7 +106,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -127,7 +127,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     IconButton(
                         enabled = bridge != null && !isRunning,
                         onClick = { viewModel.runAllEnabledPlugins() },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         if (isRunning) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)

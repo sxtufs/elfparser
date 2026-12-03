@@ -116,7 +116,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     }
 
     val displayedText = remember(decompileCode) {
-        cleanPseudoC(decompileCode.ifEmpty { "// Select a function to decompile" })
+        cleanPseudoC(decompileCode)
     }
 
     val highlightedCode = remember(displayedText, searchQuery, colors) {
@@ -249,7 +249,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Find in C code...",
+                                text = "Find in C code",
                                 color = colors.textSecondary,
                                 fontSize = 12.sp
                             )
