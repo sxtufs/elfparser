@@ -34,21 +34,6 @@ pub struct JumpTable {
     pub default_target: Option<u64>,
 }
 
-impl JumpTable {
-    /// Distinct absolute targets across all cases (for CFG edge insertion).
-    pub fn target_set(&self) -> Vec<u64> {
-        let mut v: Vec<u64> = self.cases.iter().map(|(_, t)| *t).collect();
-        v.sort_unstable();
-        v.dedup();
-        if let Some(d) = self.default_target {
-            if !v.contains(&d) {
-                v.push(d);
-            }
-        }
-        v
-    }
-}
-
 /// Parse a register operand token like "x0" / "w0" to its index.
 fn reg_index(tok: &str) -> Option<u32> {
     let t = tok.trim().to_lowercase();

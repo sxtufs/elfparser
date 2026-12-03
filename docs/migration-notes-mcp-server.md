@@ -111,8 +111,9 @@ server binds only while the switch is on.
 - Roll back the whole change: revert the commit(s); the app then has no MCP
   entry point and the desktop binary again defaults to 8989 only if that line is
   reverted too.
-- Port back-out: change `DEFAULT_HTTP_PORT` in `mcp.rs` and
-  `DEFAULT_HTTP_ADDR` in `src/bin/elftrace-mcp.rs`; nothing else depends on it.
+- Port back-out: change `McpServer.DEFAULT_PORT` in `McpServer.kt` and
+  `DEFAULT_HTTP_ADDR` in `elftrace-core/src/bin/elftrace-mcp.rs`; nothing else
+  depends on it.
 
 ## Verification
 

@@ -3,7 +3,6 @@ package io.elftrace.app.viewmodel
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.JNIBridge
@@ -64,7 +63,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     data class NavPoint(val address: Long, val name: String)
 
     private val _navStack = MutableStateFlow<List<NavPoint>>(emptyList())
-    val navStack: StateFlow<List<NavPoint>> = _navStack.asStateFlow()
 
     private val _canGoBack = MutableStateFlow(false)
     val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
@@ -246,12 +244,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _stringsList = MutableStateFlow<List<StringItem>>(emptyList())
     val stringsList: StateFlow<List<StringItem>> = _stringsList.asStateFlow()
 
-    private val _binaryFacts = MutableStateFlow<BinaryFacts?>(null)
-    val binaryFacts: StateFlow<BinaryFacts?> = _binaryFacts.asStateFlow()
-
-    private val _scanReport = MutableStateFlow<ScanReport?>(null)
-    val scanReport: StateFlow<ScanReport?> = _scanReport.asStateFlow()
-
     private val _currentAddress = MutableStateFlow<Long>(0)
     val currentAddress: StateFlow<Long> = _currentAddress.asStateFlow()
 
@@ -347,7 +339,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 ?: firstSym?.displayName ?: "entry"
             selectFunction(firstAddr, firstName, pushHistory = false)
             _stringsList.value = b.getStrings()
-            _binaryFacts.value = b.getBinaryFacts()
         }
     }
 
@@ -484,13 +475,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun forgetRecent(fileKey: String) {
-        viewModelScope.launch(nativeDispatcher) {
-            store.forgetSession(fileKey)
-            _recentSessions.value = store.recentSessions()
-        }
-    }
-
     private fun List<Int>.asBytes(): ByteArray = ByteArray(size) { this[it].toByte() }
 
     /**
@@ -615,20 +599,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             val hierarchy = b.getHierarchy(address)
             launch(Dispatchers.Main) { onResult(hierarchy) }
-        }
-    }
-
-    fun runSecurityScan() {
-        viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value ?: return@launch
-            _scanReport.value = b.scanSecurity()
-        }
-    }
-
-    fun refreshSecurityScan() {
-        viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value ?: return@launch
-            _scanReport.value = b.scanSecurity()
         }
     }
 
@@ -784,12 +754,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             Result.success(manifest)
         } catch (e: Exception) {
             Result.failure(e)
-        }
-    }
-
-    fun togglePlugin(id: String) {
-        _plugins.value = _plugins.value.map {
-            if (it.manifest.id == id) it.copy(enabled = !it.enabled) else it
         }
     }
 

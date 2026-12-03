@@ -68,17 +68,8 @@ val LightThemeColors = ELFTraceColors(
 val LocalELFTraceColors = compositionLocalOf { DarkThemeColors }
 
 // Global fallback accessors
-val BgDark get() = Color(0xFF181A1F)
-val SurfaceDark get() = Color(0xFF21252B)
-val CardDark get() = Color(0xFF282C34)
 val CyanAccent get() = Color(0xFF00ACC1)
 val GreenAccent get() = Color(0xFF4CAF50)
 // Warm sand, not signal orange: annotation must never outrank disassembly text.
 val AmberAccent get() = Color(0xFFD4A72C)
 val RedAccent get() = Color(0xFFE53935)
-val ColorAddress get() = Color(0xFF81C784)
-val ColorHexBytes get() = Color(0xFF78909C)
-val ColorMnemonic get() = Color(0xFF80D8FF)
-val ColorOperands get() = Color(0xFFCFD8DC)
-val ColorRegister get() = Color(0xFFFFD54F)
-val ColorChangedReg get() = Color(0xFFFF5252)

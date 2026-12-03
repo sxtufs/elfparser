@@ -161,34 +161,6 @@ data class SecurityFinding(
     val description: String = ""
 )
 
-data class ScanReport(
-    val total_findings: Int = 0,
-    val findings: List<SecurityFinding> = emptyList()
-)
-
-data class SectionEntropy(
-    val name: String = "",
-    val address: Long = 0,
-    val size: Long = 0,
-    val entropy: Double = 0.0,
-    val is_executable: Boolean = false,
-    val is_high_entropy: Boolean = false,
-    val status: String = ""
-)
-
-data class BinaryFacts(
-    val rpath: String? = null,
-    val init_constructors: Int = 0
-)
-
-data class EntropyReport(
-    val overall_entropy: Double = 0.0,
-    val overall_verdict: String = "",
-    val is_likely_packed: Boolean = false,
-    val sections: List<SectionEntropy> = emptyList()
-)
-
-
 data class CodeIns(
     val data: List<Instruction> = emptyList()
 )

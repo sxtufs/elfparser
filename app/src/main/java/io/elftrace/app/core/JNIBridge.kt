@@ -82,11 +82,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun getXrefs(handle: Long, address: Long): String
         @JvmStatic private external fun getHierarchy(handle: Long, address: Long): String
 
-        // Quick Patcher & Security Scanner
+        // Quick Patcher
         @JvmStatic private external fun quickPatch(handle: Long, address: Long, patchType: Int, thumb: Boolean): String
-        @JvmStatic private external fun scanSecurity(handle: Long): String
-        @JvmStatic private external fun getEntropyReport(handle: Long): String
-        @JvmStatic private external fun getBinaryFacts(handle: Long): String
 
         // Unity Il2Cpp Metadata Resolvers
         @JvmStatic private external fun loadScriptJson(handle: Long, path: String): Int
@@ -155,10 +152,6 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         return dec0(4, handle, address)
     }
 
-    fun getDisassemblyText(address: Long): String {
-        return dec0(2, handle, address) // Mode 2: Annotated disassembly
-    }
-
     fun getFlowchartText(address: Long): String {
         return dec0(3, handle, address) // Mode 3: Control flow graph
     }
@@ -212,39 +205,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
-    fun scanSecurity(): ScanReport {
-        val json = scanSecurity(handle)
-        return try {
-            gson.fromJson(json, ScanReport::class.java) ?: ScanReport()
-        } catch (e: Exception) {
-            ScanReport()
-        }
-    }
-
-    fun getEntropyReport(): EntropyReport {
-        val json = getEntropyReport(handle)
-        return try {
-            gson.fromJson(json, EntropyReport::class.java) ?: EntropyReport()
-        } catch (e: Exception) {
-            EntropyReport()
-        }
-    }
-
-    fun getBinaryFacts(): BinaryFacts {
-        val json = getBinaryFacts(handle)
-        return try {
-            gson.fromJson(json, BinaryFacts::class.java) ?: BinaryFacts()
-        } catch (e: Exception) {
-            BinaryFacts()
-        }
+    fun loadGlobalMetadata(path: String): Int {
+        return loadGlobalMetadata(handle, path)
     }
 
     fun loadScriptJson(path: String): Int {
         return loadScriptJson(handle, path)
-    }
-
-    fun loadGlobalMetadata(path: String): Int {
-        return loadGlobalMetadata(handle, path)
     }
 
     fun renameFunction(address: Long, newName: String): Boolean {

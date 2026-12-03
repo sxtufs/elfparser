@@ -386,7 +386,7 @@ pub struct ElfContext {
     /// lookups. Built lazily on first use; invalidated together with info_cache.
     symbol_index: std::sync::RwLock<Option<Vec<(u64, u64, String)>>>,
     /// LIFO undo log: (address, original bytes) pushed before every in-place
-    /// patch. `undo_last`/`undo_all` restore them. Shared by every patch path
+    /// patch. `undo_last` restores them. Shared by every patch path
     /// (quick, assemble, plugin, propagation, hex) so a single Undo covers all.
     undo_stack: Vec<(u64, Vec<u8>)>,
     /// Imported symbol name per GOT slot (relocation `r_offset`), with the PLT
@@ -1228,54 +1228,6 @@ impl ElfContext {
         None
     }
 
-    /// True when `vaddr` lies inside a loadable segment's *memory* image but
-    /// beyond its file-backed bytes — i.e. a `.bss` / `NOBITS` section or the
-    /// zero-fill tail of a `PT_LOAD` segment (`p_memsz > p_filesz`). Such bytes
-    /// read as 0 at runtime but have no backing bytes in `self.raw`.
-    pub fn is_zero_fill_vaddr(&self, vaddr: u64) -> bool {
-        if vaddr == 0 {
-            return false;
-        }
-        let obj_file = match object::File::parse(&*self.raw) {
-            Ok(f) => f,
-            Err(_) => return false,
-        };
-
-        // NOBITS sections (.bss, .tbss) have an address+size but no file range.
-        for section in obj_file.sections() {
-            let sec_addr = section.address();
-            let sec_size = section.size();
-            if sec_addr == 0 || sec_size == 0 {
-                continue;
-            }
-            if let Some(sec_end) = sec_addr.checked_add(sec_size) {
-                if vaddr >= sec_addr && vaddr < sec_end {
-                    match section.file_range() {
-                        Some((_, fsize)) if (vaddr - sec_addr) < fsize => return false,
-                        _ => return true,
-                    }
-                }
-            }
-        }
-
-        // Segment tail: inside p_memsz but past p_filesz.
-        for segment in obj_file.segments() {
-            let seg_addr = segment.address();
-            let seg_size = segment.size();
-            if seg_size == 0 {
-                continue;
-            }
-            if let Some(seg_end) = seg_addr.checked_add(seg_size) {
-                if vaddr >= seg_addr && vaddr < seg_end {
-                    let (_, file_size) = segment.file_range();
-                    return (vaddr - seg_addr) >= file_size;
-                }
-            }
-        }
-
-        false
-    }
-
     pub fn offset_to_vaddr(&self, offset: u64) -> Option<u64> {
         let obj_file = object::File::parse(&*self.raw).ok()?;
 
@@ -1730,16 +1682,6 @@ impl ElfContext {
         }
         self.raw[offset..offset + original.len()].copy_from_slice(&original);
         Some(address)
-    }
-
-    /// Revert every recorded patch, newest first. Returns how many were undone.
-    #[allow(dead_code)]
-    pub fn undo_all(&mut self) -> usize {
-        let mut n = 0;
-        while self.undo_last().is_some() {
-            n += 1;
-        }
-        n
     }
 }
 

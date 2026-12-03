@@ -125,20 +125,6 @@ impl IrExpr {
     pub fn reg(name: &str, ty: IrType) -> Self {
         IrExpr::Reg(name.to_lowercase(), ty)
     }
-
-    pub fn get_type(&self) -> IrType {
-        match self {
-            IrExpr::Const(_) => IrType::Int64,
-            IrExpr::StringLit(_) => IrType::Int64,
-            IrExpr::Reg(_, ty) => *ty,
-            IrExpr::StackVar { ty, .. } => *ty,
-            IrExpr::Unary(_, _, ty) => *ty,
-            IrExpr::Binary(_, _, _, ty) => *ty,
-            IrExpr::Load { ty, .. } => *ty,
-            IrExpr::Ternary { ty, .. } => *ty,
-            IrExpr::Call { ret_ty, .. } => *ret_ty,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

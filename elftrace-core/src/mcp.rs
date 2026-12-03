@@ -1969,11 +1969,6 @@ pub fn serve_stdio() -> std::io::Result<()> {
 // Streamable HTTP transport
 // ---------------------------------------------------------------------------
 
-/// Port the in-app server listens on. Deliberately not 8989: that port is what
-/// the desktop `--http` default used to be, and the phone should not collide
-/// with a local dev server on the same network.
-pub const DEFAULT_HTTP_PORT: u16 = 8765;
-
 /// Serve MCP over Streamable HTTP at `http://<addr>/mcp`.
 ///
 /// Stateless: no `Mcp-Session-Id` is issued or required, and each POST is
