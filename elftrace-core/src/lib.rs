@@ -2,6 +2,7 @@
 pub mod apk;
 pub mod axml;
 pub mod decompiler;
+pub mod dex;
 pub mod disasm;
 pub mod discovery;
 pub mod elf_parser;

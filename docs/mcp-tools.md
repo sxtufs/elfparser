@@ -61,6 +61,8 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `apk_list` | `path`, `kind`? | Members of an APK/XAPK/zip: native libraries under `lib/<abi>/`, `classes*.dex`, the ABI folders found (`arm64-v8a` first) |
 | `apk_extract` | `path`, `entry` or `abi`, `out`? | Writes one member out (a `.so` by exact name, by ABI, or the best native library; or a `classes.dex`) and returns where it landed |
 | `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags, native libraries per ABI, `classes*.dex` with class/method/string counts, signing schemes (`v1`/`v2`/`v3`) and the signer certificate SHA-256 |
+| `dex_info` | `path` | A `.dex` file: version, class/method/string counts, and whether droidsaw re-emits it byte-identically under preservation mode (`roundtrip_identical`, `differing_bytes`, `emit_error`) |
+| `dex_classes` | `path`, `filter`?, `limit`? | Classes declared in a `.dex`: descriptor, source file, method count; `filter` is a case-insensitive descriptor substring |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their

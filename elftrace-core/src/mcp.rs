@@ -236,7 +236,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 33] = [
+const TOOL_NAMES: [&str; 35] = [
     "current_file",
     "list_imports",
     "elf_info",
@@ -270,6 +270,8 @@ const TOOL_NAMES: [&str; 33] = [
     "apk_list",
     "apk_extract",
     "apk_info",
+    "dex_info",
+    "dex_classes",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -539,6 +541,22 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk/.xapk/.zip"),
                 "libraries": bool_prop("Include the full native library list (default true)")
+            }), &["path"])
+        },
+        {
+            "name": "dex_info",
+            "description": "Read a .dex: version, class/method/string counts, and whether droidsaw can re-emit it byte-identically under preservation mode. A non-identical or failed emit is reported in 'emit_error'/'differing_bytes', not hidden — ELFTrace only rewrites a DEX when 'roundtrip_identical' is true.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .dex file")
+            }), &["path"])
+        },
+        {
+            "name": "dex_classes",
+            "description": "List classes declared in a .dex file: descriptor, source file and method count. 'filter' is a case-insensitive substring of the descriptor; 'limit' defaults to 200.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .dex file"),
+                "filter": string_prop("Case-insensitive substring of the class descriptor"),
+                "limit": int_prop("Maximum classes to return (default 200, max 5000)")
             }), &["path"])
         },
         {
@@ -835,6 +853,8 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_list" => tool_apk_list(host, args),
         "apk_extract" => tool_apk_extract(host, args),
         "apk_info" => tool_apk_info(host, args),
+        "dex_info" => tool_dex_info(host, args),
+        "dex_classes" => tool_dex_classes(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2081,6 +2101,22 @@ fn tool_apk_info(_host: &mut Host, args: &Value) -> Result<String, String> {
         summary.libraries.clear();
     }
     serde_json::to_string(&summary).map_err(|e| e.to_string())
+}
+
+fn tool_dex_info(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let summary = crate::dex::summarize(&bytes)?;
+    serde_json::to_string(&summary).map_err(|e| e.to_string())
+}
+
+fn tool_dex_classes(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let filter = optional_string(args, "filter");
+    let limit = optional_usize(args, "limit", 200)?.min(5000);
+    let classes = crate::dex::classes(&bytes, filter.as_deref(), limit)?;
+    serde_json::to_string(&classes).map_err(|e| e.to_string())
 }
 
 fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String> {
