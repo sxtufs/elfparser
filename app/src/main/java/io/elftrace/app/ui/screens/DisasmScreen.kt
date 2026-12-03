@@ -328,12 +328,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            1 to "NOP",
-                            2 to "True",
-                            3 to "False",
-                            4 to "Void"
-                        ).forEach { (type, label) ->
+                        patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)).forEach { (type, label) ->
                             OutlinedButton(
                                 onClick = {
                                     viewModel.applyQuickPatch(ins.address, type) { res ->
@@ -1052,6 +1047,22 @@ if (base) {
 }
 """.trimIndent()
 }
+
+internal fun isReturnInstruction(mnemonic: String, operands: String): Boolean {
+    val m = mnemonic.trim().lowercase()
+    val ops = operands.trim().lowercase().filterNot { it.isWhitespace() }
+    return when {
+        m == "ret" || m == "retq" || m == "retn" -> true
+        m == "bx" -> ops == "lr"
+        m == "mov" -> ops == "pc,lr"
+        m == "pop" -> ops.split(',').any { it.trim('{', '}') == "pc" }
+        else -> false
+    }
+}
+
+internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
+    if (isReturn) listOf(2 to "True", 3 to "False", 4 to "Void", 1 to "NOP")
+    else listOf(1 to "NOP")
 
 private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
     if (mnemonic.startsWith('b') || mnemonic.startsWith("cb") || mnemonic.startsWith("tb")) {
