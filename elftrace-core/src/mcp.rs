@@ -647,13 +647,26 @@ fn optional_string(args: &Value, key: &str) -> Option<String> {
 fn file_arg(args: &Value) -> Result<String, String> {
     if let Some(path) = optional_string(args, "path").filter(|path| !path.trim().is_empty()) {
         if is_shared_storage_path(&path) {
-            return Err(format!(
-                "Android scoped storage denies this app every path under /storage ({}). \
-                 Open the file in ELFTrace (Files > Open) so it becomes the current file, \
-                 copy it into the inbox folder reported by list_imports, or call the tool \
-                 without 'path'.",
-                path
-            ));
+            if !shared_access() {
+                return Err(format!(
+                    "Android scoped storage denies this app every path under /storage ({}). \
+                     Grant all-files access in the MCP settings and set a home folder, open \
+                     the file in ELFTrace (Files > Open) so it becomes the current file, copy \
+                     it into the inbox folder reported by list_imports, or call the tool \
+                     without 'path'.",
+                    path
+                ));
+            }
+            let home = import_dir().ok_or_else(|| {
+                "all-files access is on but the app has not registered a home folder".to_string()
+            })?;
+            if !path_within(&path, &home) {
+                return Err(format!(
+                    "{} is outside the MCP home folder ({home}); move the file there or open it \
+                     in ELFTrace (Files > Open).",
+                    path
+                ));
+            }
         }
         return Ok(path);
     }
@@ -663,9 +676,9 @@ fn file_arg(args: &Value) -> Result<String, String> {
     })
 }
 
-/// Shared-storage locations Android blocks from app-private code on API 33+;
-/// a path here is always a permission error, so say so instead of letting the
-/// OS return a bare EACCES.
+/// Shared-storage locations. On API 33+ Android blocks them from app-private
+/// code unless the user granted all-files access, so they are refused unless
+/// the app registered that grant and the path is inside its home folder.
 fn is_shared_storage_path(path: &str) -> bool {
     let lowered = path.to_ascii_lowercase();
     lowered.starts_with("/storage/emulated")
@@ -2368,10 +2381,43 @@ fn name_for_open(path: &str, open: Option<&str>, name: Option<&str>) -> Option<S
         .map(str::to_string)
 }
 
-/// Directory inside app storage where the user's "Import a file" picks land.
-/// Android scoped storage keeps the server out of `/storage/emulated/0`, so
-/// this is how an agent reaches a file the app has not opened.
+/// Directory where the user's "Import a file" picks land. It is also the MCP
+/// home folder: the only shared-storage tree the server may touch, and only
+/// while the user's all-files grant is registered.
 static IMPORT_DIR: Mutex<Option<String>> = Mutex::new(None);
+
+/// True once the app registered Android's all-files grant (`MANAGE_EXTERNAL_STORAGE`).
+static SHARED_ACCESS: AtomicBool = AtomicBool::new(false);
+
+/// Record (or clear) the user's all-files grant.
+pub fn set_shared_access(enabled: bool) {
+    SHARED_ACCESS.store(enabled, Ordering::Relaxed);
+}
+
+fn shared_access() -> bool {
+    SHARED_ACCESS.load(Ordering::Relaxed)
+}
+
+/// Whether `path` is `dir` or lies below it, compared lexically so `..` cannot
+/// climb out and no filesystem access is needed.
+fn path_within(path: &str, dir: &str) -> bool {
+    fn parts(p: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        for part in p.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+    let dir = parts(dir);
+    let path = parts(path);
+    !dir.is_empty() && path.len() > dir.len() && path.starts_with(&dir)
+}
 
 /// Record (or clear, with `None`) the import directory.
 pub fn set_import_dir(dir: Option<String>) {

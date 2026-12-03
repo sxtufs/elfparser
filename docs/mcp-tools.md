@@ -7,14 +7,18 @@ optional `path` argument: with no `path`, the tool works on the file the app has
 open (reported by `current_file`). The ELF is parsed once per path and cached,
 so repeated calls on the same file are cheap.
 
-Android note: paths under `/storage/emulated/0` are refused with instructions —
-scoped storage keeps app-private code out. Open the binary in the app
-(Files > Open) and it becomes the current file, so tools can be called with no
-`path`. `list_imports` reports that file under the name the user sees (the app
-stores every pick as `input_target.so`, so the path alone says nothing) and lists
-the inbox folder `dir` on shared app storage
-(`Android/data/io.elftrace.app/files/mcp`), where a binary can be copied without
-root. `save` always writes to public `Download/`, never to app-private storage.
+Android note: shared-storage paths under `/storage/emulated/0` need the all-files
+grant (`MANAGE_EXTERNAL_STORAGE`), which the app's MCP Settings panel offers
+under Home folder; without it they are refused with instructions. With the
+grant, only paths inside the home folder (default
+`/storage/emulated/0/ELFTrace`) are accepted, `..` included. The private inbox
+stays available either way: `list_imports` reports that file under the name the
+user sees (the app stores every pick as `input_target.so`, so the path alone says
+nothing) and lists the folder `dir` it is using — the home folder when the grant
+is on, otherwise `Android/data/io.elftrace.app/files/mcp`. Opening the binary in
+the app (Files > Open) also works: it becomes the current file, so tools can be
+called with no `path`. `save` always writes to public `Download/`, never to
+app-private storage.
 
 `tools/list` marks write tools with `"readOnlyHint": false`; everything else is
 read-only. Nothing is written to disk unless you call `save`.

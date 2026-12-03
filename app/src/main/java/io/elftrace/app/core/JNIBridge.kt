@@ -41,6 +41,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun mcpStatus0(): String
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
         @JvmStatic private external fun setMcpImportDir0(path: String?)
+        @JvmStatic private external fun setMcpSharedAccess0(enabled: Boolean)
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
 
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
@@ -60,6 +61,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
          * user can copy binaries into without root.
          */
         fun setMcpImportDir(path: String?) = setMcpImportDir0(path)
+
+        /**
+         * Registers the user's all-files grant so paths inside the MCP home folder
+         * become reachable; the engine still refuses everything outside it.
+         */
+        fun setMcpSharedAccess(enabled: Boolean) = setMcpSharedAccess0(enabled)
 
         /**
          * Points the native decompiler backend at the app's own directories: the

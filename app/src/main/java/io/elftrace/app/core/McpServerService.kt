@@ -78,14 +78,15 @@ class McpServerService : Service() {
         // first, then update it with the real result.
         startForegroundCompat(buildNotification("Starting MCP server…", null))
         val token = McpServer.activeToken(this)
-        // The inbox lives on shared, app-specific storage
-        // (/storage/emulated/0/Android/data/<pkg>/files/mcp) so the user can copy
-        // a binary into it from a file manager or over USB without root. The
-        // private cache dir is only a fallback on a device that has no external
-        // files dir.
-        val inbox = File(getExternalFilesDir(null) ?: filesDir, "mcp")
+        // The MCP home folder. With all-files access it is a plain shared-storage
+        // path the user (or an agent talking to the server) can drop binaries
+        // into from any file manager; without the grant the private inbox under
+        // /storage/emulated/0/Android/data/<pkg>/files/mcp is the fallback.
+        val home = McpServer.homeFolder(this).takeIf { McpServer.hasAllFilesAccess(this) }
+        val inbox = if (home != null) File(home) else File(getExternalFilesDir(null) ?: filesDir, "mcp")
         inbox.mkdirs()
         JNIBridge.setMcpImportDir(inbox.absolutePath)
+        JNIBridge.setMcpSharedAccess(home != null)
         McpExport.init(this)
         val result = JNIBridge.startMcp("0.0.0.0:$port", token)
         val url = try {

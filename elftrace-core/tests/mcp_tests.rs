@@ -768,9 +768,9 @@ fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
         "expected the open-file hint: {empty}"
     );
 
-    // A shared-storage path is always a permission error on Android 13+;
-    // refuse it with instructions instead of letting the OS say EACCES.
-    let (_, is_error) = call_tool(
+    // A shared-storage path is refused with instructions instead of a bare
+    // EACCES while the all-files grant is unregistered.
+    let (denied, is_error) = call_tool(
         &mut host,
         "elf_info",
         json!({"path": "/storage/emulated/0/lib.so"}),
@@ -779,8 +779,44 @@ fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
         is_error,
         "shared-storage paths must be refused with a message"
     );
+    assert!(
+        denied.contains("Grant all-files access"),
+        "the refusal must name the way out: {denied}"
+    );
     let (_, is_error) = call_tool(&mut host, "elf_info", json!({"path": "/sdcard/lib.so"}));
     assert!(is_error, "/sdcard paths must be refused too");
+
+    // With the grant registered only the home folder is reachable, and `..`
+    // cannot climb out of it.
+    mcp::set_import_dir(Some("/storage/emulated/0/ELFTrace".to_string()));
+    mcp::set_shared_access(true);
+    let (outside, is_error) = call_tool(
+        &mut host,
+        "elf_info",
+        json!({"path": "/storage/emulated/0/DCIM/lib.so"}),
+    );
+    assert!(is_error, "paths outside the home folder must be refused");
+    assert!(
+        outside.contains("outside the MCP home folder"),
+        "unexpected refusal: {outside}"
+    );
+    let (climb, is_error) = call_tool(
+        &mut host,
+        "elf_info",
+        json!({"path": "/storage/emulated/0/ELFTrace/../DCIM/lib.so"}),
+    );
+    assert!(is_error, "'..' must not leave the home folder: {climb}");
+    let (missing, _) = call_tool(
+        &mut host,
+        "elf_info",
+        json!({"path": "/storage/emulated/0/ELFTrace/missing.so"}),
+    );
+    assert!(
+        !missing.contains("home folder") && !missing.contains("scoped storage"),
+        "a path inside the home folder must reach the file layer: {missing}"
+    );
+    mcp::set_shared_access(false);
+    mcp::set_import_dir(None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

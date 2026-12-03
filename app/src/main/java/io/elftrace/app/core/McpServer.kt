@@ -1,6 +1,8 @@
 package io.elftrace.app.core
 
 import android.content.Context
+import android.os.Build
+import android.os.Environment
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
@@ -66,6 +68,29 @@ object McpServer {
     }
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
+
+    /**
+     * Where the MCP server may read and write files. Shared storage outside the
+     * app's private dirs needs the all-files grant, which is why the default
+     * only takes effect once the user allows it.
+     */
+    const val DEFAULT_HOME_FOLDER = "/storage/emulated/0/ELFTrace"
+    private const val KEY_HOME_FOLDER = "home_folder"
+
+    fun homeFolder(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_HOME_FOLDER, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_HOME_FOLDER
+
+    fun setHomeFolder(context: Context, path: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_HOME_FOLDER, path.trim().trimEnd('/')).apply()
+    }
+
+    /** True when Android lets this app use plain shared-storage paths. */
+    fun hasAllFilesAccess(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
     /** The token to hand the native server: empty means "no auth". */
     fun activeToken(context: Context): String =

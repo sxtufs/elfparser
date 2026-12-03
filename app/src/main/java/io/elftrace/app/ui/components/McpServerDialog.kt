@@ -1,10 +1,14 @@
 package io.elftrace.app.ui.components
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,12 +70,17 @@ fun McpServerDialog(
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
     var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
     var portError by remember { mutableStateOf(false) }
+    var homeFolder by remember { mutableStateOf(McpServer.homeFolder(context)) }
+    var homeFolderError by remember { mutableStateOf(false) }
+    var allFilesGranted by remember { mutableStateOf(McpServer.hasAllFilesAccess(context)) }
 
     fun refresh() {
         url = McpServer.clientUrl(context)
         token = McpServer.token(context)
         portText = McpServer.port(context).toString()
         tokenRequired = McpServer.tokenRequired(context)
+        homeFolder = McpServer.homeFolder(context)
+        allFilesGranted = McpServer.hasAllFilesAccess(context)
     }
 
     /**
@@ -102,10 +111,18 @@ fun McpServerDialog(
             portError = true
             return
         }
+        val home = homeFolder.trim().trimEnd('/')
+        if (!home.startsWith("/") || home.count { it == '/' } < 2) {
+            homeFolderError = true
+            return
+        }
         val restart = running &&
-            (port != McpServer.port(context) || tokenRequired != McpServer.tokenRequired(context))
+            (port != McpServer.port(context) ||
+                tokenRequired != McpServer.tokenRequired(context) ||
+                (allFilesGranted && home != McpServer.homeFolder(context)))
         McpServer.setPort(context, port)
         McpServer.setTokenRequired(context, tokenRequired)
+        McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
             // start_server stops the previous listener and rebinds on the new
@@ -129,6 +146,30 @@ fun McpServerDialog(
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { enableServer() }
+
+    // The all-files grant has no runtime dialog, only a Settings screen; the
+    // result arrives when the user comes back, and the row re-reads it then.
+    val allFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        allFilesGranted = McpServer.hasAllFilesAccess(context)
+    }
+
+    fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            allFilesGranted = true
+            return
+        }
+        val appIntent = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        try {
+            allFilesLauncher.launch(appIntent)
+        } catch (_: ActivityNotFoundException) {
+            allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
 
     fun toggle(on: Boolean) {
         if (!on) {
@@ -165,7 +206,7 @@ fun McpServerDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (showSettings) "Port and access control for the MCP server."
+                    if (showSettings) "Port, home folder and access control for the MCP server."
                     else "Let an AI agent call ELFTrace tools through the Model Context Protocol.",
                     color = colors.textSecondary, fontSize = 12.sp, lineHeight = 16.sp
                 )
@@ -177,11 +218,19 @@ fun McpServerDialog(
                         portError = portError,
                         token = token,
                         tokenRequired = tokenRequired,
+                        homeFolder = homeFolder,
+                        homeFolderError = homeFolderError,
+                        allFilesGranted = allFilesGranted,
                         onPortChange = { input ->
                             portText = input.filter(Char::isDigit).take(5)
                             portError = false
                         },
-                        onTokenRequiredChange = { tokenRequired = it }
+                        onTokenRequiredChange = { tokenRequired = it },
+                        onHomeFolderChange = { input ->
+                            homeFolder = input
+                            homeFolderError = false
+                        },
+                        onRequestAllFilesAccess = { requestAllFilesAccess() }
                     )
                 } else {
                     ServerBody(
@@ -258,8 +307,13 @@ private fun SettingsBody(
     portError: Boolean,
     token: String,
     tokenRequired: Boolean,
+    homeFolder: String,
+    homeFolderError: Boolean,
+    allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
-    onTokenRequiredChange: (Boolean) -> Unit
+    onTokenRequiredChange: (Boolean) -> Unit,
+    onHomeFolderChange: (String) -> Unit,
+    onRequestAllFilesAccess: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -292,6 +346,60 @@ private fun SettingsBody(
         color = if (portError) RedAccent else colors.textSecondary,
         fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
     )
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("Home folder")
+    Spacer(Modifier.height(4.dp))
+    OutlinedTextField(
+        value = homeFolder,
+        onValueChange = onHomeFolderChange,
+        singleLine = true,
+        isError = homeFolderError,
+        textStyle = LocalTextStyle.current.copy(
+            fontFamily = FontFamily.Monospace, fontSize = 13.sp
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = colors.border,
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary,
+            cursorColor = colors.primary
+        )
+    )
+    Text(
+        when {
+            homeFolderError -> "Enter an absolute folder path, for example ${McpServer.DEFAULT_HOME_FOLDER}"
+            allFilesGranted -> "Binaries in this folder are reachable from the server as plain paths. Nothing outside it is."
+            else -> "All-files access is off, so the server only sees its private inbox."
+        },
+        color = if (homeFolderError) RedAccent else colors.textSecondary,
+        fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
+    )
+    if (!allFilesGranted) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Allow all-files access",
+                    color = colors.textPrimary, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Android opens a Settings screen for this grant; coming back re-reads it.",
+                    color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp
+                )
+            }
+            Text(
+                "ALLOW", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier
+                    .clickable(onClick = onRequestAllFilesAccess)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+    }
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
