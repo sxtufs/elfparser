@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -492,15 +493,21 @@ private fun PluginCard(
                 }
 
                 if (patchable > 0) {
-                    Button(
-                        onClick = onPatchAll,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.card, contentColor = colors.annotation),
-                        border = BorderStroke(1.dp, colors.border),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(28.dp)
+                    Surface(
+                        color = colors.annotationBg,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onPatchAll() }
                     ) {
-                        Text("Patch All", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text(
+                            "Patch All",
+                            color = colors.annotation,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.3.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
                     }
                 }
 
@@ -588,9 +595,9 @@ private fun PluginFindingRow(
     Surface(
         color = colors.surface,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(start = 10.dp)
             .clickable { onJump() }
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
