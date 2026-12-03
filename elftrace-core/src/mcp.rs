@@ -236,7 +236,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 27] = [
+const TOOL_NAMES: [&str; 32] = [
     "current_file",
     "list_imports",
     "elf_info",
@@ -264,6 +264,11 @@ const TOOL_NAMES: [&str; 27] = [
     "undo",
     "save",
     "emulate_function",
+    "build_signatures",
+    "identify_functions",
+    "triage_constant",
+    "apk_list",
+    "apk_extract",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -504,8 +509,58 @@ fn tool_definitions() -> Value {
                 "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
                 "capture_writes": bool_prop("Record the memory the function writes (default true)"),
                 "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
-                "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)")
+                "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
+                "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
+                "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)")
             }), &["path"])
+        },
+        {
+            "name": "apk_list",
+            "description": "List the members of an APK/XAPK/zip worth analysing: native libraries (lib/<abi>/*.so, with ABI folders) and classes*.dex. Returns {path, libraries, dex_files, abis, entries:[{name,size,method,kind}]}.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "kind": string_prop("Only this kind: 'native', 'dex' or 'other' (default all)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_extract",
+            "description": "Extract one .so (or a classes.dex) out of an APK and write it where the app can open it. Choose with 'entry' (exact member name), 'abi' (arm64-v8a, armeabi-v7a, ...) or nothing for the best native library. Returns {output, entry, bytes}.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "entry": string_prop("Exact member name, e.g. lib/arm64-v8a/libfoo.so"),
+                "abi": string_prop("ABI folder to take the first library from (arm64-v8a, armeabi-v7a, x86_64, x86)"),
+                "out": string_prop("Where to write the result; on Android, a bare name lands in the inbox")
+            }), &["path"])
+        },
+        {
+            "name": "triage_constant",
+            "description": "Run a function with several argument sets and say whether its result depends on them. A constant return with identical writes and strings usually marks a license/integrity gate, a stub, or a counter. Returns {attempted, returned, constant_return, same_writes, same_strings, is_constant, return_value}.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the binary"),
+                "address": string_prop("Function address, e.g. 0x1a2b"),
+                "symbol": string_prop("Function name instead of address"),
+                "samples": int_prop("How many argument sets to try, 2..6 (default 4)"),
+                "timeout_ms": int_prop("Budget per run in milliseconds, default 2000")
+            }), &["path"])
+        },
+        {
+            "name": "build_signatures",
+            "description": "Fingerprint every named function of a reference binary and write a signature file (JSON). Build it once from a build that still has symbols (a stock libc.so, bionic, libssl, libc++_shared) and reuse it on stripped targets with identify_functions. Immediates that depend on the link address are masked, so two builds of the same source still match.",
+            "inputSchema": object_schema(json!({
+                "reference": string_prop("Path to the binary WITH symbols to learn signatures from"),
+                "out": string_prop("Where to write the .json signature file (default: alongside the reference)"),
+                "limit": int_prop("Most functions to fingerprint (default 20000, at most 60000)")
+            }), &["reference"])
+        },
+        {
+            "name": "identify_functions",
+            "description": "Match a signature file against the undefined/`sub_*` functions of a binary and optionally rename them. Returns {considered, renamed, matches:[{address, from, to}]}. The signature file's architecture must match the target.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the stripped target binary"),
+                "signatures": string_prop("Path to a signature file written by build_signatures"),
+                "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
+                "limit": int_prop("Most matches to return (default 200, max 5000)")
+            }), &["path", "signatures"])
         }
     ]);
 
@@ -657,6 +712,40 @@ fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
     }
 }
 
+/// Bytes for an emulation buffer: a hex string ("41 42" or "4142"), or a
+/// plain text string given as `{"text": "..."}`-free form via `key`+"_text".
+fn optional_bytes(args: &Value, key: &str) -> Result<Option<Vec<u8>>, String> {
+    let Some(raw) = args.get(key).and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let text_key = format!("{key}_text");
+    if let Some(text) = args.get(&text_key).and_then(Value::as_str) {
+        return Ok(Some(text.as_bytes().to_vec()));
+    }
+    if let Some(text) = raw.strip_prefix("text:") {
+        return Ok(Some(text.as_bytes().to_vec()));
+    }
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ',')
+        .collect();
+    let cleaned = cleaned.trim_start_matches("0x");
+    if !cleaned.len().is_multiple_of(2) {
+        return Err(format!(
+            "'{key}' must be an even number of hex digits (or use {text_key} for plain text)"
+        ));
+    }
+    let mut bytes = Vec::with_capacity(cleaned.len() / 2);
+    let chars: Vec<char> = cleaned.chars().collect();
+    for pair in chars.chunks(2) {
+        let pair: String = pair.iter().collect();
+        let byte = u8::from_str_radix(&pair, 16)
+            .map_err(|_| format!("'{key}' is not hex (pair '{pair}')"))?;
+        bytes.push(byte);
+    }
+    Ok(Some(bytes))
+}
+
 fn optional_usize(args: &Value, key: &str, default: usize) -> Result<usize, String> {
     let value = optional_u64(args, key, default as u64)?;
     usize::try_from(value).map_err(|_| format!("'{key}' is too large"))
@@ -718,6 +807,11 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
         "emulate_function" => tool_emulate_function(host, args),
+        "build_signatures" => tool_build_signatures(host, args),
+        "identify_functions" => tool_identify_functions(host, args),
+        "triage_constant" => tool_triage_constant(host, args),
+        "apk_list" => tool_apk_list(host, args),
+        "apk_extract" => tool_apk_extract(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -1324,6 +1418,11 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
     let options = EmulationOptions {
         args: register_args,
         stack_string: optional_string(args, "stack_string"),
+        input_buffer: optional_bytes(args, "input_bytes")?,
+        output_len: match optional_usize(args, "output_len", 0)? {
+            0 => None,
+            len => Some(len),
+        },
         max_instructions: optional_u64(
             args,
             "max_instructions",
@@ -1413,6 +1512,16 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             .collect::<Vec<_>>(),
         "write_bytes": run.write_bytes,
         "strings": run.strings,
+        "buffer_address": run.buffer_address.map(hex),
+        "output": run
+            .output
+            .as_ref()
+            .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+        "output_text": run
+            .output
+            .as_ref()
+            .map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()),
+        "output_len": run.output.as_ref().map(Vec::len),
         "fault": run.fault.as_ref().map(|f| json!({"access": f.access, "address": hex(f.address)})),
         "skipped_relocations": run.skipped_relocations,
         "stub_imports": run.stub_imports,
@@ -1869,6 +1978,186 @@ fn default_plugins_dir() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| {
             "no plugins directory found; pass 'dir' or set ELFTRACE_PLUGINS_DIR".to_string()
         })
+}
+
+fn read_package(path: &str, args: &Value) -> Result<(crate::apk::Package, Vec<u8>), String> {
+    let path = file_arg(args).map(|_| path.to_string())?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let package = crate::apk::open(&path, &bytes)?;
+    Ok((package, bytes))
+}
+
+fn tool_apk_list(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, _) = read_package(&path, args)?;
+    let kind = optional_string(args, "kind").filter(|k| !k.is_empty());
+    let entries: Vec<&crate::apk::Entry> = package
+        .entries
+        .iter()
+        .filter(|entry| kind.as_deref().map(|k| entry.kind == k).unwrap_or(true))
+        .collect();
+    let shown: Vec<&crate::apk::Entry> = entries.iter().take(500).copied().collect();
+    Ok(json!({
+        "path": package.path,
+        "libraries": package.libraries,
+        "dex_files": package.dex_files,
+        "abis": package.abis,
+        "returned": shown.len(),
+        "entries": shown,
+    })
+    .to_string())
+}
+
+fn tool_apk_extract(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let name = optional_string(args, "entry").filter(|n| !n.is_empty());
+    let abi = optional_string(args, "abi").filter(|a| !a.is_empty());
+    let entry = crate::apk::pick_library(&package, abi.as_deref(), name.as_deref())
+        .ok_or_else(|| {
+            if let Some(name) = name {
+                format!("no member named '{name}' in {path}")
+            } else {
+                "no native library in this package; pass 'entry' to take a classes.dex".to_string()
+            }
+        })?
+        .clone();
+    let data = crate::apk::extract(&bytes, &entry)?;
+    let base = entry
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or("extracted.so")
+        .to_string();
+    let out_name = optional_string(args, "out")
+        .map(|out| out.trim().to_string())
+        .filter(|out| !out.is_empty())
+        .unwrap_or(base);
+    let written = if cfg!(target_os = "android") {
+        publish_file(&export_name(&out_name)?, &data)?
+    } else {
+        let target = std::path::PathBuf::from(&out_name);
+        std::fs::write(&target, &data)
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        target.to_string_lossy().into_owned()
+    };
+    Ok(json!({
+        "output": written,
+        "entry": entry.name,
+        "kind": entry.kind,
+        "bytes": data.len(),
+    })
+    .to_string())
+}
+
+fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let symbol = optional_string(args, "symbol").filter(|s| !s.trim().is_empty());
+    let address = match args.get("address") {
+        None | Some(Value::Null) => None,
+        _ => Some(address_arg(args, "address")?),
+    };
+    if address.is_none() && symbol.is_none() {
+        return Err("give 'address' (e.g. 0x1a2b) or 'symbol' (a function name)".to_string());
+    }
+    let samples = optional_usize(args, "samples", 4)?;
+    let base = EmulationOptions {
+        max_instructions: emulator::DEFAULT_MAX_INSTRUCTIONS,
+        timeout_ms: optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?,
+        capture_writes: true,
+        ..Default::default()
+    };
+    let ctx = host.context(&path)?;
+    let address = match (address, &symbol) {
+        (Some(address), _) => address,
+        (None, Some(name)) => ctx
+            .syms_map
+            .values()
+            .find(|sym| sym.sym == *name)
+            .map(|sym| sym.value)
+            .ok_or_else(|| format!("no symbol named '{name}' in {path}"))?,
+        (None, None) => unreachable!("checked above"),
+    };
+    let triage = crate::triage::probe(&ctx.raw[..], address, samples, &base);
+    Ok(json!({
+        "path": ctx.path,
+        "function": hex(address),
+        "symbol": symbol,
+        "attempted": triage.attempted,
+        "returned": triage.returned,
+        "constant_return": triage.constant_return,
+        "same_writes": triage.same_writes,
+        "same_strings": triage.same_strings,
+        "is_constant": triage.is_constant(),
+        "return_value": triage.return_value.map(hex),
+        "notes": triage.notes,
+    })
+    .to_string())
+}
+
+fn tool_build_signatures(host: &mut Host, args: &Value) -> Result<String, String> {
+    let reference = string_arg(args, "reference")?;
+    let limit = optional_usize(args, "limit", 20_000)?.min(crate::signatures::MAX_SIGNATURES);
+    let file = {
+        let ctx = host.context(&reference)?;
+        crate::signatures::build(ctx, limit)?
+    };
+    let json = crate::signatures::to_json(&file)?;
+    let stem = std::path::Path::new(&reference)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "signatures".to_string());
+    // A desktop path is written as given; on Android the file goes to the
+    // inbox, which is the one folder both the app and the client can reach.
+    let out_name = optional_string(args, "out")
+        .map(|out| out.trim().to_string())
+        .filter(|out| !out.is_empty())
+        .unwrap_or_else(|| format!("{stem}.sig.json"));
+    let written = if cfg!(target_os = "android") {
+        publish_file(&export_name(&out_name)?, json.as_bytes())?
+    } else {
+        let target = std::path::PathBuf::from(&out_name);
+        std::fs::write(&target, json.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        target.to_string_lossy().into_owned()
+    };
+    Ok(json!({
+        "output": written,
+        "source": file.source,
+        "arch": file.arch,
+        "functions": file.functions.len(),
+    })
+    .to_string())
+}
+
+fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let signature_arg = string_arg(args, "signatures")?;
+    let text = if signature_arg.trim_start().starts_with('{') {
+        signature_arg
+    } else {
+        std::fs::read_to_string(&signature_arg)
+            .map_err(|e| format!("cannot read signatures '{signature_arg}': {e}"))?
+    };
+    let file = crate::signatures::from_json(&text)?;
+    let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
+    let limit = optional_usize(args, "limit", 200)?.min(5000);
+    let ctx = host.context_mut(&path)?;
+    let report = crate::signatures::identify(ctx, &file, apply);
+    let matches: Vec<Value> = report
+        .matches
+        .iter()
+        .take(limit)
+        .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
+        .collect();
+    Ok(json!({
+        "considered": report.considered,
+        "matched": report.matches.len(),
+        "renamed": report.renamed,
+        "returned": matches.len(),
+        "matches": matches,
+    })
+    .to_string())
 }
 
 fn tool_run_plugin(host: &mut Host, args: &Value) -> Result<String, String> {

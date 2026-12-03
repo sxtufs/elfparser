@@ -101,6 +101,21 @@ struct DynamicTables<'a> {
 /// This reports what the file *is*, not what the app can decode — the
 /// disassembler and decompiler say that separately when they refuse an
 /// architecture.
+/// The ELF `e_machine` of a parsed image, as the number the DTOs report.
+pub fn machine_of(obj: &object::File<'_>) -> u32 {
+    match obj.architecture() {
+        object::Architecture::Arm => 40,
+        object::Architecture::Aarch64 => 183,
+        object::Architecture::X86_64 => 62,
+        object::Architecture::I386 => 3,
+        object::Architecture::Mips => 8,
+        object::Architecture::PowerPc => 20,
+        object::Architecture::PowerPc64 => 21,
+        object::Architecture::Riscv64 | object::Architecture::Riscv32 => 243,
+        _ => 0,
+    }
+}
+
 pub fn arch_name(e_machine: u32) -> &'static str {
     match e_machine {
         40 => "arm",

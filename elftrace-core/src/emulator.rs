@@ -200,6 +200,14 @@ pub struct EmulationOptions {
     /// A NUL-terminated copy of this string is placed on the stack and passed
     /// in x0, which covers the common `decrypt(char *out)` shape.
     pub stack_string: Option<String>,
+    /// Bytes copied into guest memory and passed as the first argument, so a
+    /// routine that decrypts in place (`decrypt(buf, len)`) gets real input.
+    /// Mutually exclusive with `stack_string`: whichever is set takes the
+    /// first argument slot and the numeric args shift up.
+    pub input_buffer: Option<Vec<u8>>,
+    /// Read this many bytes back from the input buffer after the run, which
+    /// is where an in-place transform leaves its result.
+    pub output_len: Option<usize>,
     pub max_instructions: u64,
     pub timeout_ms: u64,
     pub capture_writes: bool,
@@ -217,6 +225,8 @@ impl Default for EmulationOptions {
         Self {
             args: Vec::new(),
             stack_string: None,
+            input_buffer: None,
+            output_len: None,
             max_instructions: DEFAULT_MAX_INSTRUCTIONS,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             capture_writes: true,
@@ -262,6 +272,10 @@ pub struct Emulation {
     pub strings: Vec<String>,
     /// C string at x0, when x0 points at printable memory.
     pub return_string: Option<String>,
+    /// Address of the caller-supplied input buffer, when one was passed.
+    pub buffer_address: Option<u64>,
+    /// The bytes at that address after the run, when `output_len` asked for them.
+    pub output: Option<Vec<u8>>,
     pub skipped_relocations: u64,
     pub stub_imports: usize,
     /// Object the constructor returned, when `construct_this` built one.
@@ -2803,11 +2817,24 @@ pub fn emulate_function(
     emu.mem_map(heap_base, HEAP_SIZE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map the heap: {}", e))?;
 
+    // The caller's input buffer gets its own span past the heap, so a bump
+    // allocation cannot run into it and the read-back range is always mapped.
+    let buffer_size = opts
+        .input_buffer
+        .as_ref()
+        .map(|bytes| align_up(bytes.len() as u64 + 2 * PAGE))
+        .unwrap_or(0);
+    let buffer_base = align_up(heap_base + HEAP_SIZE);
+    if buffer_size > 0 {
+        emu.mem_map(buffer_base, buffer_size, Prot::READ | Prot::WRITE)
+            .map_err(|e| format!("Failed to map the input buffer: {}", e))?;
+    }
+
     // The JNI dispatch layout, in the shape real firmware has: two handles
     // (`JavaVM*`, `JNIEnv*`), each whose first word points at its interface
     // table, each table entry pointing at a 16-byte `ret` stub the hook below
     // answers. Five pages: handle, vm table, handle, env table, stubs.
-    let jni_base = align_up(heap_base + HEAP_SIZE);
+    let jni_base = align_up(buffer_base + buffer_size);
     let jni_vm_handle = jni_base;
     let jni_vm_table = jni_base + PAGE;
     let jni_env_handle = jni_base + 2 * PAGE;
@@ -2932,6 +2959,18 @@ pub fn emulate_function(
             sp
         };
         registers.insert(0, ptr);
+    }
+    let mut buffer_address: Option<u64> = None;
+    let mut buffer_capacity = 0u64;
+    if let Some(bytes) = &opts.input_buffer {
+        let ptr = buffer_base + PAGE;
+        emu.mem_write(ptr, bytes)
+            .map_err(|e| format!("Failed to write the input buffer: {}", e))?;
+        // One page of headroom on each side, so a routine that reads or writes
+        // a terminator past the end does not fault on the boundary.
+        buffer_capacity = buffer_size.saturating_sub(2 * PAGE);
+        registers.insert(0, ptr);
+        buffer_address = Some(ptr);
     }
     let synthetic = opts.synthetic_this && registers.is_empty() && !opts.construct_this;
     if synthetic {
@@ -3361,6 +3400,14 @@ pub fn emulate_function(
         })
         .collect();
 
+    let output = match (buffer_address, opts.output_len) {
+        (Some(ptr), Some(len)) if len > 0 => {
+            let mut bytes = vec![0u8; len.min(buffer_capacity as usize)];
+            emu.mem_read(ptr, &mut bytes).ok().map(|_| bytes)
+        }
+        _ => None,
+    };
+
     let merged = merge_ranges(st_writes);
     let mut strings = strings_in(&emu, &merged);
     let return_string = c_string_at(&emu, arg_registers[0]);
@@ -3448,6 +3495,8 @@ pub fn emulate_function(
         write_bytes: st_write_bytes,
         strings: strings.into_iter().take(MAX_STRINGS).collect(),
         return_string,
+        buffer_address,
+        output,
         skipped_relocations,
         stub_imports: stubs.names.len(),
         constructed,

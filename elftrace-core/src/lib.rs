@@ -1,4 +1,5 @@
 #![allow(clippy::missing_safety_doc)]
+pub mod apk;
 pub mod decompiler;
 pub mod disasm;
 pub mod discovery;
@@ -14,6 +15,8 @@ pub mod patcher;
 pub mod plugins;
 pub mod propagation;
 pub mod scanner;
+pub mod signatures;
+pub mod triage;
 pub mod xref;
 
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
@@ -33,5 +36,8 @@ pub use propagation::{
 pub use scanner::{
     calculate_entropy_report, scan_security, EntropyReport, ScanReport, SectionEntropy,
     SecurityFinding,
+};
+pub use signatures::{
+    build as build_signatures, identify as identify_functions, IdentifyReport, SignatureFile,
 };
 pub use xref::{find_callers_to, get_hierarchy, CallHierarchy, CalleeItem, XRefItem, XRefResponse};
