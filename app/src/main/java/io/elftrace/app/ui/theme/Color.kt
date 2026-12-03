@@ -23,14 +23,14 @@ data class ELFTraceColors(
     val isDark: Boolean
 )
 
-// Dark palette: deep charcoal base, layered surfaces above it.
+// Dark palette: charcoal base, not pure black.
 val DarkThemeColors = ELFTraceColors(
-    bg = Color(0xFF0B0F14),
-    surface = Color(0xFF161C24),
-    card = Color(0xFF1E252E),
-    border = Color(0xFF454F5D),
+    bg = Color(0xFF181A1F),
+    surface = Color(0xFF21252B),
+    card = Color(0xFF282C34),
+    border = Color(0xFF3E4451),
     primary = Color(0xFF00ACC1),     // Calm teal-cyan.
-    textPrimary = Color(0xFFE6EDF3),
+    textPrimary = Color(0xFFECEFF1),
     textSecondary = Color(0xFF90A4AE),
     address = Color(0xFF81C784),     // Soft green.
     hexBytes = Color(0xFF78909C),
