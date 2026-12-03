@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -198,11 +199,17 @@ private fun BottomNavBar(
     onNavigate: (Screen) -> Unit,
     colors: ELFTraceColors
 ) {
+    // With the keyboard up the navigation-bar inset sits under the IME, so
+    // honouring it would leave a dead band between the bar and the keyboard.
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                WindowInsets.safeDrawing.only(
+                    if (imeVisible) WindowInsetsSides.Horizontal
+                    else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                )
             )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(24.dp),
