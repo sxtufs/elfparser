@@ -10,7 +10,11 @@ so repeated calls on the same file are cheap.
 Android note: paths under `/storage/emulated/0` are refused with instructions —
 scoped storage keeps app-private code out. Open the binary in the app
 (Files > Open) and it becomes the current file, so tools can be called with no
-`path`; `list_imports` shows what is available in app storage.
+`path`. `list_imports` reports that file under the name the user sees (the app
+stores every pick as `input_target.so`, so the path alone says nothing) and lists
+the inbox folder `dir` on shared app storage
+(`Android/data/io.elftrace.app/files/mcp`), where a binary can be copied without
+root. `save` always writes to public `Download/`, never to app-private storage.
 
 `tools/list` marks write tools with `"readOnlyHint": false`; everything else is
 read-only. Nothing is written to disk unless you call `save`.
@@ -23,8 +27,8 @@ can then call `patch` and `save`. With the token switch on, every request needs
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `current_file` | — | Path of the file the app has open, if any |
-| `list_imports` | — | Binaries in app storage (the open file plus cached copies), newest first |
+| `current_file` | — | The open binary as `{name, path, open}`; `name` is the file name the user sees |
+| `list_imports` | — | `open` (the open binary under its real name), the inbox folder `dir` on shared app storage, and its files newest first |
 | `elf_info` | `path`? | Header, machine, soname, `DT_NEEDED`, segments, sections, symbol count |
 | `list_symbols` | `path`?, `filter`, `limit` | Function symbols with addresses |
 | `disassemble` | `path`?, `address`, `count`, `symbol` | Instructions with symbol and string resolution |
@@ -62,7 +66,7 @@ write.
 | --- | --- | --- |
 | `patch` | `path`?, `address` + `kind` (`nop`, `true`, `false`, `void`) or `bytes` (hex) | Writes into the loaded image, records an undo entry |
 | `undo` | `count` (default 1) | Restores the most recent patches, returns the addresses |
-| `save` | `path`?, `output`? | Writes the patched copy to public `Download/` in the app (a bare name, `Download/<name>`, or no name for `<stem>_patched.<ext>`); an absolute path is written as given on a desktop build. Refuses to overwrite the input |
+| `save` | `path`?, `output`? | Writes the patched copy to public `Download/` in the app (a bare name, `Download/<name>`, or no name for `<real name>_patched.<ext>`). An absolute path in the app keeps only its file name there, so it cannot land in app-private storage; a desktop build writes it as given. Refuses to overwrite the input |
 
 `patch` and `undo` change memory only. The client sees the result through later
 `disassemble`/`read_bytes` calls; `save` is the only step that touches the disk.

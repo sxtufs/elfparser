@@ -418,6 +418,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setCurrentFile0(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
+    name: JString,
 ) {
     let path = if path.is_null() {
         None
@@ -426,7 +427,14 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setCurrentFile0(
             .ok()
             .map(|value| value.to_string_lossy().into_owned())
     };
-    crate::mcp::set_current_file(path);
+    let name = if name.is_null() {
+        None
+    } else {
+        env.get_string(&name)
+            .ok()
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    crate::mcp::set_current_file_named(path, name);
 }
 
 #[no_mangle]

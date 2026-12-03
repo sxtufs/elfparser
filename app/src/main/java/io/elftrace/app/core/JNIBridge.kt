@@ -23,7 +23,7 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
         @JvmStatic private external fun startMcp0(addr: String, token: String): String
         @JvmStatic private external fun stopMcp0(): Boolean
         @JvmStatic private external fun mcpStatus0(): String
-        @JvmStatic private external fun setCurrentFile0(path: String?)
+        @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
         @JvmStatic private external fun setMcpImportDir0(path: String?)
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
 
@@ -31,10 +31,18 @@ class JNIBridge private constructor(val handle: Long, val path: String) : java.i
         fun stopMcp(): Boolean = stopMcp0()
         fun mcpStatus(): String = mcpStatus0()
 
-        /** Tells the MCP server which file is open, so tools can omit `path`. */
-        fun setCurrentFile(path: String?) = setCurrentFile0(path)
+        /**
+         * Tells the MCP server which file is open, so tools can omit `path`.
+         * `name` is the name the user sees: the app stores every pick under the
+         * same cache path, so without it an agent would only ever see
+         * `input_target.so`.
+         */
+        fun setCurrentFile(path: String?, name: String? = null) = setCurrentFile0(path, name)
 
-        /** Tells the MCP server where 'Import a file' puts files, for the list_imports tool. */
+        /**
+         * The inbox `list_imports` lists: a folder on shared app storage the
+         * user can copy binaries into without root.
+         */
         fun setMcpImportDir(path: String?) = setMcpImportDir0(path)
 
         /**

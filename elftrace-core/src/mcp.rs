@@ -286,12 +286,12 @@ fn tool_definitions() -> Value {
     let defs = json!([
         {
             "name": "current_file",
-            "description": "The binary ELFTrace currently has open, as a path every other tool accepts. Call this first when you do not know which file is on screen.",
+            "description": "The binary ELFTrace currently has open: {name, path, open}, where 'name' is the file name the user sees (the path itself is a sandbox copy). Call this first when you do not know which file is on screen.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
             "name": "list_imports",
-            "description": "Binary files in the app's own storage (the file ELFTrace has open, plus anything it has cached). Returns {name, path, size, modified_unix} per file, newest first; pass a returned path to any tool.",
+            "description": "The open binary as 'open' ({name, path, size}) plus any files in the app's inbox folder 'dir', listed newest first as {name, path, size, modified_unix}. Pass a returned path to any tool.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -493,10 +493,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "save",
-            "description": "Write the current, patched image to a new file. Never overwrites the input. In the app the file lands in the phone's Download/ folder (the same place the app's own export goes); a bare name or 'Download/<name>' picks the name there, and an absolute path is used as given on a desktop build. Omit output for '<name>_patched.so'.",
+            "description": "Write the current, patched image to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ folder (the same place the app's own export goes): a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name, so output never disappears into app-private storage. A desktop build writes an absolute path as given. Omit output for '<name>_patched.so'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "output": string_prop("Optional file name saved to Download/ (e.g. 'libfoo_patched.so'), or an absolute path on a desktop build")
+                "output": string_prop("Optional file name saved to Download/ (e.g. 'libfoo_patched.so'); a full path is reduced to its file name in the app")
             }), &["path"])
         },
         {
@@ -611,8 +611,8 @@ fn file_arg(args: &Value) -> Result<String, String> {
             return Err(format!(
                 "Android scoped storage denies this app every path under /storage ({}). \
                  Open the file in ELFTrace (Files > Open) so it becomes the current file, \
-                 then call the tool without 'path'. Files the app has opened are listed by \
-                 list_imports.",
+                 copy it into the inbox folder reported by list_imports, or call the tool \
+                 without 'path'.",
                 path
             ));
         }
@@ -742,36 +742,74 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
     }
 }
 fn tool_current_file(_host: &mut Host, _args: &Value) -> Result<String, String> {
+    let path = current_file();
+    let name = path
+        .as_deref()
+        .and_then(|path| open_file_name(path))
+        .or_else(|| {
+            path.as_deref().and_then(|path| {
+                std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+        });
     Ok(json!({
-        "path": current_file(),
-        "open": current_file().is_some(),
+        "name": name,
+        "path": path,
+        "open": path.is_some(),
     })
     .to_string())
 }
 
 fn tool_list_imports(_host: &mut Host, _args: &Value) -> Result<String, String> {
-    let Some(dir) = import_dir() else {
-        return Ok(json!({ "files": [], "hint": IMPORT_HINT }).to_string());
-    };
+    let dir = import_dir();
+    let open_path = current_file();
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
+
+    // The open binary travels as its own entry, under the name the user sees:
+    // the app copies every pick to the same cache path, so the path alone would
+    // not say which binary is on screen.
+    let open = open_path.as_deref().map(|open| {
+        let meta = std::fs::metadata(open).ok();
+        let name = open_file_name(open).unwrap_or_else(|| {
+            std::path::Path::new(open)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| open.to_string())
+        });
+        json!({
+            "name": name,
+            "path": open,
+            "size": meta.as_ref().map(|meta| meta.len()).unwrap_or(0),
+        })
+    });
+
+    if let Some(dir) = dir.as_deref() {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else { continue };
+                if !meta.is_file() {
+                    continue;
+                }
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                if open_path.as_deref() == Some(&*entry.path().to_string_lossy()) {
+                    continue;
+                }
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|age| age.as_secs())
+                    .unwrap_or(0);
+                files.push(json!({
+                    "name": entry.file_name().to_string_lossy(),
+                    "path": entry.path().to_string_lossy(),
+                    "size": meta.len(),
+                    "modified_unix": modified,
+                }));
             }
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|age| age.as_secs())
-                .unwrap_or(0);
-            files.push(json!({
-                "name": entry.file_name().to_string_lossy(),
-                "path": entry.path().to_string_lossy(),
-                "size": meta.len(),
-                "modified_unix": modified,
-            }));
         }
     }
     files.sort_by_key(|file| std::cmp::Reverse(file["modified_unix"].as_u64().unwrap_or(0)));
@@ -780,11 +818,12 @@ fn tool_list_imports(_host: &mut Host, _args: &Value) -> Result<String, String> 
     } else {
         None
     };
-    Ok(json!({ "dir": dir, "files": files, "hint": hint }).to_string())
+    Ok(json!({ "open": open, "dir": dir, "files": files, "hint": hint }).to_string())
 }
 
 const IMPORT_HINT: &str =
-    "Nothing available yet. Open a binary in ELFTrace (Files > Open) and it becomes the current file.";
+    "Nothing available yet. Open a binary in ELFTrace (Files > Open) and it becomes the current file. \
+     Files copied into the inbox folder shown by `dir` are also listed.";
 
 fn tool_binary_facts(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
@@ -1233,6 +1272,28 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
         .map(|name| name.to_string_lossy().into_owned());
 
     if is_absolute_output(output) {
+        // On Android an absolute write cannot work: shared storage is denied
+        // and a path in the app's own data dir is unreadable from the client
+        // without root. So a full path keeps only its file name and lands in
+        // public Download/, the one place both sides can reach. A desktop build
+        // (and the tests) still writes the path as given.
+        if cfg!(target_os = "android") {
+            let name = absolute_output_name(output)?;
+            if input_name.as_deref() == Some(name.as_str()) {
+                return Err(format!(
+                    "refusing to overwrite the input file; pass a different name than '{name}'"
+                ));
+            }
+            let saved = publish_file(&name, &ctx.raw)?;
+            return Ok(json!({
+                "output": saved,
+                "name": name,
+                "bytes": ctx.raw.len(),
+                "where": "Download/",
+                "requested": output,
+            })
+            .to_string());
+        }
         let same = match (std::fs::canonicalize(&path), std::fs::canonicalize(output)) {
             (Ok(a), Ok(b)) => a == b,
             _ => path == output,
@@ -1247,7 +1308,7 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
     }
 
     let name = if output.is_empty() {
-        default_output_name(&path)
+        default_output_name(&open_file_name(&path).unwrap_or_else(|| path.clone()))
     } else {
         export_name(output)?
     };
@@ -1994,6 +2055,11 @@ static RUNNING: Mutex<Option<RunningServer>> = Mutex::new(None);
 /// the app put it.
 static CURRENT_FILE: Mutex<Option<String>> = Mutex::new(None);
 
+/// The name the user sees for the open file. The app copies every pick to the
+/// same cache path (`input_target.so`), so the path alone would tell an agent
+/// nothing about which binary it is looking at.
+static CURRENT_NAME: Mutex<Option<String>> = Mutex::new(None);
+
 /// Record (or clear, with `None`) the file the app has open.
 pub fn set_current_file(path: Option<String>) {
     let mut current = match CURRENT_FILE.lock() {
@@ -2001,6 +2067,24 @@ pub fn set_current_file(path: Option<String>) {
         Err(poisoned) => poisoned.into_inner(),
     };
     *current = path.filter(|path| !path.trim().is_empty());
+    if current.is_none() {
+        set_current_name(None);
+    }
+}
+
+/// Record (or clear, with `None`) the display name of the open file.
+pub fn set_current_name(name: Option<String>) {
+    let mut current = match CURRENT_NAME.lock() {
+        Ok(current) => current,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *current = name.filter(|name| !name.trim().is_empty());
+}
+
+/// Record the open file and the name the user sees for it in one call.
+pub fn set_current_file_named(path: Option<String>, name: Option<String>) {
+    set_current_file(path);
+    set_current_name(name);
 }
 
 /// Path of the file the app has open, if any.
@@ -2009,6 +2093,26 @@ pub fn current_file() -> Option<String> {
         Ok(current) => current.clone(),
         Err(poisoned) => poisoned.into_inner().clone(),
     }
+}
+
+/// Display name of `path` when it is the open file. `None` for any other path,
+/// so a caller that names a different file keeps getting a name derived from it.
+fn open_file_name(path: &str) -> Option<String> {
+    let open = current_file();
+    let name = match CURRENT_NAME.lock() {
+        Ok(current) => current.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    name_for_open(path, open.as_deref(), name.as_deref())
+}
+
+/// The name the user sees for `path`, and only when `path` is the open file.
+fn name_for_open(path: &str, open: Option<&str>, name: Option<&str>) -> Option<String> {
+    if open != Some(path) {
+        return None;
+    }
+    name.filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
 }
 
 /// Directory inside app storage where the user's "Import a file" picks land.
@@ -2108,6 +2212,17 @@ fn export_name(output: &str) -> Result<String, String> {
 
 /// `<stem>_patched.<ext>` for the file being saved, used when the client does
 /// not pick a name.
+/// Reduce an absolute output path to the bare, checked file name used in public
+/// Download/ on Android. Windows separators are accepted so a model that builds
+/// a path on one platform still lands somewhere reachable on the other.
+fn absolute_output_name(output: &str) -> Result<String, String> {
+    let base = output
+        .rsplit(['/', '\\'])
+        .next()
+        .ok_or_else(|| format!("'{output}' has no file name"))?;
+    export_name(base)
+}
+
 fn default_output_name(path: &str) -> String {
     let file = std::path::Path::new(path)
         .file_name()
@@ -2597,5 +2712,46 @@ mod tests {
         assert!(is_absolute_output(r"C:\out\app.so"));
         assert!(!is_absolute_output("out.so"));
         assert!(!is_absolute_output("Download/out.so"));
+    }
+
+    #[test]
+    fn the_open_file_is_known_by_the_name_the_user_sees() {
+        let open = "/data/user/0/io.elftrace.app/cache/input_target.so";
+        assert_eq!(
+            name_for_open(open, Some(open), Some("libpowerampcore.so")).as_deref(),
+            Some("libpowerampcore.so")
+        );
+        // Naming another file must not borrow the open file's name, or a saved
+        // copy would be mislabelled after whichever binary happens to be open.
+        assert_eq!(
+            name_for_open("/cache/other.so", Some(open), Some("libpowerampcore.so")),
+            None
+        );
+        assert_eq!(name_for_open(open, Some(open), None), None);
+        assert_eq!(name_for_open(open, Some(open), Some("   ")), None);
+        assert_eq!(name_for_open(open, None, Some("libx.so")), None);
+    }
+
+    #[test]
+    fn absolute_outputs_keep_only_their_file_name() {
+        assert_eq!(
+            absolute_output_name("/data/user/0/io.elftrace.app/cache/libx_patched.so").unwrap(),
+            "libx_patched.so"
+        );
+        assert_eq!(
+            absolute_output_name("/storage/emulated/0/Download/libx.so").unwrap(),
+            "libx.so"
+        );
+        assert_eq!(absolute_output_name(r"C:\tmp\libx.so").unwrap(), "libx.so");
+        assert!(absolute_output_name("/").is_err());
+        assert!(absolute_output_name("/tmp/..").is_err());
+    }
+
+    #[test]
+    fn the_default_output_name_uses_the_real_binary_name() {
+        assert_eq!(
+            default_output_name("libpowerampcore.so"),
+            "libpowerampcore_patched.so"
+        );
     }
 }

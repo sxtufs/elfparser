@@ -279,7 +279,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _bridge.value = newBridge
             try { old?.close() } catch (_: Throwable) {}
             // Let the MCP server answer "what is open?" and accept calls without a path.
-            try { JNIBridge.setCurrentFile(path) } catch (_: Throwable) {}
+            try {
+                JNIBridge.setCurrentFile(path, currentFileName.value)
+            } catch (_: Throwable) {
+            }
             val b = newBridge
 
             _navStack.value = emptyList()

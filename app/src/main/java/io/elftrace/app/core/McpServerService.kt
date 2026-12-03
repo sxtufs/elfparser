@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import io.elftrace.app.MainActivity
 import io.elftrace.app.R
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Keeps the MCP HTTP listener alive while the screen is off, and shows the
@@ -60,7 +61,14 @@ class McpServerService : Service() {
         // first, then update it with the real result.
         startForegroundCompat(buildNotification("Starting MCP server…", null))
         val token = McpServer.activeToken(this)
-        JNIBridge.setMcpImportDir(cacheDir.absolutePath)
+        // The inbox lives on shared, app-specific storage
+        // (/storage/emulated/0/Android/data/<pkg>/files/mcp) so the user can copy
+        // a binary into it from a file manager or over USB without root. The
+        // private cache dir is only a fallback on a device that has no external
+        // files dir.
+        val inbox = File(getExternalFilesDir(null) ?: filesDir, "mcp")
+        inbox.mkdirs()
+        JNIBridge.setMcpImportDir(inbox.absolutePath)
         McpExport.init(this)
         val result = JNIBridge.startMcp("0.0.0.0:$port", token)
         val url = try {
