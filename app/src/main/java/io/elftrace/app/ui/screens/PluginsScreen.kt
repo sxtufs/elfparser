@@ -466,48 +466,54 @@ private fun PluginCard(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (!plugin.manifest.script.isNullOrBlank()) {
-                            MetaChip("RHAI", tone = MetaTone.Action)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (!plugin.manifest.script.isNullOrBlank()) {
+                                MetaChip("RHAI", tone = MetaTone.Action)
+                            }
+                            if (!plugin.isBuiltIn) {
+                                MetaChip("CUSTOM", tone = MetaTone.Muted)
+                            }
+                            if (plugin.manifest.rules.isNotEmpty()) {
+                                MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
+                            }
+                            if (report != null) {
+                                if (report.error != null) {
+                                    MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
+                                } else {
+                                    MetaChip(
+                                        plural(report.total_findings, "match").uppercase(),
+                                        tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
+                                    )
+                                }
+                                if (report.truncated) {
+                                    MetaChip("CAPPED")
+                                }
+                            }
                         }
-                        if (!plugin.isBuiltIn) {
-                            MetaChip("CUSTOM", tone = MetaTone.Muted)
-                        }
-                        if (plugin.manifest.rules.isNotEmpty()) {
-                            MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
-                        }
-                        if (report != null) {
-                            if (report.error != null) {
-                                MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
-                            } else {
-                                MetaChip(
-                                    plural(report.total_findings, "match").uppercase(),
-                                    tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
+
+                        if (patchable > 0) {
+                            Surface(
+                                color = colors.annotation,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onPatchAll() }
+                            ) {
+                                Text(
+                                    "Patch All",
+                                    color = colors.card,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.2.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
-                            if (report.truncated) {
-                                MetaChip("CAPPED")
-                            }
                         }
-                    }
-                }
-
-                if (patchable > 0) {
-                    Surface(
-                        color = colors.annotationBg,
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable { onPatchAll() }
-                    ) {
-                        Text(
-                            "Patch All",
-                            color = colors.annotation,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.3.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
                     }
                 }
 
