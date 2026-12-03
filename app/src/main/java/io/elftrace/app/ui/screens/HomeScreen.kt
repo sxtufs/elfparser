@@ -283,7 +283,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Native binary analysis",
+                            text = "Binary analysis",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.sp,
                             lineHeight = 11.sp,

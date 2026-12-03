@@ -76,46 +76,57 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Eyebrow("PLUGINS & RECIPES")
-                    Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        OutlinedButton(
+                            onClick = { showEditor = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { showAddDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     val totalFindings = plugins.sumOf { it.lastReport?.total_findings ?: 0 }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         MetaChip(plural(plugins.size, "plugin").uppercase(), tone = MetaTone.Muted)
-                        Spacer(Modifier.width(5.dp))
                         MetaChip(
                             plural(totalFindings, "finding").uppercase(),
                             tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
                         )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    OutlinedButton(
-                        onClick = { showEditor = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = { showAddDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(
                         enabled = bridge != null && !isRunning,
@@ -466,37 +477,42 @@ private fun PluginCard(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (!plugin.manifest.script.isNullOrBlank()) {
-                                MetaChip("RHAI", tone = MetaTone.Action)
+                        if (!plugin.manifest.script.isNullOrBlank()) {
+                            MetaChip("RHAI", tone = MetaTone.Action)
+                        }
+                        if (!plugin.isBuiltIn) {
+                            MetaChip("CUSTOM", tone = MetaTone.Muted)
+                        }
+                        if (plugin.manifest.rules.isNotEmpty()) {
+                            MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
+                        }
+                        if (report != null) {
+                            if (report.error != null) {
+                                MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
+                            } else {
+                                MetaChip(
+                                    plural(report.total_findings, "match").uppercase(),
+                                    tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
+                                )
                             }
-                            if (!plugin.isBuiltIn) {
-                                MetaChip("CUSTOM", tone = MetaTone.Muted)
-                            }
-                            if (plugin.manifest.rules.isNotEmpty()) {
-                                MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
-                            }
-                            if (report != null) {
-                                if (report.error != null) {
-                                    MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
-                                } else {
-                                    MetaChip(
-                                        plural(report.total_findings, "match").uppercase(),
-                                        tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
-                                    )
-                                }
-                                if (report.truncated) {
-                                    MetaChip("CAPPED")
-                                }
+                            if (report.truncated) {
+                                MetaChip("CAPPED")
                             }
                         }
+                    }
 
-                        if (patchable > 0) {
+                    if (patchable > 0) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
                             Surface(
                                 color = colors.annotation,
                                 shape = RoundedCornerShape(8.dp),
