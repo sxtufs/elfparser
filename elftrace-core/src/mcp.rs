@@ -535,7 +535,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_info",
-            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex list, and the signing schemes with the signer certificate SHA-256. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk/.xapk/.zip"),
                 "libraries": bool_prop("Include the full native library list (default true)")

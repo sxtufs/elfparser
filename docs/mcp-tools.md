@@ -60,7 +60,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `identify_functions` | `path`?, `signatures`, `apply`?, `limit`? | Matches a signature file against the `sub_*` functions of a stripped target: `considered`, `matched`, `renamed`, `matches:[{address, from, to}]`. With `apply`, the names go into the symbol table |
 | `apk_list` | `path`, `kind`? | Members of an APK/XAPK/zip: native libraries under `lib/<abi>/`, `classes*.dex`, the ABI folders found (`arm64-v8a` first) |
 | `apk_extract` | `path`, `entry` or `abi`, `out`? | Writes one member out (a `.so` by exact name, by ABI, or the best native library; or a `classes.dex`) and returns where it landed |
-| `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags, native libraries per ABI, `classes*.dex`, signing schemes (`v1`/`v2`/`v3`) and the signer certificate SHA-256 |
+| `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags, native libraries per ABI, `classes*.dex` with class/method/string counts, signing schemes (`v1`/`v2`/`v3`) and the signer certificate SHA-256 |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their

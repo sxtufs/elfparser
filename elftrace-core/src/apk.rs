@@ -236,6 +236,37 @@ pub struct NativeLibrary {
     pub size: u64,
 }
 
+/// Header-level facts about one `classes*.dex`. No bytecode is parsed, so
+/// this stays cheap even for a 17k-class DEX.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DexInfo {
+    pub name: String,
+    pub size: u64,
+    pub version: Option<String>,
+    pub classes: u32,
+    pub methods: u32,
+    pub strings: u32,
+}
+
+/// Read the ID counts out of a DEX header; `None` for anything that is not
+/// a DEX (version 035–041 store the magic as `dex\n0NN\0`).
+pub fn dex_header(bytes: &[u8]) -> Option<DexInfo> {
+    if bytes.len() < 0x70 || bytes.get(..4)? != b"dex\n" || bytes.get(7) != Some(&0) {
+        return None;
+    }
+    let version = std::str::from_utf8(bytes.get(4..7)?)
+        .ok()
+        .map(|v| v.to_string());
+    Some(DexInfo {
+        name: String::new(),
+        size: bytes.len() as u64,
+        version,
+        classes: read_u32(bytes, 0x60)?,
+        methods: read_u32(bytes, 0x58)?,
+        strings: read_u32(bytes, 0x38)?,
+    })
+}
+
 /// An entry by exact member name.
 pub fn find<'a>(package: &'a Package, name: &str) -> Option<&'a Entry> {
     package.entries.iter().find(|e| e.name == name)
@@ -378,6 +409,8 @@ pub struct Summary {
     pub target_sdk: Option<i64>,
     pub abis: Vec<String>,
     pub dex_files: Vec<String>,
+    /// Per-DEX identity counts, read from each header.
+    pub dex: Vec<DexInfo>,
     pub libraries: Vec<NativeLibrary>,
     pub signing: Signing,
     pub manifest: Option<crate::manifest::Manifest>,
@@ -408,6 +441,20 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         .map(|e| e.name.clone())
         .collect();
     dex_files.sort();
+    let mut dex = Vec::new();
+    for name in &dex_files {
+        let Some(entry) = find(&package, name) else {
+            continue;
+        };
+        let Ok(data) = extract(bytes, entry) else {
+            continue;
+        };
+        let Some(mut info) = dex_header(&data) else {
+            continue;
+        };
+        info.name = name.clone();
+        dex.push(info);
+    }
     let mut libraries: Vec<NativeLibrary> = package
         .entries
         .iter()
@@ -430,6 +477,7 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         target_sdk: detail.and_then(|m| m.target_sdk),
         abis: package.abis.clone(),
         dex_files,
+        dex,
         libraries,
         signing,
         manifest,

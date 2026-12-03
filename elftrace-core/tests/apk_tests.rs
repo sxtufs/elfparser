@@ -222,3 +222,39 @@ fn an_unsigned_zip_reports_no_scheme() {
     assert!(signing.schemes.is_empty());
     assert!(signing.signer_sha256.is_none());
 }
+
+fn dex_header(version: &str, classes: u32, methods: u32, strings: u32) -> Vec<u8> {
+    let mut out = vec![0u8; 0x70];
+    out[..8].copy_from_slice(format!("dex\n{version}\0").as_bytes());
+    out[0x38..0x3c].copy_from_slice(&strings.to_le_bytes());
+    out[0x58..0x5c].copy_from_slice(&methods.to_le_bytes());
+    out[0x60..0x64].copy_from_slice(&classes.to_le_bytes());
+    out
+}
+
+#[test]
+fn summarizes_the_dex_header_counts() {
+    let mut zip = ZipBuilder::new();
+    zip.add("classes.dex", &dex_header("035", 10, 200, 900), true);
+    zip.add("classes2.dex", &dex_header("039", 5, 100, 400), true);
+    zip.add("lib/arm64-v8a/libx.so", b"ELF", false);
+    let bytes = zip.finish();
+    let summary = apk::summarize("app.apk", &bytes).expect("summarizes");
+    assert_eq!(summary.dex.len(), 2);
+    assert_eq!(summary.dex[0].name, "classes.dex");
+    assert_eq!(summary.dex[0].version.as_deref(), Some("035"));
+    assert_eq!(summary.dex[0].classes, 10);
+    assert_eq!(summary.dex[0].methods, 200);
+    assert_eq!(summary.dex[0].strings, 900);
+    assert_eq!(summary.dex[1].classes, 5);
+    assert!(apk::dex_header(b"not a dex").is_none());
+}
+
+#[test]
+fn a_dex_entry_that_is_not_a_dex_is_skipped() {
+    let mut zip = ZipBuilder::new();
+    zip.add("classes.dex", b"garbage in a dex name", false);
+    let summary = apk::summarize("app.apk", &zip.finish()).expect("summarizes");
+    assert!(summary.dex.is_empty());
+    assert_eq!(summary.dex_files, vec!["classes.dex"]);
+}
