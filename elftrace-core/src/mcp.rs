@@ -743,16 +743,13 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
 }
 fn tool_current_file(_host: &mut Host, _args: &Value) -> Result<String, String> {
     let path = current_file();
-    let name = path
-        .as_deref()
-        .and_then(|path| open_file_name(path))
-        .or_else(|| {
-            path.as_deref().and_then(|path| {
-                std::path::Path::new(path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-        });
+    let name = path.as_deref().and_then(open_file_name).or_else(|| {
+        path.as_deref().and_then(|path| {
+            std::path::Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+    });
     Ok(json!({
         "name": name,
         "path": path,
