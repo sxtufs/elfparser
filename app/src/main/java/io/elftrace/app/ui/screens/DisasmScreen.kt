@@ -2,6 +2,7 @@ package io.elftrace.app.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +14,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -25,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -292,6 +299,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         // Quick patch / jump / XREF sheet.
         if (selectedInsn != null) {
             val ins = selectedInsn!!
+            val instructionLine = "0x${"%08X".format(ins.address)}  ${ins.mnemonic} ${ins.op_str}".trim()
             val branchTarget = parseBranchTarget(ins.mnemonic, ins.op_str)
 
             ModalBottomSheet(
@@ -302,97 +310,96 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
                 dragHandle = null
             ) {
-                Box(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp)
+                        .heightIn(max = 440.dp)
                         .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
                 ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Eyebrow("INSTRUCTION")
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "0x${"%08X".format(ins.address)}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            color = colors.address,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            text = "${ins.mnemonic} ${ins.op_str}".trim(),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (!ins.comment.isNullOrEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        AnnotationText(
-                            text = ins.comment,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    // Header: the address over the decoded text, one tap to copy
+                    // the whole line. No eyebrow — the monospace pair is enough.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 6.dp, top = 10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                            Text(
+                                text = "0x${"%08X".format(ins.address)}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = colors.address,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = "${ins.mnemonic} ${ins.op_str}".trim(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.5.sp,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!ins.comment.isNullOrEmpty()) {
+                                Spacer(Modifier.height(3.dp))
+                                AnnotationText(
+                                    text = ins.comment,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(instructionLine))
+                                Toast.makeText(context, "Instruction copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = "Copy instruction",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    Eyebrow("PATCH")
+                    Eyebrow("PATCH", Modifier.padding(horizontal = 18.dp))
                     Spacer(Modifier.height(6.dp))
 
-                    // One compact row of four chips keeps the sheet short.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)).forEach { (type, label) ->
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.applyQuickPatch(ins.address, type) { res ->
-                                        Toast.makeText(context, "Patched $label", Toast.LENGTH_SHORT).show()
-                                        selectedInsn = null
-                                    }
-                                },
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                                modifier = Modifier.weight(1f).height(34.dp)
-                            ) {
-                                Text(label, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    // One segmented bar, four equal cells: the whole patch set
+                    // reads in a single glance instead of four loose chips.
+                    InstructionPatchBar(
+                        presets = patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)),
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        onPatch = { type, label ->
+                            viewModel.applyQuickPatch(ins.address, type) { _ ->
+                                Toast.makeText(context, "Patched $label", Toast.LENGTH_SHORT).show()
+                                selectedInsn = null
                             }
                         }
-                    }
+                    )
 
-                    Spacer(Modifier.height(10.dp))
-                    Eyebrow("NAVIGATE")
-                    Spacer(Modifier.height(6.dp))
-
-                    // Analyze row: Jump (if a branch target exists) + XREF side by side.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    // One grid replaces the Navigate / Edit / Global button
+                    // stacks: icon + label tiles scan in a glance and take
+                    // roughly half the height of three rows of bordered boxes.
+                    val sheetActions = buildList {
                         if (branchTarget != null) {
-                            OutlinedButton(
-                                onClick = {
+                            add(
+                                SheetAction("Jump", Icons.Default.ArrowForward) {
                                     viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
                                     selectedInsn = null
-                                },
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).height(42.dp)
-                            ) {
-                                Text("Jump", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                            }
+                                }
+                            )
                         }
-                        OutlinedButton(
-                            onClick = {
+                        add(
+                            SheetAction("Find XREFs", Icons.Default.AccountTree) {
                                 val target = branchTarget ?: ins.address
                                 viewModel.loadXrefsFor(target) { list ->
                                     xrefsList = list
@@ -400,76 +407,33 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     showXrefDialog = true
                                 }
                                 selectedInsn = null
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Find XREFs", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Eyebrow("EDIT")
-                    Spacer(Modifier.height(6.dp))
-
-                    // Edit actions: Assemble + Propagate side by side.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
+                            }
+                        )
+                        add(
+                            SheetAction("Assemble", Icons.Default.Build) {
                                 assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
                                 currentEditInsnAddr = ins.address
                                 showAssembleDialog = true
                                 selectedInsn = null
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Assemble", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            onClick = {
+                            }
+                        )
+                        add(
+                            SheetAction("Propagate", Icons.Default.CallSplit) {
                                 propagateInsnAddr = ins.address
                                 propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
                                 showPropagateDialog = true
                                 selectedInsn = null
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Propagate", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
+                            }
+                        )
+                        add(
+                            SheetAction("Rename", Icons.Default.Edit) {
                                 renameInput = symbolName
                                 showRenameDialog = true
                                 selectedInsn = null
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Rename", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            onClick = {
+                            }
+                        )
+                        add(
+                            SheetAction("Frida", Icons.Default.Bolt, colors.annotation) {
                                 fridaCode = generateFridaHook(
                                     moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
                                     funcName = symbolName,
@@ -477,25 +441,46 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 )
                                 showFridaDialog = true
                                 selectedInsn = null
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Frida Hook", color = colors.annotation, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            }
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Eyebrow("ACTIONS", Modifier.padding(horizontal = 18.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sheetActions.chunked(3).forEach { rowActions ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowActions.forEach { action ->
+                                    SheetActionTile(
+                                        label = action.label,
+                                        icon = action.icon,
+                                        onClick = action.onClick,
+                                        modifier = Modifier.weight(1f),
+                                        tint = action.tint
+                                    )
+                                }
+                                repeat(3 - rowActions.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-                    Eyebrow("GLOBAL")
-                    Spacer(Modifier.height(6.dp))
-
+                    // Footer: the two document-wide actions, docked under a
+                    // hairline so they read as a footer rather than as more
+                    // body buttons.
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = colors.border, thickness = 1.dp)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        TextButton(
                             onClick = {
                                 viewModel.undoLastPatch { addr ->
                                     Toast.makeText(
@@ -506,25 +491,19 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             },
                             enabled = undoDepth > 0,
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (undoDepth > 0) RedAccent.copy(alpha = 0.55f) else colors.border
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            contentPadding = PaddingValues(0.dp)
                         ) {
                             Text(
                                 if (undoDepth > 0) "Undo $undoDepth" else "Undo",
                                 color = if (undoDepth > 0) RedAccent else colors.textSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
-
-                        OutlinedButton(
+                        TextButton(
                             onClick = {
                                 viewModel.savePatchedBinary(context) { outcome ->
                                     when (outcome) {
@@ -536,16 +515,21 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     selectedInsn = null
                                 }
                             },
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            contentPadding = PaddingValues(0.dp)
                         ) {
-                            Text("Export .so", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text(
+                                "Export .so",
+                                color = colors.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }
@@ -1081,9 +1065,66 @@ internal fun isReturnInstruction(mnemonic: String, operands: String): Boolean {
     }
 }
 
+/**
+ * The four arch-independent patch presets, always in this order and on every
+ * instruction. On a return site they rewrite the epilogue; anywhere else they
+ * plant an early return, which is how a function is force-returned from a
+ * branch target mid-body.
+ */
+@Suppress("UNUSED_PARAMETER")
 internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
-    if (isReturn) listOf(2 to "True", 3 to "False", 4 to "Void", 1 to "NOP")
-    else listOf(1 to "NOP")
+    listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")
+
+/** One item in the instruction sheet's action grid. */
+private class SheetAction(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color? = null,
+    val onClick: () -> Unit
+)
+
+/**
+ * The four patch presets as one segmented bar. Split out of the sheet so the
+ * JVM render test can draw the real control at phone width.
+ */
+@Composable
+internal fun InstructionPatchBar(
+    presets: List<Pair<Int, String>>,
+    onPatch: (Int, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, colors.border, RoundedCornerShape(8.dp)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        presets.forEachIndexed { index, (type, label) ->
+            if (index > 0) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.border))
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(role = Role.Button) { onPatch(type, label) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
 
 private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
     if (mnemonic.startsWith('b') || mnemonic.startsWith("cb") || mnemonic.startsWith("tb")) {
