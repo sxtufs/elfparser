@@ -97,7 +97,7 @@ pub fn methods(bytes: &[u8], descriptor: &str) -> Result<Vec<MethodInfo>, String
     let (index, def) = dex
         .find_class(descriptor)
         .ok_or_else(|| format!("class '{descriptor}' is not defined in this DEX"))?;
-    if dex.get_type_descriptor(def.class_idx).ok().as_deref() != Some(descriptor) {
+    if dex.get_type_descriptor(def.class_idx).ok() != Some(descriptor) {
         return Err(format!("class '{descriptor}' is not defined in this DEX"));
     }
     let methods = dex
@@ -123,7 +123,7 @@ pub fn decompile(bytes: &[u8], descriptor: &str) -> Result<String, String> {
     let (_, def) = dex
         .find_class(descriptor)
         .ok_or_else(|| format!("class '{descriptor}' is not defined in this DEX"))?;
-    if dex.get_type_descriptor(def.class_idx).ok().as_deref() != Some(descriptor) {
+    if dex.get_type_descriptor(def.class_idx).ok() != Some(descriptor) {
         return Err(format!("class '{descriptor}' is not defined in this DEX"));
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
