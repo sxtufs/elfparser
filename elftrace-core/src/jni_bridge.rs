@@ -1295,6 +1295,43 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkBatch0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkXref0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    kind: JString,
+    target: JString,
+    class: JString,
+    mode: JString,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let mut text = |value: &JString| {
+                env.get_string(value)
+                    .map(|text| text.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let (kind, target, class, mode) =
+                (text(&kind), text(&target), text(&class), text(&mode));
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            let report = crate::dexrefs::query(
+                &package,
+                &bytes,
+                &kind,
+                &target,
+                &class,
+                &mode,
+                limit.max(1) as usize,
+            )?;
+            serde_json::to_string(&report).map_err(|error| error.to_string())
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexInfo0(
     mut env: JNIEnv,
     _class: JClass,

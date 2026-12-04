@@ -227,6 +227,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_BOOKMARKS = 50
         const val PACKAGE_CLASS_LIMIT = 500
         const val PACKAGE_BATCH_LIMIT = 200
+        const val PACKAGE_XREF_LIMIT = 200
         const val RESOURCE_FILTER_DELAY_MS = 220L
     }
 
@@ -343,6 +344,49 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { _packageBatchError.value = it.message ?: "scan failed" }
             _packageBatchLoading.value = false
         }
+    }
+
+    private val _packageXref = MutableStateFlow<PackageXref?>(null)
+    val packageXref: StateFlow<PackageXref?> = _packageXref.asStateFlow()
+    private val _packageXrefLoading = MutableStateFlow(false)
+    val packageXrefLoading: StateFlow<Boolean> = _packageXrefLoading.asStateFlow()
+    private val _packageXrefError = MutableStateFlow<String?>(null)
+    val packageXrefError: StateFlow<String?> = _packageXrefError.asStateFlow()
+
+    /** Asks one cross-reference question over every DEX of the package. */
+    fun loadPackageXref(
+        path: String,
+        kind: String,
+        target: String,
+        className: String = "",
+        mode: String = ""
+    ) {
+        val query = target.trim()
+        if (path.isEmpty() || query.isEmpty()) return
+        viewModelScope.launch {
+            _packageXrefLoading.value = true
+            _packageXrefError.value = null
+            val outcome = runCatching {
+                withContext(nativeDispatcher) {
+                    JNIBridge.apkXref(path, kind, query, className, mode, PACKAGE_XREF_LIMIT)
+                }
+            }
+            outcome.onSuccess { json ->
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageXrefError.value = error
+                    _packageXref.value = null
+                } else {
+                    _packageXref.value = packageGson.fromJson(json, PackageXref::class.java)
+                }
+            }.onFailure { _packageXrefError.value = it.message ?: "query failed" }
+            _packageXrefLoading.value = false
+        }
+    }
+
+    fun clearPackageXref() {
+        _packageXref.value = null
+        _packageXrefError.value = null
     }
 
     /** Reads the launcher icon; a package without a raster icon is not an error. */

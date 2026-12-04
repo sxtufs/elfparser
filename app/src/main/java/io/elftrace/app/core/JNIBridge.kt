@@ -95,6 +95,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             filter: String,
             limit: Int
         ): String
+        @JvmStatic private external fun apkXref0(
+            path: String,
+            kind: String,
+            target: String,
+            className: String,
+            mode: String,
+            limit: Int
+        ): String
         @JvmStatic private external fun dexInfo0(path: String): String
         @JvmStatic private external fun dexClasses0(path: String, filter: String, limit: Int): String
         @JvmStatic private external fun dexMethods0(path: String, descriptor: String): String
@@ -115,6 +123,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun apkIcon(path: String): String = apkIcon0(path)
         fun apkBatch(directory: String, recursive: Boolean, filter: String, limit: Int): String =
             apkBatch0(directory, recursive, filter, limit)
+        fun apkXref(
+            path: String,
+            kind: String,
+            target: String,
+            className: String = "",
+            mode: String = "",
+            limit: Int = 200
+        ): String = apkXref0(path, kind, target, className, mode, limit)
         fun dexInfo(path: String): String = dexInfo0(path)
         fun dexClasses(path: String, filter: String, limit: Int): String =
             dexClasses0(path, filter, limit)

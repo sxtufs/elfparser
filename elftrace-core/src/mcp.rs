@@ -276,6 +276,7 @@ const TOOL_NAMES: &[&str] = &[
     "apk_components",
     "apk_icon",
     "apk_batch",
+    "apk_xref",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -612,6 +613,18 @@ fn tool_definitions() -> Value {
                 "kinds": string_prop("Comma-separated shapes to keep, e.g. url,ipv4,class"),
                 "limit": int_prop("Maximum rows to return (default 200, max 2000)")
             }), &["path"])
+        },
+        {
+            "name": "apk_xref",
+            "description": "Cross-reference an APK's DEX bytecode across all of its files: 'kind' method answers who calls a method ('callers') or what it calls ('callees', each with its invocation count), 'string' answers which methods load a literal ('loads', exact then prefix), 'type' answers which methods touch a class ('refs'), and 'field' answers who reads or writes a field ('readers'/'writers'). Names may be descriptors (Lcom/foo/Bar;) or dotted (com.foo.Bar). 'matched' is 0 when the package holds no such name — a different answer from 'no callers' — and 'note' says so; 'matched_keys' shows the overloads or literals the query hit; 'truncated' says 'limit' cut the rows. This is instruction-level evidence, not data flow.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "kind": string_prop("method (default), string, type or field"),
+                "target": string_prop("The method name, literal, class or field to look for"),
+                "class": string_prop("Restrict a method or field to one class (descriptor or dotted)"),
+                "mode": string_prop("callers/callees (method), loads (string), refs (type), readers/writers (field)"),
+                "limit": int_prop("Maximum rows to return (default 200, max 2000)")
+            }), &["path", "target"])
         },
         {
             "name": "dex_info",
@@ -996,6 +1009,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
         "apk_batch" => tool_apk_batch(host, args),
+        "apk_xref" => tool_apk_xref(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2421,6 +2435,18 @@ fn tool_apk_strings(_host: &mut Host, args: &Value) -> Result<String, String> {
     let dex = crate::cross::dex_strings(&package, &bytes);
     let native = crate::cross::native_sets(&package, &bytes);
     let report = crate::cross::compare(&dex, &native, search.as_deref(), kinds.as_deref(), limit);
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+fn tool_apk_xref(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let kind = optional_string(args, "kind").unwrap_or_default();
+    let target = optional_string(args, "target").unwrap_or_default();
+    let class = optional_string(args, "class").unwrap_or_default();
+    let mode = optional_string(args, "mode").unwrap_or_default();
+    let limit = optional_usize(args, "limit", 200)?.min(crate::dexrefs::MAX_HITS);
+    let report = crate::dexrefs::query(&package, &bytes, &kind, &target, &class, &mode, limit)?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 

@@ -340,7 +340,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        46
+        47
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -1127,4 +1127,94 @@ fn hermes_tools_read_a_bundle_over_mcp() {
         json!({"path": path, "function": 99}),
     );
     assert!(is_error, "an out-of-range function must be an error");
+}
+
+/// A minimal stored-only zip, enough for `apk::open` to accept it.
+fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = body.len() as u32;
+        let mut local = Vec::new();
+        local.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+        local.extend_from_slice(&20u16.to_le_bytes());
+        local.extend_from_slice(&[0u8; 12]);
+        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        local.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        local.extend_from_slice(&0u16.to_le_bytes());
+        local.extend_from_slice(name.as_bytes());
+        local.extend_from_slice(data);
+        body.extend(local);
+
+        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&[0u8; 12]);
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let start = body.len() as u32;
+    let count = entries.len() as u16;
+    let mut out = body;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn apk_xref_answers_callers_over_the_wire() {
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.dex");
+    let bytes = std::fs::read(fixture).expect("sample.dex fixture");
+    let apk = zip_with(&[("classes.dex", bytes.as_slice())]);
+    let dir = std::env::temp_dir().join(format!("elftrace-xref-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("xref.apk");
+    std::fs::write(&path, &apk).expect("write apk");
+    let path = path.to_string_lossy().into_owned();
+
+    let mut host = Host::new();
+    let (text, is_error) = call_tool(
+        &mut host,
+        "apk_xref",
+        json!({
+            "path": path,
+            "kind": "method",
+            "target": "<init>",
+            "class": "io.elftrace.app.ui.WindowLayout"
+        }),
+    );
+    assert!(!is_error, "{text}");
+    let report: Value = serde_json::from_str(&text).expect("json report");
+    assert_eq!(
+        report["matched_keys"][0],
+        "Lio/elftrace/app/ui/WindowLayout;-><init>(IIZ)V"
+    );
+    assert_eq!(report["total"], 3);
+    assert_eq!(report["truncated"], false);
+
+    let (text, is_error) = call_tool(
+        &mut host,
+        "apk_xref",
+        json!({"path": path, "kind": "banana", "target": "x"}),
+    );
+    assert!(is_error, "a bad kind must be an error, got {text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

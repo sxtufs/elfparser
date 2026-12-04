@@ -8,6 +8,7 @@ pub mod batch;
 pub mod cross;
 pub mod decompiler;
 pub mod dex;
+pub mod dexrefs;
 pub mod disasm;
 pub mod discovery;
 pub mod elf_parser;

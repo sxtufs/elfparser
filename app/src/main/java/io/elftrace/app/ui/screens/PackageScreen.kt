@@ -83,6 +83,8 @@ import io.elftrace.app.core.models.PackageResourceQuery
 import io.elftrace.app.core.models.PackageResourceRow
 import io.elftrace.app.core.models.PackageResources
 import io.elftrace.app.core.models.PackageSummary
+import io.elftrace.app.core.models.PackageXref
+import io.elftrace.app.core.models.PackageXrefHit
 import io.elftrace.app.core.models.SharedString
 import io.elftrace.app.core.models.StringCrossReference
 import io.elftrace.app.ui.theme.AmberAccent
@@ -119,6 +121,9 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val batch by viewModel.packageBatch.collectAsStateWithLifecycle()
     val batchLoading by viewModel.packageBatchLoading.collectAsStateWithLifecycle()
     val batchError by viewModel.packageBatchError.collectAsStateWithLifecycle()
+    val xref by viewModel.packageXref.collectAsStateWithLifecycle()
+    val xrefLoading by viewModel.packageXrefLoading.collectAsStateWithLifecycle()
+    val xrefError by viewModel.packageXrefError.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -156,6 +161,7 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 apkName = copy.name
                 filter = ""
                 viewModel.loadPackage(copy.absolutePath)
+                viewModel.clearPackageXref()
             }
         }
     }
@@ -231,7 +237,13 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 stringsLoading = stringsLoading,
                 stringsError = stringsError,
                 icon = icon,
-                onScanStrings = { viewModel.loadPackageStrings(apkPath) }
+                onScanStrings = { viewModel.loadPackageStrings(apkPath) },
+                xref = xref,
+                xrefLoading = xrefLoading,
+                xrefError = xrefError,
+                onXref = { kind, target, className, mode ->
+                    viewModel.loadPackageXref(apkPath, kind, target, className, mode)
+                }
             )
         }
         if (summary == null && !loading) {
@@ -422,7 +434,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     stringsLoading: Boolean = false,
     stringsError: String? = null,
     icon: PackageIcon? = null,
-    onScanStrings: () -> Unit = {}
+    onScanStrings: () -> Unit = {},
+    xref: PackageXref? = null,
+    xrefLoading: Boolean = false,
+    xrefError: String? = null,
+    onXref: (kind: String, target: String, className: String, mode: String) -> Unit = { _, _, _, _ -> }
 ) {
     item(key = "identity") { IdentityCard(summary, icon, error) }
     item(key = "signing") { SigningCard(summary) }
@@ -445,6 +461,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
             loading = stringsLoading,
             error = stringsError,
             onScan = onScanStrings
+        )
+    }
+    item(key = "xref-card") {
+        CodeXrefCard(
+            report = xref,
+            loading = xrefLoading,
+            error = xrefError,
+            onQuery = onXref
         )
     }
     item(key = "dex-title") { SectionHeading("DEX files", "${summary.dex.size} in this package") }
@@ -1097,6 +1121,196 @@ private fun StringXrefCard(
                     if (reference.shared == 0) {
                         Text(
                             "No DEX literal appears verbatim in a native library of this package.",
+                            fontSize = 11.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeXrefCard(
+    report: PackageXref?,
+    loading: Boolean,
+    error: String?,
+    onQuery: (kind: String, target: String, className: String, mode: String) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    var kind by rememberSaveable { mutableStateOf("method") }
+    var mode by rememberSaveable { mutableStateOf("callers") }
+    var target by rememberSaveable { mutableStateOf("") }
+    var className by rememberSaveable { mutableStateOf("") }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Cross-references",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                "Ask the bytecode: who calls a method, what it calls, which methods load a literal, touch a type, read or write a field.",
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = colors.textSecondary
+            )
+
+            val kinds = listOf("method" to "Method", "string" to "String", "type" to "Type", "field" to "Field")
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                kinds.forEach { (value, label) ->
+                    ComponentsPill(
+                        label = label,
+                        selected = kind == value,
+                        onClick = {
+                            kind = value
+                            mode = when (value) {
+                                "method" -> "callers"
+                                "string" -> "loads"
+                                "type" -> "refs"
+                                else -> "readers"
+                            }
+                        }
+                    )
+                }
+            }
+
+            if (kind == "method" || kind == "field") {
+                val modes = if (kind == "method") {
+                    listOf("callers" to "Callers", "callees" to "Callees")
+                } else {
+                    listOf("readers" to "Readers", "writers" to "Writers")
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modes.forEach { (value, label) ->
+                        ComponentsPill(label = label, selected = mode == value, onClick = { mode = value })
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = target,
+                onValueChange = { target = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                label = {
+                    Text(
+                        when (kind) {
+                            "string" -> "Literal"
+                            "type" -> "Class"
+                            "field" -> "Field name"
+                            else -> "Method name"
+                        },
+                        fontSize = 11.sp
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.border
+                )
+            )
+            if (kind == "method" || kind == "field") {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = className,
+                    onValueChange = { className = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                    label = { Text("Class (optional, com.foo.Bar)", fontSize = 11.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border
+                    )
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { onQuery(kind, target, className, mode) },
+                    enabled = target.isNotBlank() && !loading
+                ) { Text("Look up", fontSize = 13.sp) }
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
+            }
+
+            when {
+                error != null -> Text(error, fontSize = 11.sp, color = colors.annotation)
+                report == null -> Text(
+                    "No query yet. A miss reports the name was not found, which is not the same as having no callers.",
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+                else -> {
+                    Text(
+                        "${report.mode} · ${report.total} rows from ${report.methods_indexed} methods across ${report.dex_files} DEX",
+                        fontSize = 11.sp,
+                        color = colors.textSecondary
+                    )
+                    if (report.matched_keys.isNotEmpty()) {
+                        Text(
+                            report.matched_keys.take(4).joinToString("\n"),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.annotation
+                        )
+                    }
+                    report.note?.let { note ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(note, fontSize = 11.sp, color = colors.textSecondary)
+                    }
+                    if (report.skipped.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Not indexed: ${report.skipped.take(3).joinToString("; ")}",
+                            fontSize = 10.sp,
+                            color = colors.annotation
+                        )
+                    }
+                    SelectionContainer {
+                        Column(Modifier.padding(top = 6.dp)) {
+                            report.hits.forEach { hit ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "${hit.`class`}->${hit.method}",
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = colors.textPrimary
+                                        )
+                                        if (hit.proto.isNotEmpty()) {
+                                            Text(hit.proto, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = colors.textSecondary)
+                                        }
+                                    }
+                                    hit.calls?.let { calls ->
+                                        MetaChip(if (calls == 1) "1 call" else "$calls calls")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (report.truncated) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Showing ${report.returned} of ${report.total}",
                             fontSize = 11.sp,
                             color = colors.textSecondary
                         )

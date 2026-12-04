@@ -116,6 +116,31 @@ data class PackageBatch(
     val rows: List<PackageBatchRow> = emptyList()
 )
 
+/** One method that answers a cross-reference query. */
+data class PackageXrefHit(
+    val `class`: String = "",
+    val method: String = "",
+    val proto: String = "",
+    val calls: Int? = null
+)
+
+/** One DEX cross-reference query over a package's whole bytecode. */
+data class PackageXref(
+    val target: String = "",
+    val kind: String = "",
+    val mode: String = "",
+    val dex_files: Int = 0,
+    val methods_indexed: Int = 0,
+    val skipped: List<String> = emptyList(),
+    val matched: Int = 0,
+    val matched_keys: List<String> = emptyList(),
+    val total: Int = 0,
+    val returned: Int = 0,
+    val truncated: Boolean = false,
+    val note: String? = null,
+    val hits: List<PackageXrefHit> = emptyList()
+)
+
 /** The launcher icon bytes plus where they came from. */
 data class PackageIcon(
     val path: String = "",
