@@ -271,6 +271,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _packageLinks = MutableStateFlow<NativeLinks?>(null)
     val packageLinks: StateFlow<NativeLinks?> = _packageLinks.asStateFlow()
 
+    private val _packageResources = MutableStateFlow<PackageResourceQuery?>(null)
+    val packageResources: StateFlow<PackageResourceQuery?> = _packageResources.asStateFlow()
+    private val _packageResourcesError = MutableStateFlow<String?>(null)
+    val packageResourcesError: StateFlow<String?> = _packageResourcesError.asStateFlow()
+    private val _packageStrings = MutableStateFlow<StringCrossReference?>(null)
+    val packageStrings: StateFlow<StringCrossReference?> = _packageStrings.asStateFlow()
+    private val _packageStringsLoading = MutableStateFlow(false)
+    val packageStringsLoading: StateFlow<Boolean> = _packageStringsLoading.asStateFlow()
+    private val _packageStringsError = MutableStateFlow<String?>(null)
+    val packageStringsError: StateFlow<String?> = _packageStringsError.asStateFlow()
+
     private val _packageDexName = MutableStateFlow("")
     val packageDexName: StateFlow<String> = _packageDexName.asStateFlow()
     private val _packageDexSummary = MutableStateFlow<DexSummary?>(null)
@@ -301,6 +312,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _packageError.value = null
             _packageSummary.value = null
             _packageLinks.value = null
+            _packageResources.value = null
+            _packageResourcesError.value = null
+            _packageStrings.value = null
+            _packageStringsError.value = null
             closePackageDex()
             dexCache.clear()
             try {
@@ -321,6 +336,47 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _packageError.value = t.message ?: "Could not read the package"
             } finally {
                 _packageLoading.value = false
+            }
+        }
+    }
+
+    /** Queries the loaded package's `resources.arsc` by name or type. */
+    fun loadPackageResources(path: String, filter: String = "", type: String = "") {
+        viewModelScope.launch(nativeDispatcher) {
+            try {
+                val json = JNIBridge.apkResources(path, filter, type, PACKAGE_CLASS_LIMIT)
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageResourcesError.value = error
+                } else {
+                    _packageResourcesError.value = null
+                    _packageResources.value =
+                        packageGson.fromJson(json, PackageResourceQuery::class.java)
+                }
+            } catch (t: Throwable) {
+                _packageResourcesError.value = t.message ?: "Could not read resources"
+            }
+        }
+    }
+
+    /** Cross-references DEX string literals with the native libraries' strings. */
+    fun loadPackageStrings(path: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            _packageStringsLoading.value = true
+            _packageStringsError.value = null
+            try {
+                val json = JNIBridge.apkStrings(path, PACKAGE_CLASS_LIMIT)
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageStringsError.value = error
+                } else {
+                    _packageStrings.value =
+                        packageGson.fromJson(json, StringCrossReference::class.java)
+                }
+            } catch (t: Throwable) {
+                _packageStringsError.value = t.message ?: "Could not read DEX strings"
+            } finally {
+                _packageStringsLoading.value = false
             }
         }
     }

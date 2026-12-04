@@ -76,10 +76,15 @@ fn pool_chunk(offsets: &[u32], data: Vec<u8>, flags: u32) -> Vec<u8> {
 
 /// One simple entry: an 8-byte `ResTable_entry` followed by a `Res_value`.
 fn entry(kind: u8, data: u32) -> Vec<u8> {
+    entry_keyed(kind, data, 0)
+}
+
+/// The same entry with an explicit key-pool index (its name).
+fn entry_keyed(kind: u8, data: u32, key: u32) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&8u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&key.to_le_bytes());
     out.extend_from_slice(&8u16.to_le_bytes());
     out.push(0);
     out.push(kind);
@@ -131,9 +136,51 @@ fn plain_type(type_id: u8, values: &[(u8, u32)], localized: bool) -> Vec<u8> {
     type_chunk(type_id, 0, offsets, values.len() as u32, entries, localized)
 }
 
+/// A plain type chunk whose entries carry key-pool indices, i.e. names.
+fn plain_type_keyed(type_id: u8, values: &[(u8, u32, u32)], localized: bool) -> Vec<u8> {
+    let mut entries = Vec::new();
+    let mut offsets = Vec::new();
+    for (kind, data, key) in values {
+        offsets.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        entries.extend_from_slice(&entry_keyed(*kind, *data, *key));
+    }
+    type_chunk(type_id, 0, offsets, values.len() as u32, entries, localized)
+}
+
 fn package_chunk(id: u32, children: Vec<Vec<u8>>) -> Vec<u8> {
+    package_chunk_parts(id, Vec::new(), Vec::new(), children)
+}
+
+/// A package chunk whose type and key string pools name its entries, the way a
+/// real `resources.arsc` does.
+fn package_chunk_named(
+    id: u32,
+    type_names: &[&str],
+    keys: &[&str],
+    children: Vec<Vec<u8>>,
+) -> Vec<u8> {
+    package_chunk_parts(id, pool(type_names), pool(keys), children)
+}
+
+fn package_chunk_parts(
+    id: u32,
+    type_pool: Vec<u8>,
+    key_pool: Vec<u8>,
+    children: Vec<Vec<u8>>,
+) -> Vec<u8> {
     let header = 288usize;
-    let body: Vec<u8> = children.concat();
+    let type_strings = if type_pool.is_empty() { 0 } else { header };
+    let key_strings = if key_pool.is_empty() {
+        0
+    } else {
+        header + type_pool.len()
+    };
+    let mut body = Vec::new();
+    body.extend_from_slice(&type_pool);
+    body.extend_from_slice(&key_pool);
+    for child in children {
+        body.extend_from_slice(&child);
+    }
     let size = header + body.len();
     let mut out = Vec::new();
     out.extend_from_slice(&0x0200u16.to_le_bytes());
@@ -145,9 +192,9 @@ fn package_chunk(id: u32, children: Vec<Vec<u8>>) -> Vec<u8> {
         name[i * 2] = *byte;
     }
     out.extend_from_slice(&name);
-    out.extend_from_slice(&(header as u32).to_le_bytes());
+    out.extend_from_slice(&(type_strings as u32).to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&(header as u32).to_le_bytes());
+    out.extend_from_slice(&(key_strings as u32).to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&body);
@@ -260,6 +307,55 @@ fn a_cyclic_reference_returns_instead_of_looping() {
     let parsed = resources::parse(&bytes).expect("table parses");
 
     assert_eq!(parsed.get(0x7f07_0000), Some(Value::Ref(0x7f07_0000)));
+}
+
+#[test]
+fn names_come_from_the_type_and_key_pools() {
+    let strings = pool(&["Amaze", "Main"]);
+    let types = plain_type_keyed(0x01, &[(TYPE_STRING, 0, 0), (TYPE_STRING, 1, 1)], false);
+    let bytes = table(vec![
+        strings,
+        package_chunk_named(
+            0x7f,
+            &["string", "style"],
+            &["app_name", "activity"],
+            vec![types],
+        ),
+    ]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+
+    let name = parsed
+        .name_of(0x7f01_0000)
+        .expect("the first entry is named");
+    assert_eq!(name.package, "app");
+    assert_eq!(name.type_name, "string");
+    assert_eq!(name.name, "app_name");
+
+    assert_eq!(parsed.id_of("string", "activity"), Some(0x7f01_0001));
+    assert_eq!(parsed.id_of("string", "missing"), None);
+
+    let listed = parsed.list(Some("APP"), Some("string"), 10);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, 0x7f01_0000);
+    assert_eq!(listed[0].value, Some(Value::Str("Amaze".to_string())));
+    assert!(parsed.list(Some("none"), None, 10).is_empty());
+    assert!(parsed.list(None, Some("layout"), 10).is_empty());
+    assert_eq!(parsed.list(None, None, 1).len(), 1);
+
+    let counts = parsed.type_counts();
+    assert_eq!(counts.get("string"), Some(&2));
+}
+
+#[test]
+fn a_table_without_name_pools_still_resolves_values() {
+    let strings = pool(&["Hello"]);
+    let types = plain_type(0x01, &[(TYPE_STRING, 0)], false);
+    let bytes = table(vec![strings, package_chunk(0x7f, vec![types])]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+
+    assert_eq!(parsed.text(0x7f01_0000).as_deref(), Some("Hello"));
+    assert!(parsed.name_of(0x7f01_0000).is_none());
+    assert!(parsed.list(None, None, 10).is_empty());
 }
 
 #[test]

@@ -4,6 +4,7 @@
 #![recursion_limit = "256"]
 pub mod apk;
 pub mod axml;
+pub mod cross;
 pub mod decompiler;
 pub mod dex;
 pub mod disasm;

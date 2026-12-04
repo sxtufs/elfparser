@@ -1325,6 +1325,78 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexDecompile0(
     })
 }
 
+/// Named resources of a package (`resources.arsc`), for the Package screen:
+/// counts per type plus rows matching a filter, with the value already in text.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkResources0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    filter: JString,
+    kind: JString,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let path = path_arg(env, &path)?;
+            let filter = path_arg(env, &filter)?;
+            let kind = path_arg(env, &kind)?;
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            let table = crate::apk::resource_table(&package, &bytes)?;
+            let types = table.type_counts();
+            let named: usize = types.values().sum();
+            let rows: Vec<serde_json::Value> = table
+                .list(
+                    (!filter.is_empty()).then_some(filter.as_str()),
+                    (!kind.is_empty()).then_some(kind.as_str()),
+                    limit.clamp(1, 2000) as usize,
+                )
+                .into_iter()
+                .map(|resource| {
+                    serde_json::json!({
+                        "id": format!("0x{:08x}", resource.id),
+                        "package": resource.package,
+                        "type": resource.type_name,
+                        "name": resource.name,
+                        "value": resource.value.as_ref().map(|value| value.display()),
+                    })
+                })
+                .collect();
+            Ok(serde_json::json!({
+                "total": table.entry_count(),
+                "named": named,
+                "types": types,
+                "resources": rows,
+            }))
+        })();
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Cross-layer string reference for the Package screen: DEX literals classified
+/// by shape, plus the native libraries that carry each one verbatim.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkStrings0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            let dex = crate::cross::dex_strings(&package, &bytes);
+            let native = crate::cross::native_sets(&package, &bytes);
+            let report =
+                crate::cross::compare(&dex, &native, None, None, limit.clamp(1, 2000) as usize);
+            serde_json::to_string(&report).map_err(|error| error.to_string())
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 /// Cross-layer link for the Package screen: declared `native` methods against
 /// the `Java_*` exports and `RegisterNatives` tables of the shipped libraries.
 #[no_mangle]

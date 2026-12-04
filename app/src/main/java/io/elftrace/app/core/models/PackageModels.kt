@@ -80,7 +80,48 @@ data class PackageSummary(
     val libraries: List<PackageLibrary> = emptyList(),
     val signing: PackageSigning = PackageSigning(),
     val manifest: PackageManifest? = null,
-    val manifest_error: String? = null
+    val manifest_error: String? = null,
+    val resources: PackageResources? = null,
+    val resources_error: String? = null
+)
+
+/** Named resources in `resources.arsc`, counted per type. */
+data class PackageResources(
+    val total: Int = 0,
+    val named: Int = 0,
+    val types: Map<String, Int> = emptyMap()
+)
+
+/** One named resource row for the Package screen. */
+data class PackageResourceRow(
+    val id: String = "",
+    @com.google.gson.annotations.SerializedName("package") val packageName: String = "",
+    val type: String = "",
+    val name: String = "",
+    val value: String? = null
+)
+
+/** The answer to one resource query: counts plus matching rows. */
+data class PackageResourceQuery(
+    val total: Int = 0,
+    val named: Int = 0,
+    val types: Map<String, Int> = emptyMap(),
+    val resources: List<PackageResourceRow> = emptyList()
+)
+
+/** One DEX literal and the native libraries that also carry it. */
+data class SharedString(
+    val text: String = "",
+    val kind: String = "",
+    val native: List<String> = emptyList()
+)
+
+/** Cross-layer string reference: DEX literals against native string data. */
+data class StringCrossReference(
+    val dex_strings: Int = 0,
+    val native_strings: Int = 0,
+    val shared: Int = 0,
+    val strings: List<SharedString> = emptyList()
 )
 
 /** One DEX parsed by droidsaw: counts plus the lossless-emit gate. */

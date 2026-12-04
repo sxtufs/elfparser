@@ -66,7 +66,12 @@ import io.elftrace.app.core.models.DexClassInfo
 import io.elftrace.app.core.models.DexMethodInfo
 import io.elftrace.app.core.models.NativeLinks
 import io.elftrace.app.core.models.PackageLibrary
+import io.elftrace.app.core.models.PackageResourceQuery
+import io.elftrace.app.core.models.PackageResourceRow
+import io.elftrace.app.core.models.PackageResources
 import io.elftrace.app.core.models.PackageSummary
+import io.elftrace.app.core.models.SharedString
+import io.elftrace.app.core.models.StringCrossReference
 import io.elftrace.app.ui.theme.AmberAccent
 import io.elftrace.app.ui.theme.GreenAccent
 import io.elftrace.app.ui.theme.LocalELFTraceColors
@@ -90,6 +95,11 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val loading by viewModel.packageLoading.collectAsStateWithLifecycle()
     val error by viewModel.packageError.collectAsStateWithLifecycle()
     val links by viewModel.packageLinks.collectAsStateWithLifecycle()
+    val resources by viewModel.packageResources.collectAsStateWithLifecycle()
+    val resourcesError by viewModel.packageResourcesError.collectAsStateWithLifecycle()
+    val sharedStrings by viewModel.packageStrings.collectAsStateWithLifecycle()
+    val stringsLoading by viewModel.packageStringsLoading.collectAsStateWithLifecycle()
+    val stringsError by viewModel.packageStringsError.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -108,6 +118,13 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     var apkPath by rememberSaveable { mutableStateOf("") }
     var apkName by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
+    var resourceFilter by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(apkPath, summary?.resources?.named) {
+        if (apkPath.isNotEmpty() && summary?.resources != null) {
+            viewModel.loadPackageResources(apkPath, resourceFilter)
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -181,7 +198,18 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 error = error,
                 onOpenDex = ::openDex,
                 onOpenLibrary = { entry -> viewModel.openPackageLibrary(apkPath, entry) },
-                links = links
+                links = links,
+                resources = resources,
+                resourcesError = resourcesError,
+                resourceFilter = resourceFilter,
+                onResourceFilter = { query ->
+                    resourceFilter = query
+                    viewModel.loadPackageResources(apkPath, query)
+                },
+                sharedStrings = sharedStrings,
+                stringsLoading = stringsLoading,
+                stringsError = stringsError,
+                onScanStrings = { viewModel.loadPackageStrings(apkPath) }
             )
         }
     }
@@ -266,11 +294,38 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     error: String?,
     onOpenDex: (String) -> Unit,
     onOpenLibrary: (String) -> Unit,
-    links: NativeLinks? = null
+    links: NativeLinks? = null,
+    resources: PackageResourceQuery? = null,
+    resourcesError: String? = null,
+    resourceFilter: String = "",
+    onResourceFilter: (String) -> Unit = {},
+    sharedStrings: StringCrossReference? = null,
+    stringsLoading: Boolean = false,
+    stringsError: String? = null,
+    onScanStrings: () -> Unit = {}
 ) {
     item(key = "identity") { IdentityCard(summary, error) }
     item(key = "signing") { SigningCard(summary) }
     links?.let { item(key = "links") { NativeLinksCard(it) } }
+    summary.resources?.let { counts ->
+        item(key = "resources") {
+            ResourcesCard(
+                counts = counts,
+                query = resources,
+                error = resourcesError ?: summary.resources_error,
+                filter = resourceFilter,
+                onFilter = onResourceFilter
+            )
+        }
+    }
+    item(key = "strings") {
+        StringXrefCard(
+            reference = sharedStrings,
+            loading = stringsLoading,
+            error = stringsError,
+            onScan = onScanStrings
+        )
+    }
     item(key = "dex-title") { SectionHeading("DEX files", "${summary.dex.size} in this package") }
     if (summary.dex.isEmpty()) {
         item(key = "dex-empty") { StatusCard("No classes.dex found in this archive") }
@@ -540,6 +595,175 @@ private fun KeyValue(label: String, value: String) {
     Row(Modifier.fillMaxWidth()) {
         Text(label, fontSize = 12.sp, color = colors.textSecondary, modifier = Modifier.width(120.dp))
         Text(value, fontSize = 12.sp, color = colors.textPrimary, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ResourcesCard(
+    counts: PackageResources,
+    query: PackageResourceQuery?,
+    error: String?,
+    filter: String,
+    onFilter: (String) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Resources", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+            Text(
+                buildString {
+                    append(formatCount(counts.named.toLong()))
+                    append(" named of ")
+                    append(formatCount(counts.total.toLong()))
+                    if (counts.types.isNotEmpty()) {
+                        append(" · ")
+                        append(
+                            counts.types.entries.sortedByDescending { it.value }.take(5)
+                                .joinToString(", ") { "${it.key} ${it.value}" }
+                        )
+                    }
+                },
+                fontSize = 12.sp,
+                color = colors.textSecondary
+            )
+            OutlinedTextField(
+                value = filter,
+                onValueChange = onFilter,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Filter by type/name, e.g. app_name", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    focusedBorderColor = colors.border,
+                    unfocusedBorderColor = colors.border
+                )
+            )
+            val rows = query?.resources.orEmpty()
+            if (rows.isEmpty()) {
+                Text(
+                    when {
+                        error != null -> error
+                        query == null -> "Reading resource table…"
+                        filter.isNotEmpty() -> "No resource matches \"$filter\""
+                        else -> "This table names no resources"
+                    },
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+            } else {
+                rows.take(40).forEach { row -> ResourceRow(row) }
+                if (rows.size > 40) {
+                    Text("Showing 40 of ${rows.size}", fontSize = 11.sp, color = colors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResourceRow(row: PackageResourceRow) {
+    val colors = LocalELFTraceColors.current
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            "${row.type}/${row.name}",
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            color = colors.textPrimary
+        )
+        Text(
+            buildString {
+                append(row.id)
+                row.value?.let { value ->
+                    append("  ")
+                    append(value.take(120))
+                }
+            },
+            fontSize = 11.sp,
+            color = colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun StringXrefCard(
+    reference: StringCrossReference?,
+    loading: Boolean,
+    error: String?,
+    onScan: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Strings shared with native",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onScan, enabled = !loading) {
+                    Text(if (reference == null) "Scan" else "Rescan", fontSize = 12.sp)
+                }
+            }
+            when {
+                loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.textSecondary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scanning DEX strings against native libraries…", fontSize = 11.sp, color = colors.textSecondary)
+                }
+                error != null -> Text(error, fontSize = 11.sp, color = colors.annotation)
+                reference == null -> Text(
+                    "Lists DEX string literals by shape (url, ipv4, class, path, key) and names the libraries that carry the same literal.",
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+                else -> {
+                    Text(
+                        "${formatCount(reference.dex_strings.toLong())} DEX literals · ${formatCount(reference.native_strings.toLong())} native strings · ${reference.shared} shared",
+                        fontSize = 12.sp,
+                        color = colors.textSecondary
+                    )
+                    reference.strings.filter { it.native.isNotEmpty() }.take(25).forEach { shared ->
+                        Column(Modifier.fillMaxWidth()) {
+                            SelectionContainer {
+                                Text(
+                                    shared.text.take(120),
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colors.textPrimary
+                                )
+                            }
+                            Text(
+                                "${shared.kind} · ${shared.native.size} libraries",
+                                fontSize = 10.sp,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
+                    if (reference.shared == 0) {
+                        Text(
+                            "No DEX literal appears verbatim in a native library of this package.",
+                            fontSize = 11.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

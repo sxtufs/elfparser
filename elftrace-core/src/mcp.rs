@@ -271,6 +271,8 @@ const TOOL_NAMES: &[&str] = &[
     "apk_extract",
     "apk_info",
     "apk_native_links",
+    "apk_resources",
+    "apk_strings",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -557,6 +559,27 @@ fn tool_definitions() -> Value {
                 "filter": string_prop("Case-insensitive substring of the class descriptor or method name"),
                 "missing_only": bool_prop("Only methods not implemented in every ABI (default false)"),
                 "limit": int_prop("Maximum methods to return (default 500, max 5000)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_resources",
+            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. Tables without name pools return an empty list and the counts stay zero, while values by id still resolve.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "filter": string_prop("Case-insensitive substring of 'type/entry'"),
+                "type": string_prop("Keep one resource type, e.g. string, drawable, layout"),
+                "id": string_prop("One resource id to resolve, e.g. 0x7f010000"),
+                "limit": int_prop("Maximum resources to return (default 200, max 2000)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_strings",
+            "description": "Cross-layer string reference: every literal constant in an APK's DEX files, classified by shape (url, ipv4, class descriptor, path, key-like blob, other), and which of them a native library of the same package also carries verbatim. A row's 'native' list names the libraries holding that exact whole string; it is an exact match, not a substring hit.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "filter": string_prop("Case-insensitive substring of the literal"),
+                "kinds": string_prop("Comma-separated shapes to keep, e.g. url,ipv4,class"),
+                "limit": int_prop("Maximum rows to return (default 200, max 2000)")
             }), &["path"])
         },
         {
@@ -910,6 +933,8 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_extract" => tool_apk_extract(host, args),
         "apk_info" => tool_apk_info(host, args),
         "apk_native_links" => tool_apk_native_links(host, args),
+        "apk_resources" => tool_apk_resources(host, args),
+        "apk_strings" => tool_apk_strings(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2173,6 +2198,93 @@ fn tool_apk_native_links(_host: &mut Host, args: &Value) -> Result<String, Strin
     let limit = optional_usize(args, "limit", 500)?.min(5000);
     let value = crate::link::report_json(&bytes, filter.as_deref(), missing_only, limit)?;
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let table = crate::apk::resource_table(&package, &bytes)?;
+    let search = optional_string(args, "filter");
+    let type_filter = optional_string(args, "type");
+    let limit = optional_usize(args, "limit", 200)?.min(2000);
+    let counts = table.type_counts();
+
+    let mut error = None;
+    let rows: Vec<serde_json::Value> = match optional_string(args, "id") {
+        Some(text) => match parse_resource_id(&text) {
+            Ok(id) => match table.name_of(id) {
+                Some(name) => vec![serde_json::json!({
+                    "id": format!("0x{id:08x}"),
+                    "package": name.package,
+                    "type": name.type_name,
+                    "name": name.name,
+                    "value": table.get(id),
+                })],
+                None => {
+                    error = Some(format!(
+                        "no resource with id 0x{id:08x} is named in this table"
+                    ));
+                    Vec::new()
+                }
+            },
+            Err(reason) => return Err(reason),
+        },
+        None => table
+            .list(search.as_deref(), type_filter.as_deref(), limit)
+            .into_iter()
+            .map(|resource| {
+                serde_json::json!({
+                    "id": format!("0x{:08x}", resource.id),
+                    "package": resource.package,
+                    "type": resource.type_name,
+                    "name": resource.name,
+                    "value": resource.value,
+                })
+            })
+            .collect(),
+    };
+
+    let value = serde_json::json!({
+        "path": path,
+        "total": table.entry_count(),
+        "named": counts.values().sum::<usize>(),
+        "types": counts,
+        "returned": rows.len(),
+        "resources": rows,
+        "error": error,
+    });
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// A resource id as `0x7f010000` (hex) or `2130903040` (decimal).
+fn parse_resource_id(text: &str) -> Result<u32, String> {
+    let trimmed = text.trim();
+    let parsed = match trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => trimmed.parse::<u32>(),
+    };
+    parsed.map_err(|_| format!("'{text}' is not a resource id: use 0x7f010000 or a decimal id"))
+}
+
+fn tool_apk_strings(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let search = optional_string(args, "filter");
+    let kinds: Option<Vec<String>> = optional_string(args, "kinds").map(|text| {
+        text.split(',')
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+            .map(str::to_string)
+            .collect()
+    });
+    let limit = optional_usize(args, "limit", 200)?.min(2000);
+    let dex = crate::cross::dex_strings(&package, &bytes);
+    let native = crate::cross::native_sets(&package, &bytes);
+    let report = crate::cross::compare(&dex, &native, search.as_deref(), kinds.as_deref(), limit);
+    serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
 fn tool_dex_info(_host: &mut Host, args: &Value) -> Result<String, String> {

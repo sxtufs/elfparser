@@ -1,0 +1,115 @@
+//! Cross-layer string reference: shape classification, native string
+//! extraction from a real ELF fixture, and the comparison itself.
+
+use elftrace::cross;
+use std::collections::{BTreeMap, BTreeSet};
+
+const JNI_SO: &[u8] = include_bytes!("fixtures/jni_sample.so");
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+#[test]
+fn literals_are_classified_by_shape() {
+    assert_eq!(cross::classify("https://api.example.com/v1"), "url");
+    assert_eq!(cross::classify("http://10.0.0.1/"), "url");
+    assert_eq!(cross::classify("192.168.100.200"), "ipv4");
+    assert_eq!(cross::classify("Lcom/example/MainActivity;"), "class");
+    assert_eq!(cross::classify("/data/local/tmp/payload"), "path");
+    assert_eq!(
+        cross::classify("0123456789abcdef0123456789abcdef01234567"),
+        "key"
+    );
+    assert_eq!(cross::classify("Hello, world"), "other");
+    // A descriptor without a slash is ordinary text, not a class.
+    assert_eq!(cross::classify("Lfoo;"), "other");
+}
+
+#[test]
+fn native_strings_are_read_from_a_real_elf() {
+    let strings = cross::native_strings(JNI_SO);
+    assert!(!strings.is_empty(), "the fixture carries string data");
+    assert!(
+        strings.iter().any(|text| text.contains("JNI_OnLoad")),
+        "the JNI entry point name is present"
+    );
+    // Every string respects the minimum length.
+    assert!(strings.iter().all(|text| text.len() >= cross::MIN_STRING));
+}
+
+#[test]
+fn a_malformed_image_yields_no_strings_instead_of_failing() {
+    assert!(cross::native_strings(b"not an elf at all").is_empty());
+}
+
+#[test]
+fn shared_literals_name_the_libraries_that_carry_them() {
+    let dex = set(&[
+        "https://api.example.com/track",
+        "Lcom/example/Secret;",
+        "short",
+    ]);
+    let mut native = BTreeMap::new();
+    native.insert(
+        "lib/arm64-v8a/libapp.so".to_string(),
+        set(&["https://api.example.com/track", "unrelated literal"]),
+    );
+    native.insert(
+        "lib/arm64-v8a/libnet.so".to_string(),
+        set(&["https://api.example.com/track"]),
+    );
+
+    let report = cross::compare(&dex, &native, None, None, 50);
+    assert_eq!(report.shared, 1);
+    let shared = report
+        .strings
+        .iter()
+        .find(|row| row.text == "https://api.example.com/track")
+        .expect("the url is reported");
+    assert_eq!(shared.kind, "url");
+    assert_eq!(
+        shared.native,
+        vec![
+            "lib/arm64-v8a/libapp.so".to_string(),
+            "lib/arm64-v8a/libnet.so".to_string()
+        ]
+    );
+
+    // A literal shorter than the minimum is dropped, and a match is exact:
+    // the DEX class descriptor is not "unrelated literal".
+    assert!(report
+        .strings
+        .iter()
+        .all(|row| row.text.len() >= cross::MIN_STRING));
+    let other = report
+        .strings
+        .iter()
+        .find(|row| row.text == "Lcom/example/Secret;")
+        .expect("the class descriptor is reported");
+    assert!(other.native.is_empty());
+    assert_eq!(report.dex_strings, 3);
+}
+
+#[test]
+fn kind_and_search_filters_narrow_the_rows() {
+    let dex = set(&[
+        "https://one.example/path",
+        "https://two.example/path",
+        "10.1.2.3",
+        "Lcom/example/Thing;",
+    ]);
+    let native = BTreeMap::new();
+
+    let urls = cross::compare(&dex, &native, None, Some(&["url".to_string()]), 50);
+    assert_eq!(urls.strings.len(), 2);
+    assert!(urls.strings.iter().all(|row| row.kind == "url"));
+
+    let one = cross::compare(&dex, &native, Some("ONE."), None, 50);
+    assert_eq!(one.strings.len(), 1);
+    assert_eq!(one.strings[0].text, "https://one.example/path");
+
+    let capped = cross::compare(&dex, &native, None, None, 2);
+    assert_eq!(capped.strings.len(), 2);
+    assert_eq!(capped.shared, 0);
+}

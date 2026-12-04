@@ -1125,6 +1125,9 @@ pub struct Summary {
     pub manifest: Option<crate::manifest::Manifest>,
     /// Why the manifest could not be read, when it could not.
     pub manifest_error: Option<String>,
+    /// Named resources in `resources.arsc`, per type; absent without a table.
+    pub resources: Option<ResourceSummary>,
+    pub resources_error: Option<String>,
 }
 
 /// One Hermes bundle inside the package. `summary` is absent when the entry
@@ -1135,6 +1138,23 @@ pub struct HermesBundle {
     pub size: u64,
     pub summary: Option<crate::hermes::HermesSummary>,
     pub error: Option<String>,
+}
+
+/// The parsed resource table of an APK. `resources.arsc` is optional in a
+/// package, so a missing table is a plain error, not a parse failure.
+pub fn resource_table(package: &Package, bytes: &[u8]) -> Result<crate::resources::Table, String> {
+    let entry =
+        find(package, "resources.arsc").ok_or("the package has no resources.arsc at its root")?;
+    let data = extract(bytes, entry)?;
+    crate::resources::parse(&data)
+}
+
+/// Counts of the named resources in an APK, per resource type.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ResourceSummary {
+    pub total: usize,
+    pub named: usize,
+    pub types: std::collections::BTreeMap<String, usize>,
 }
 
 /// Read the manifest facts out of an APK buffer, resolving `android:label` and
@@ -1216,6 +1236,17 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         hermes.push(bundle);
     }
     hermes.sort_by(|a, b| a.name.cmp(&b.name));
+    let (resources, resources_error) = match resource_table(&package, bytes) {
+        Ok(table) => (
+            Some(ResourceSummary {
+                total: table.entry_count(),
+                named: table.type_counts().values().sum(),
+                types: table.type_counts(),
+            }),
+            None,
+        ),
+        Err(error) => (None, Some(error)),
+    };
     let detail = manifest.as_ref();
     Ok(Summary {
         path: package.path.clone(),
@@ -1232,5 +1263,7 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         hermes,
         manifest,
         manifest_error,
+        resources,
+        resources_error,
     })
 }

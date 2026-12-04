@@ -30,6 +30,7 @@ const TYPE_INT_BOOLEAN: u8 = 0x12;
 /// value kinds (dimensions, colours, complex styles) this module does not
 /// interpret.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
 pub enum Value {
     Str(String),
     Ref(u32),
@@ -39,6 +40,40 @@ pub enum Value {
     Unknown { kind: u8, data: u32 },
 }
 
+/// A resource's name, as `type/entry` under its package.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Name {
+    pub package: String,
+    pub type_name: String,
+    pub name: String,
+}
+
+impl Value {
+    /// A one-line human form: the text of a string, `@0x…` for a reference,
+    /// the number for an integer, and `type …/data …` for what is not
+    /// interpreted.
+    pub fn display(&self) -> String {
+        match self {
+            Value::Str(text) => text.clone(),
+            Value::Ref(id) => format!("@0x{id:08x}"),
+            Value::Int(value) => value.to_string(),
+            Value::Bool(value) => value.to_string(),
+            Value::Float(value) => value.to_string(),
+            Value::Unknown { kind, data } => format!("type 0x{kind:02x} data 0x{data:08x}"),
+        }
+    }
+}
+
+/// One named resource and its resolved default value.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Resource {
+    pub id: u32,
+    pub package: String,
+    pub type_name: String,
+    pub name: String,
+    pub value: Option<Value>,
+}
+
 /// The parts of `resources.arsc` a lookup needs.
 #[derive(Debug, Clone, Default)]
 pub struct Table {
@@ -46,6 +81,9 @@ pub struct Table {
     /// Full resource id -> candidate values in this order: the default
     /// configuration first, then every other configuration as stored.
     entries: BTreeMap<u32, Vec<Value>>,
+    /// Full resource id -> its `type/entry` name, when the package carries the
+    /// type and key string pools that name it.
+    names: BTreeMap<u32, Name>,
 }
 
 impl Table {
@@ -81,6 +119,65 @@ impl Table {
     /// How many package/type/entry records parsed.
     pub fn entry_count(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The `type/entry` name behind a resource id, when the table names it.
+    pub fn name_of(&self, id: u32) -> Option<&Name> {
+        self.names.get(&id)
+    }
+
+    /// The full id of `type/entry` in any package, e.g. `("string", "app_name")`.
+    pub fn id_of(&self, type_name: &str, entry: &str) -> Option<u32> {
+        self.names
+            .iter()
+            .find(|(_, name)| name.type_name == type_name && name.name == entry)
+            .map(|(id, _)| *id)
+    }
+
+    /// Named resources, ordered by id. `search` matches the `type/entry` text
+    /// case-insensitively; `type_filter` keeps one resource type. Only the
+    /// first `limit` matches are returned.
+    pub fn list(
+        &self,
+        search: Option<&str>,
+        type_filter: Option<&str>,
+        limit: usize,
+    ) -> Vec<Resource> {
+        let needle = search.map(|text| text.to_lowercase());
+        let mut found = Vec::new();
+        for (id, name) in &self.names {
+            if let Some(kind) = type_filter {
+                if name.type_name != kind {
+                    continue;
+                }
+            }
+            if let Some(needle) = &needle {
+                let haystack = format!("{}/{}", name.type_name, name.name).to_lowercase();
+                if !haystack.contains(needle.as_str()) {
+                    continue;
+                }
+            }
+            found.push(Resource {
+                id: *id,
+                package: name.package.clone(),
+                type_name: name.type_name.clone(),
+                name: name.name.clone(),
+                value: self.get(*id),
+            });
+            if found.len() >= limit {
+                break;
+            }
+        }
+        found
+    }
+
+    /// How many resources of each type the table names, e.g. `("string", 412)`.
+    pub fn type_counts(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for name in self.names.values() {
+            *counts.entry(name.type_name.clone()).or_insert(0) += 1;
+        }
+        counts
     }
 }
 
@@ -125,6 +222,11 @@ fn package(bytes: &[u8], at: usize, end: usize, table: &mut Table) -> Result<(),
     if header < 12 || header > end - at {
         return Err("the package header size is out of range".to_string());
     }
+    let package_name = utf16_name(bytes, at + 12);
+    // The type and key string pools are found through two offsets from the
+    // package chunk start. They are what turn an entry index into a name.
+    let type_names = pool_field(bytes, at, 268, header, end);
+    let keys = pool_field(bytes, at, 276, header, end);
     let mut cursor = at + header;
     while cursor + 8 <= end {
         let kind = u16_at(bytes, cursor).unwrap_or(0);
@@ -133,16 +235,57 @@ fn package(bytes: &[u8], at: usize, end: usize, table: &mut Table) -> Result<(),
             break;
         }
         if kind == RES_TABLE_TYPE {
-            type_chunk(bytes, cursor, cursor + chunk_size, id, table);
+            let pools = Pools {
+                package: &package_name,
+                type_names: &type_names,
+                keys: &keys,
+            };
+            type_chunk(bytes, cursor, cursor + chunk_size, id, &pools, table);
         }
         cursor += chunk_size;
     }
     Ok(())
 }
 
+/// A package name: 128 UTF-16 code units, NUL-padded.
+fn utf16_name(bytes: &[u8], at: usize) -> String {
+    let units: Vec<u16> = (0..128)
+        .filter_map(|index| u16_at(bytes, at + index * 2))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// The string pool a package header field points at, or an empty list when the
+/// header is too small to carry the field or the pool does not parse.
+fn pool_field(bytes: &[u8], at: usize, field: usize, header: usize, end: usize) -> Vec<String> {
+    if header < field + 4 {
+        return Vec::new();
+    }
+    u32_at(bytes, at + field)
+        .and_then(|offset| at.checked_add(offset as usize))
+        .filter(|pool| *pool <= end)
+        .and_then(|pool| string_pool(bytes, pool, end))
+        .unwrap_or_default()
+}
+
+/// The name pools a package carries, used to turn entry indices into names.
+struct Pools<'a> {
+    package: &'a str,
+    type_names: &'a [String],
+    keys: &'a [String],
+}
+
 /// Decode one type chunk. Entries are keyed by `(package << 24 | type << 16 |
 /// index)`, which is exactly the id a manifest attribute carries.
-fn type_chunk(bytes: &[u8], at: usize, end: usize, package_id: u32, table: &mut Table) {
+fn type_chunk(
+    bytes: &[u8],
+    at: usize,
+    end: usize,
+    package_id: u32,
+    pools: &Pools,
+    table: &mut Table,
+) {
     let (Some(header), Some(type_id), Some(flags)) = (
         u16_at(bytes, at + 2),
         bytes.get(at + 8).copied(),
@@ -170,7 +313,21 @@ fn type_chunk(bytes: &[u8], at: usize, end: usize, package_id: u32, table: &mut 
         .map(|rest| rest.iter().all(|b| *b == 0))
         .unwrap_or(false);
 
+    let type_name = pools.type_names.get(type_id as usize - 1).cloned();
     let mut record = |index: usize, offset: usize| {
+        let id = (package_id << 24) | ((type_id as u32) << 16) | index as u32;
+        if let (Some(type_name), Some(key)) = (&type_name, entry_key(bytes, entries_base, offset)) {
+            if let Some(name) = pools.keys.get(key as usize) {
+                table.names.insert(
+                    id,
+                    Name {
+                        package: pools.package.to_string(),
+                        type_name: type_name.clone(),
+                        name: name.clone(),
+                    },
+                );
+            }
+        }
         let value = entry_value(bytes, entries_base, offset, end, table);
         let Some(value) = value else { return };
         if matches!(
@@ -182,7 +339,6 @@ fn type_chunk(bytes: &[u8], at: usize, end: usize, package_id: u32, table: &mut 
         ) {
             return;
         }
-        let id = (package_id << 24) | ((type_id as u32) << 16) | index as u32;
         let slot = table.entries.entry(id).or_default();
         if is_default || slot.is_empty() {
             slot.insert(0, value);
@@ -230,6 +386,13 @@ fn type_chunk(bytes: &[u8], at: usize, end: usize, package_id: u32, table: &mut 
             record(index, offset as usize);
         }
     }
+}
+
+/// The key-pool index an entry carries in the fourth field of its 8-byte
+/// record: that index is the entry's name.
+fn entry_key(bytes: &[u8], entries_base: usize, offset: usize) -> Option<u32> {
+    let entry_at = entries_base.checked_add(offset)?;
+    u32_at(bytes, entry_at + 4)
 }
 
 /// The simple value of one entry, or `None` for a complex entry (bags, styles)
