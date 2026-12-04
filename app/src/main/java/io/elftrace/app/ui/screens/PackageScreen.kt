@@ -1,13 +1,17 @@
 package io.elftrace.app.ui.screens
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,6 +55,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -67,6 +74,7 @@ import io.elftrace.app.core.models.DexMethodInfo
 import io.elftrace.app.core.models.NativeLinks
 import io.elftrace.app.core.models.PackageComponent
 import io.elftrace.app.core.models.PackageComponentQuery
+import io.elftrace.app.core.models.PackageIcon
 import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageResourceQuery
 import io.elftrace.app.core.models.PackageResourceRow
@@ -104,6 +112,7 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val sharedStrings by viewModel.packageStrings.collectAsStateWithLifecycle()
     val stringsLoading by viewModel.packageStringsLoading.collectAsStateWithLifecycle()
     val stringsError by viewModel.packageStringsError.collectAsStateWithLifecycle()
+    val icon by viewModel.packageIcon.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -215,6 +224,7 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 sharedStrings = sharedStrings,
                 stringsLoading = stringsLoading,
                 stringsError = stringsError,
+                icon = icon,
                 onScanStrings = { viewModel.loadPackageStrings(apkPath) }
             )
         }
@@ -310,9 +320,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     sharedStrings: StringCrossReference? = null,
     stringsLoading: Boolean = false,
     stringsError: String? = null,
+    icon: PackageIcon? = null,
     onScanStrings: () -> Unit = {}
 ) {
-    item(key = "identity") { IdentityCard(summary, error) }
+    item(key = "identity") { IdentityCard(summary, icon, error) }
     item(key = "signing") { SigningCard(summary) }
     item(key = "components") { ComponentsCard(query = components, error = componentsError) }
     links?.let { item(key = "links") { NativeLinksCard(it) } }
@@ -595,7 +606,7 @@ private fun NativeLinksCard(links: NativeLinks) {
 }
 
 @Composable
-private fun IdentityCard(summary: PackageSummary, error: String?) {
+private fun IdentityCard(summary: PackageSummary, icon: PackageIcon?, error: String?) {
     val colors = LocalELFTraceColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -604,18 +615,37 @@ private fun IdentityCard(summary: PackageSummary, error: String?) {
         border = BorderStroke(1.dp, colors.border)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                summary.packageName ?: "Unknown package",
-                fontSize = 16.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
-            )
-            summary.manifest?.label?.let { KeyValue("Label", it) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LauncherIcon(icon)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        summary.manifest?.label?.takeIf { !it.startsWith("@") }
+                            ?: summary.packageName ?: "Unknown package",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        summary.packageName ?: "—",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary
+                    )
+                }
+            }
             KeyValue("Version", summary.version_name?.let { "$it (${summary.version_code ?: "?"})" } ?: "—")
             KeyValue("SDK", "min ${summary.min_sdk ?: "?"} · target ${summary.target_sdk ?: "?"}")
             KeyValue("ABIs", summary.abis.joinToString(", ").ifEmpty { "none" })
             KeyValue("DEX", "${summary.dex_files.size} files")
+            icon?.let {
+                val size = if (it.width != null && it.height != null) " · ${it.width}×${it.height}" else ""
+                val density = it.density?.let { bucket -> " · $bucket" } ?: ""
+                val adaptive = if (it.adaptive) " · adaptive" else ""
+                KeyValue("Icon", "${it.path}$density$size$adaptive")
+            }
             summary.manifest?.let { manifest ->
                 KeyValue("Debug build", if (manifest.debuggable == true) "yes" else "no")
                 KeyValue("Cleartext traffic", if (manifest.uses_cleartext_traffic == true) "allowed" else "blocked")
@@ -626,6 +656,44 @@ private fun IdentityCard(summary: PackageSummary, error: String?) {
             (error ?: summary.manifest_error)?.let {
                 Text(it, fontSize = 11.sp, color = colors.annotation)
             }
+        }
+    }
+}
+
+@Composable
+private fun LauncherIcon(icon: PackageIcon?) {
+    val colors = LocalELFTraceColors.current
+    val bitmap = remember(icon?.path, icon?.data_base64) {
+        icon?.data_base64?.let { encoded ->
+            runCatching {
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Launcher icon",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+            )
+        } else {
+            Text(
+                icon?.declared?.takeIf { it.isNotEmpty() }?.take(2) ?: "?",
+                fontSize = 14.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.textSecondary
+            )
         }
     }
 }

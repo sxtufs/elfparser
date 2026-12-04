@@ -628,6 +628,33 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Standard base64 with padding, for handing image bytes over the JSON bridge.
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let triple = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ALPHABET[(triple >> 18) as usize & 0x3f] as char);
+        out.push(ALPHABET[(triple >> 12) as usize & 0x3f] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(triple >> 6) as usize & 0x3f] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[triple as usize & 0x3f] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 fn digest_with(algorithm: &str, data: &[u8]) -> Option<Vec<u8>> {
     use sha2::Digest;
     match algorithm {
@@ -1178,6 +1205,160 @@ pub fn manifest(package: &Package, bytes: &[u8]) -> Result<crate::manifest::Mani
         }
     }
     Ok(facts)
+}
+
+/// A launcher icon taken out of the package: the manifest's choice when it is
+/// a raster, otherwise the best raster sharing its name (an `<adaptive-icon>`
+/// points at an XML, and the launcher itself falls back to a bitmap).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Icon {
+    /// Zip member the bytes came from.
+    pub path: String,
+    pub mime: String,
+    pub size: usize,
+    pub density: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// The manifest names an adaptive-icon XML rather than this file.
+    pub adaptive: bool,
+    /// The manifest's own value, unresolved.
+    pub declared: Option<String>,
+    /// Every raster with the chosen name, highest density first.
+    pub candidates: Vec<String>,
+    /// Base64 image bytes; `None` when the file is above `MAX_ICON_BYTES`.
+    pub data_base64: Option<String>,
+}
+
+/// Refuse to inline an icon bigger than this into a JSON reply.
+pub const MAX_ICON_BYTES: usize = 1024 * 1024;
+
+fn raster_mime(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        Some("image/png")
+    } else if lower.ends_with(".webp") {
+        Some("image/webp")
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+fn file_stem(name: &str) -> &str {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(base)
+}
+
+/// The density bucket a resource folder names (`res/mipmap-xxhdpi-v4` → `xxhdpi`).
+fn density_token(name: &str) -> Option<String> {
+    let dir = name.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    let segment = dir.rsplit_once('/').map(|(_, last)| last).unwrap_or(dir);
+    let token = segment
+        .split_once('-')
+        .map(|(_, rest)| rest.split('-').next().unwrap_or(""))?;
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
+fn density_rank(name: &str) -> u32 {
+    match density_token(name).as_deref() {
+        Some("xxxhdpi") => 640,
+        Some("xxhdpi") => 480,
+        Some("xhdpi") => 320,
+        Some("hdpi") => 240,
+        Some("mdpi") => 160,
+        Some("ldpi") => 120,
+        Some("nodpi") => 100,
+        _ => 0,
+    }
+}
+
+/// Intrinsic size of a PNG (IHDR) or a WebP (VP8X/VP8L header); `None` for
+/// anything else or a truncated header.
+fn image_size(data: &[u8]) -> (Option<u32>, Option<u32>) {
+    let be32 = |at: usize| -> Option<u32> {
+        data.get(at..at + 4)
+            .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+    };
+    if data.starts_with(&[0x89, b'P', b'N', b'G']) && data.len() >= 24 {
+        return (be32(16), be32(20));
+    }
+    if data.len() >= 30 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        let le24 = |at: usize| -> Option<u32> {
+            let s = data.get(at..at + 3)?;
+            Some(s[0] as u32 | (s[1] as u32) << 8 | (s[2] as u32) << 16)
+        };
+        match &data[12..16] {
+            b"VP8X" => return (le24(24).map(|w| w + 1), le24(27).map(|h| h + 1)),
+            b"VP8L" if data.len() >= 25 && data[20] == 0x2f => {
+                let bits = u32::from_le_bytes([data[21], data[22], data[23], data[24]]);
+                return (Some((bits & 0x3fff) + 1), Some(((bits >> 14) & 0x3fff) + 1));
+            }
+            _ => {}
+        }
+    }
+    (None, None)
+}
+
+/// Find the launcher icon and read its bytes.
+pub fn icon(package: &Package, bytes: &[u8]) -> Result<Icon, String> {
+    // An unreadable manifest only costs us the declared name; the fallback
+    // scan below still finds the conventional launcher rasters.
+    let declared = manifest(package, bytes).ok().and_then(|facts| facts.icon);
+    let adaptive = declared
+        .as_deref()
+        .map(|path| path.to_ascii_lowercase().ends_with(".xml"))
+        .unwrap_or(false);
+    let stem = declared
+        .as_deref()
+        .map(file_stem)
+        .filter(|stem| !stem.is_empty());
+
+    let rasters = || {
+        package
+            .entries
+            .iter()
+            .filter(|entry| entry.name.starts_with("res/") && raster_mime(&entry.name).is_some())
+    };
+    let mut candidates: Vec<&Entry> = match stem {
+        Some(stem) => rasters().filter(|e| file_stem(&e.name) == stem).collect(),
+        None => Vec::new(),
+    };
+    if candidates.is_empty() {
+        candidates = rasters()
+            .filter(|e| matches!(file_stem(&e.name), "ic_launcher" | "app_icon" | "icon"))
+            .collect();
+    }
+    if candidates.is_empty() {
+        return Err("the package has no raster launcher icon".to_string());
+    }
+
+    candidates.sort_by(|a, b| {
+        density_rank(&b.name)
+            .cmp(&density_rank(&a.name))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let chosen = candidates[0];
+    let data = extract(bytes, chosen)?;
+    let (width, height) = image_size(&data);
+    Ok(Icon {
+        path: chosen.name.clone(),
+        mime: raster_mime(&chosen.name)
+            .unwrap_or("application/octet-stream")
+            .to_string(),
+        size: data.len(),
+        density: density_token(&chosen.name),
+        width,
+        height,
+        adaptive,
+        declared,
+        candidates: candidates.iter().take(8).map(|e| e.name.clone()).collect(),
+        data_base64: (data.len() <= MAX_ICON_BYTES).then(|| base64_encode(&data)),
+    })
 }
 
 /// Summarise an APK: identity and SDK range, native libraries, DEX list and

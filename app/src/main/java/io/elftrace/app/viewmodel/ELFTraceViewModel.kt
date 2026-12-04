@@ -312,6 +312,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val packageClassLoading: StateFlow<Boolean> = _packageClassLoading.asStateFlow()
     private val _packageClassError = MutableStateFlow<String?>(null)
     val packageClassError: StateFlow<String?> = _packageClassError.asStateFlow()
+    private val _packageIcon = MutableStateFlow<PackageIcon?>(null)
+    val packageIcon: StateFlow<PackageIcon?> = _packageIcon.asStateFlow()
+
+    /** Reads the launcher icon; a package without a raster icon is not an error. */
+    private fun loadPackageIcon(path: String) {
+        _packageIcon.value = runCatching {
+            val json = JNIBridge.apkIcon(path)
+            if (packageErrorOf(json) != null) null
+            else packageGson.fromJson(json, PackageIcon::class.java)
+        }.getOrNull()
+    }
 
     /** Reads an APK as a package: manifest, signing, DEX headers, libraries. */
     fun loadPackage(path: String) {
@@ -327,6 +338,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _packageComponentsError.value = null
             _packageStrings.value = null
             _packageStringsError.value = null
+            _packageIcon.value = null
             closePackageDex()
             dexCache.clear()
             try {
@@ -336,6 +348,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _packageError.value = error
                 } else {
                     _packageSummary.value = packageGson.fromJson(json, PackageSummary::class.java)
+                    loadPackageIcon(path)
                     loadPackageComponents(path)
                     _packageLinks.value = runCatching {
                         packageGson.fromJson(

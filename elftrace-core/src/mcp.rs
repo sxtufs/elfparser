@@ -274,6 +274,7 @@ const TOOL_NAMES: &[&str] = &[
     "apk_resources",
     "apk_strings",
     "apk_components",
+    "apk_icon",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -582,6 +583,13 @@ fn tool_definitions() -> Value {
                 "filter": string_prop("Case-insensitive substring of the name, a deep link or an authority"),
                 "exported_only": bool_prop("Only components reachable from outside the app (default false)"),
                 "limit": int_prop("Maximum components to return (default 200, max 1000)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_icon",
+            "description": "Take the APK's launcher icon out of the package: the zip member chosen ('path'), its mime type, byte size, density bucket and intrinsic width/height, plus the image itself as base64 in 'data_base64' (omitted above 1 MiB). 'declared' is the manifest's own value and 'adaptive' is true when it points at an <adaptive-icon> XML, in which case the raster chosen is the bitmap layer a pre-API-26 launcher would use; 'candidates' lists every raster sharing that name, highest density first.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip")
             }), &["path"])
         },
         {
@@ -948,6 +956,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_resources" => tool_apk_resources(host, args),
         "apk_strings" => tool_apk_strings(host, args),
         "apk_components" => tool_apk_components(host, args),
+        "apk_icon" => tool_apk_icon(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2267,6 +2276,14 @@ fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> 
         "error": error,
     });
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// The launcher icon's bytes plus where they came from.
+fn tool_apk_icon(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let icon = crate::apk::icon(&package, &bytes)?;
+    serde_json::to_string(&icon).map_err(|error| error.to_string())
 }
 
 /// Declared components with the attributes that decide who can reach them.

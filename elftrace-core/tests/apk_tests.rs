@@ -640,3 +640,69 @@ mod v1_jar {
         assert!(signing.verification_error.is_some());
     }
 }
+
+/// The launcher icon: density choice, size, inlining and the honest failure
+/// when a package ships only an adaptive-icon XML.
+mod launcher_icon {
+    use super::*;
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        out.extend_from_slice(&13u32.to_be_bytes());
+        out.extend_from_slice(b"IHDR");
+        out.extend_from_slice(&width.to_be_bytes());
+        out.extend_from_slice(&height.to_be_bytes());
+        out.extend_from_slice(&[8, 6, 0, 0, 0]);
+        out.extend_from_slice(&[0u8; 4]);
+        out
+    }
+
+    fn bundled(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipBuilder::new();
+        for (name, data) in entries {
+            zip.add(name, data, true);
+        }
+        zip.finish()
+    }
+
+    #[test]
+    fn picks_the_highest_density_raster_and_reports_its_size() {
+        let xx = png(144, 144);
+        let md = png(48, 48);
+        let bytes = bundled(&[
+            ("res/mipmap-mdpi/ic_launcher.png", md.as_slice()),
+            ("res/mipmap-xxhdpi/ic_launcher.png", xx.as_slice()),
+        ]);
+        let package = apk::open("icon.apk", &bytes).expect("zip parses");
+        let icon = apk::icon(&package, &bytes).expect("an icon");
+        assert_eq!(icon.path, "res/mipmap-xxhdpi/ic_launcher.png");
+        assert_eq!(icon.density.as_deref(), Some("xxhdpi"));
+        assert_eq!((icon.width, icon.height), (Some(144), Some(144)));
+        assert_eq!(icon.mime, "image/png");
+        assert_eq!(icon.size, xx.len());
+        assert_eq!(icon.candidates.len(), 2);
+        assert!(!icon.adaptive);
+        let encoded = icon.data_base64.expect("small enough to inline");
+        assert!(encoded.starts_with("iVBOR"), "{encoded}");
+    }
+
+    #[test]
+    fn an_icon_larger_than_the_cap_is_named_but_not_inlined() {
+        let mut big = png(4, 4);
+        big.resize(apk::MAX_ICON_BYTES + 1, 0);
+        let bytes = bundled(&[("res/mipmap-hdpi/ic_launcher.png", big.as_slice())]);
+        let package = apk::open("big.apk", &bytes).expect("zip parses");
+        let icon = apk::icon(&package, &bytes).expect("an icon");
+        assert_eq!(icon.path, "res/mipmap-hdpi/ic_launcher.png");
+        assert!(icon.size > apk::MAX_ICON_BYTES);
+        assert!(icon.data_base64.is_none());
+    }
+
+    #[test]
+    fn a_package_without_a_raster_icon_says_so() {
+        let bytes = bundled(&[("res/mipmap-anydpi-v26/ic_launcher.xml", b"<adaptive-icon/>")]);
+        let package = apk::open("noicon.apk", &bytes).expect("zip parses");
+        let error = apk::icon(&package, &bytes).expect_err("no raster to show");
+        assert!(error.contains("raster"), "{error}");
+    }
+}

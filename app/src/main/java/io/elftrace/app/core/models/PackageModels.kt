@@ -85,6 +85,20 @@ data class PackageSummary(
     val resources_error: String? = null
 )
 
+/** The launcher icon bytes plus where they came from. */
+data class PackageIcon(
+    val path: String = "",
+    val mime: String = "",
+    val size: Long = 0,
+    val density: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val adaptive: Boolean = false,
+    val declared: String? = null,
+    val candidates: List<String> = emptyList(),
+    val data_base64: String? = null
+)
+
 /** Named resources in `resources.arsc`, counted per type. */
 data class PackageResources(
     val total: Int = 0,

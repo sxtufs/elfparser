@@ -1252,6 +1252,22 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkInfo0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkIcon0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            crate::apk::icon(&package, &bytes)
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexInfo0(
     mut env: JNIEnv,
     _class: JClass,
