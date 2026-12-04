@@ -75,7 +75,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `hermes_info` | `path` | A Hermes bytecode bundle (`.hbc`, `index.android.bundle`): version, function/string counts, unrecognised functions, and whether the bundle re-emits byte-identically (`roundtrip_identical`, `differing_bytes`, `emit_error`) |
 | `hermes_functions` | `path`, `filter`?, `limit`? | Functions in a Hermes bundle: index, name, bytecode offset, size; `filter` is a case-insensitive name substring |
 | `hermes_disassemble` | `path`, `function` | Opcode listing for one function by index, with the resolved string/identifier operands; `truncated` when the listing was cut |
-| `hermes_decompile` | `path`, `function` \| `filter`, `limit`, `js` | Decompile bytes back to JavaScript (droidsaw's full pipeline). One function by index, or every function whose name contains `filter`; without either the first `limit` (default 20, max 200) are done. `matched`, `truncated` and per-entry `error` say what was left out or failed |
+| `hermes_decompile` | `path`, `function` \| `filter`, `limit`, `offset`, `js` | Decompile bytes back to JavaScript (droidsaw's full pipeline). One function by index, or every function whose name contains `filter`; without either the first `limit` (default 20, max 200) are done. Only functions whose header the parser resolved are listed — an unresolved one has no body and no real name. `matched`, `offset`/`next_offset`, `trustworthy`/`total_functions`, `truncated` and per-entry `error` say what was left out or failed |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their

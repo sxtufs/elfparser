@@ -107,7 +107,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             path: String,
             entry: String,
             filter: String,
-            limit: Int
+            limit: Int,
+            offset: Int
         ): String
         @JvmStatic private external fun dexInfo0(path: String): String
         @JvmStatic private external fun dexClasses0(path: String, filter: String, limit: Int): String
@@ -137,8 +138,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             mode: String = "",
             limit: Int = 200
         ): String = apkXref0(path, kind, target, className, mode, limit)
-        fun apkHermesDecompile(path: String, entry: String, filter: String, limit: Int): String =
-            apkHermesDecompile0(path, entry, filter, limit)
+        fun apkHermesDecompile(
+            path: String,
+            entry: String,
+            filter: String,
+            limit: Int,
+            offset: Int = 0
+        ): String = apkHermesDecompile0(path, entry, filter, limit, offset)
         fun dexInfo(path: String): String = dexInfo0(path)
         fun dexClasses(path: String, filter: String, limit: Int): String =
             dexClasses0(path, filter, limit)

@@ -51,6 +51,20 @@ data class PackageHermesFunction(
     val error: String? = null
 )
 
+/**
+ * One page of [PackageHermesFunction] plus how much of the bundle is reachable:
+ * only [trustworthy] of [totalFunctions] have a header the parser can read, and
+ * [matched] functions match the current name filter.
+ */
+data class PackageHermesPage(
+    val functions: List<PackageHermesFunction> = emptyList(),
+    val matched: Int = 0,
+    val offset: Int = 0,
+    @com.google.gson.annotations.SerializedName("next_offset") val nextOffset: Int? = null,
+    val trustworthy: Long = 0,
+    @com.google.gson.annotations.SerializedName("total_functions") val totalFunctions: Long = 0
+)
+
 data class PackageManifest(
     @com.google.gson.annotations.SerializedName("package") val packageName: String? = null,
     val version_name: String? = null,

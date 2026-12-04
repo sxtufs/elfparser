@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
+import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.theme.DarkThemeColors
@@ -62,6 +63,15 @@ class HermesDecompileSnapshotTest {
         PackageHermesFunction(index = 12, name = "loadConfig", error = "function has no trustworthy body")
     )
 
+    private val page = PackageHermesPage(
+        functions = functions,
+        matched = 2030,
+        offset = 0,
+        nextOffset = 3,
+        trustworthy = 2030,
+        totalFunctions = 18_894
+    )
+
     @Test
     fun row_opens_onto_decompiled_source() {
         compose.setContent {
@@ -71,10 +81,10 @@ class HermesDecompileSnapshotTest {
                         HermesRow(
                             bundle = bundle,
                             selected = true,
-                            functions = functions,
+                            page = page,
                             loading = false,
                             error = null,
-                            onDecompile = {}
+                            onLookup = {}
                         )
                     }
                 }
@@ -83,6 +93,9 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("Decompile").performClick()
         compose.onNodeWithText("add", substring = true).assertIsDisplayed()
         compose.onNodeWithText("function has no trustworthy body").assertIsDisplayed()
+        // The coverage line has to say how much of the bundle is reachable, so a
+        // short list is never read as the whole file.
+        compose.onNodeWithText("headers resolved", substring = true).assertIsDisplayed()
         // Every collapsed function carries a "Show" label; opening the first
         // one has to put its JavaScript on screen.
         compose.onAllNodesWithText("Show")[0].performClick()
@@ -99,10 +112,10 @@ class HermesDecompileSnapshotTest {
                         HermesRow(
                             bundle = bundle,
                             selected = true,
-                            functions = emptyList(),
+                            page = null,
                             loading = false,
                             error = "unsupported bytecode version 121",
-                            onDecompile = {}
+                            onLookup = {}
                         )
                     }
                 }

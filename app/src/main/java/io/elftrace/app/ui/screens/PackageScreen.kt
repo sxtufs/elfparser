@@ -78,6 +78,7 @@ import io.elftrace.app.core.models.PackageBatchRow
 import io.elftrace.app.core.models.PackageComponent
 import io.elftrace.app.core.models.PackageComponentQuery
 import io.elftrace.app.core.models.PackageHermesFunction
+import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageIcon
 import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageResourceQuery
@@ -126,7 +127,7 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val xrefLoading by viewModel.packageXrefLoading.collectAsStateWithLifecycle()
     val xrefError by viewModel.packageXrefError.collectAsStateWithLifecycle()
     val hermesBundle by viewModel.hermesBundle.collectAsStateWithLifecycle()
-    val hermesFunctions by viewModel.hermesFunctions.collectAsStateWithLifecycle()
+    val hermesPage by viewModel.hermesPage.collectAsStateWithLifecycle()
     val hermesLoading by viewModel.hermesLoading.collectAsStateWithLifecycle()
     val hermesError by viewModel.hermesError.collectAsStateWithLifecycle()
 
@@ -250,11 +251,11 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                     viewModel.loadPackageXref(apkPath, kind, target, className, mode)
                 },
                 hermesBundle = hermesBundle,
-                hermesFunctions = hermesFunctions,
+                hermesPage = hermesPage,
                 hermesLoading = hermesLoading,
                 hermesError = hermesError,
-                onDecompileHermes = { entry ->
-                    viewModel.loadHermesFunctions(apkPath, entry)
+                onDecompileHermes = { entry, filter, offset ->
+                    viewModel.loadHermesFunctions(apkPath, entry, filter, offset)
                 }
             )
         }
@@ -452,10 +453,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     xrefError: String? = null,
     onXref: (kind: String, target: String, className: String, mode: String) -> Unit = { _, _, _, _ -> },
     hermesBundle: String = "",
-    hermesFunctions: List<PackageHermesFunction> = emptyList(),
+    hermesPage: PackageHermesPage? = null,
     hermesLoading: Boolean = false,
     hermesError: String? = null,
-    onDecompileHermes: (entry: String) -> Unit = {}
+    onDecompileHermes: (entry: String, filter: String, offset: Int) -> Unit = { _, _, _ -> }
 ) {
     item(key = "identity") { IdentityCard(summary, icon, error) }
     item(key = "signing") { SigningCard(summary) }
@@ -530,13 +531,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     if (summary.hermes.isNotEmpty()) {
         item(key = "hermes-title") { SectionHeading("Hermes bundles", "${summary.hermes.size} in this package") }
         items(summary.hermes, key = { "hermes-${it.name}" }) { bundle ->
+            val mine = hermesBundle == bundle.name
             HermesRow(
                 bundle = bundle,
-                selected = hermesBundle == bundle.name,
-                functions = if (hermesBundle == bundle.name) hermesFunctions else emptyList(),
-                loading = hermesBundle == bundle.name && hermesLoading,
-                error = if (hermesBundle == bundle.name) hermesError else null,
-                onDecompile = { onDecompileHermes(bundle.name) }
+                selected = mine,
+                page = if (mine) hermesPage else null,
+                loading = mine && hermesLoading,
+                error = if (mine) hermesError else null,
+                filter = "",
+                onLookup = { filter -> onDecompileHermes(bundle.name, filter, 0) },
+                onMore = { filter ->
+                    val next = hermesPage?.nextOffset ?: 0
+                    onDecompileHermes(bundle.name, filter, next)
+                }
             )
         }
     }
@@ -901,13 +908,16 @@ private fun SigningCard(summary: PackageSummary) {
 internal fun HermesRow(
     bundle: io.elftrace.app.core.models.PackageHermes,
     selected: Boolean = false,
-    functions: List<PackageHermesFunction> = emptyList(),
+    page: PackageHermesPage? = null,
     loading: Boolean = false,
     error: String? = null,
-    onDecompile: () -> Unit = {}
+    filter: String = "",
+    onLookup: (filter: String) -> Unit = {},
+    onMore: (filter: String) -> Unit = {}
 ) {
     val colors = LocalELFTraceColors.current
     var expanded by rememberSaveable(bundle.name) { mutableStateOf(false) }
+    var name by rememberSaveable(bundle.name) { mutableStateOf(filter) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -915,59 +925,91 @@ internal fun HermesRow(
         border = BorderStroke(1.dp, colors.border)
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(bundle.name, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary)
-                    val summary = bundle.summary
-                    Text(
-                        when {
-                            summary != null -> buildString {
-                                append(formatCount(summary.functions))
-                                append(" functions · ")
-                                append(formatCount(summary.strings))
-                                append(" strings · ")
-                                append(formatSize(bundle.size))
-                            }
-                            else -> formatSize(bundle.size)
-                        },
-                        fontSize = 11.sp,
-                        color = colors.textSecondary
-                    )
-                    (bundle.error ?: bundle.summary?.emit_error)?.let {
-                        Text(it, fontSize = 11.sp, color = colors.annotation)
+            Text(
+                bundle.name,
+                fontSize = 14.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.textPrimary
+            )
+            val summary = bundle.summary
+            Text(
+                when {
+                    summary != null -> buildString {
+                        append(formatCount(summary.functions))
+                        append(" functions · ")
+                        append(formatCount(summary.strings))
+                        append(" strings · ")
+                        append(formatSize(bundle.size))
                     }
-                }
-                bundle.summary?.let { summary ->
+                    else -> formatSize(bundle.size)
+                },
+                fontSize = 11.sp,
+                color = colors.textSecondary
+            )
+            (bundle.error ?: bundle.summary?.emit_error)?.let {
+                Text(it, fontSize = 11.sp, color = colors.annotation)
+            }
+            summary?.let { summary ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     MetaChip("v${summary.version}")
-                    Spacer(Modifier.width(8.dp))
-                    MetaChip(if (summary.roundtrip_identical) "lossless emit verified" else "read-only, emit not lossless")
+                    Spacer(Modifier.width(6.dp))
+                    MetaChip(
+                        if (summary.roundtrip_identical) "lossless emit verified"
+                        else "read-only, emit not lossless"
+                    )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    placeholder = {
+                        Text("Name filter, e.g. render", fontSize = 12.sp, color = colors.textSecondary)
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        cursorColor = colors.primary
+                    )
+                )
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    "Decompile",
+                    if (expanded) "Reload" else "Decompile",
                     fontSize = 12.sp,
                     color = colors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            expanded = !expanded
-                            if (expanded) onDecompile()
+                            expanded = true
+                            onLookup(name)
                         }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 12.dp)
                 )
-                Spacer(Modifier.weight(1f))
-                if (expanded && !loading && error == null && functions.isNotEmpty()) {
-                    MetaChip("${functions.size} functions")
-                }
             }
             if (expanded) {
                 HermesFunctions(
-                    functions = functions,
+                    page = page,
                     loading = loading,
                     error = error,
-                    selected = selected
+                    selected = selected,
+                    onMore = { onMore(name) }
                 )
             }
         }
@@ -977,14 +1019,15 @@ internal fun HermesRow(
 /** The decompiled functions of one bundle, one collapsible block of JS each. */
 @Composable
 internal fun HermesFunctions(
-    functions: List<PackageHermesFunction>,
+    page: PackageHermesPage?,
     loading: Boolean,
     error: String?,
-    selected: Boolean
+    selected: Boolean,
+    onMore: () -> Unit = {}
 ) {
     val colors = LocalELFTraceColors.current
     when {
-        loading -> Row(
+        selected && loading && (page?.functions.isNullOrEmpty()) -> Row(
             modifier = Modifier.padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -995,15 +1038,54 @@ internal fun HermesFunctions(
 
         error != null -> Text(error, fontSize = 11.sp, color = colors.annotation, modifier = Modifier.padding(top = 8.dp))
 
-        selected && functions.isEmpty() -> Text(
+        !selected || page == null || page.functions.isEmpty() -> Text(
             "No function came out of this bundle",
             fontSize = 11.sp,
             color = colors.textSecondary,
             modifier = Modifier.padding(top = 8.dp)
         )
 
-        else -> functions.forEach { function ->
-            HermesFunctionCard(function)
+        else -> {
+            val shown = page.functions.size
+            Text(
+                buildString {
+                    append("Showing ")
+                    append(formatCount(shown.toLong()))
+                    append(" of ")
+                    append(formatCount(page.matched.toLong()))
+                    append(" reachable")
+                    if (page.trustworthy < page.totalFunctions) {
+                        append(" · ")
+                        append(formatCount(page.trustworthy))
+                        append(" of ")
+                        append(formatCount(page.totalFunctions))
+                        append(" headers resolved")
+                    }
+                },
+                fontSize = 11.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            page.functions.forEach { function ->
+                HermesFunctionCard(function)
+            }
+            when {
+                loading -> Row(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Decompiling more…", fontSize = 11.sp, color = colors.textSecondary)
+                }
+
+                page.nextOffset != null -> TextButton(
+                    onClick = onMore,
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    Text("Show more", fontSize = 12.sp, color = colors.primary)
+                }
+            }
         }
     }
 }
@@ -1012,12 +1094,16 @@ internal fun HermesFunctions(
 private fun HermesFunctionCard(function: PackageHermesFunction) {
     val colors = LocalELFTraceColors.current
     var open by rememberSaveable(function.index) { mutableStateOf(false) }
+    val source = function.source
+    val failure = function.error
     Column(Modifier.padding(top = 8.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { open = !open }
+                .then(
+                    if (source == null) Modifier else Modifier.clickable { open = !open }
+                )
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1030,34 +1116,35 @@ private fun HermesFunctionCard(function: PackageHermesFunction) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.width(8.dp))
-            Text(if (open) "Hide" else "Show", fontSize = 11.sp, color = colors.primary)
+            if (source != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(if (open) "Hide" else "Show", fontSize = 11.sp, color = colors.primary)
+            }
         }
-        val failure = function.error
-        if (failure != null) {
-            Text(failure, fontSize = 11.sp, color = colors.annotation)
-        } else if (open) {
-            val source = function.source.orEmpty()
-            if (source.isBlank()) {
-                Text("Empty body", fontSize = 11.sp, color = colors.textSecondary)
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.bg,
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
-                    SelectionContainer {
-                        Text(
-                            source,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = colors.textPrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp)
-                                .horizontalScroll(rememberScrollState())
-                                .padding(8.dp)
-                        )
+        when {
+            failure != null -> Text(failure, fontSize = 11.sp, color = colors.annotation)
+            open && source != null -> {
+                if (source.isBlank()) {
+                    Text("Empty body", fontSize = 11.sp, color = colors.textSecondary)
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.bg,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                source,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.textPrimary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(8.dp)
+                            )
+                        }
                     }
                 }
             }

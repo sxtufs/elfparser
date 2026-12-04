@@ -20,10 +20,13 @@ fn decompiles_javascript_from_bytecode() {
     let summary = hermes::summarize(&bytes).expect("summarize");
     // The fixture is hermesc output, so every function has a trustworthy body
     // and the decompiler has to produce real JavaScript for all of them.
-    let all = hermes::decompile_many(&bytes, None, summary.functions as usize, true)
+    let all = hermes::decompile_many(&bytes, None, summary.functions as usize, 0, true)
         .expect("decompile every function");
-    assert_eq!(all.len(), summary.functions as usize);
-    for entry in &all {
+    assert_eq!(all.functions.len(), summary.functions as usize);
+    assert_eq!(all.trustworthy, summary.functions);
+    assert_eq!(all.total_functions, summary.functions);
+    assert_eq!(all.matched, summary.functions as usize);
+    for entry in &all.functions {
         let source = entry.source.as_deref().unwrap_or_else(|| {
             panic!(
                 "function {} {} failed: {:?}",
@@ -42,6 +45,7 @@ fn decompiles_javascript_from_bytecode() {
         );
     }
     let joined = all
+        .functions
         .iter()
         .filter_map(|entry| entry.source.as_deref())
         .collect::<Vec<_>>()
@@ -74,18 +78,50 @@ fn decompile_filter_selects_by_name() {
     let bytes = fixture();
     let named = hermes::functions(&bytes, None, 10).expect("functions");
     let target = &named[1];
-    let filtered = hermes::decompile_many(&bytes, Some(&target.name), 5, true).expect("filtered");
+    let filtered =
+        hermes::decompile_many(&bytes, Some(&target.name), 5, 0, true).expect("filtered");
     assert!(
-        filtered.iter().any(|entry| entry.index == target.index),
+        filtered
+            .functions
+            .iter()
+            .any(|entry| entry.index == target.index),
         "filter '{}' missed function {}: {:?}",
         target.name,
         target.index,
-        filtered.iter().map(|e| e.index).collect::<Vec<_>>()
+        filtered
+            .functions
+            .iter()
+            .map(|e| e.index)
+            .collect::<Vec<_>>()
     );
-    assert!(filtered.len() <= 5);
+    assert!(filtered.functions.len() <= 5);
     let none =
-        hermes::decompile_many(&bytes, Some("no-such-symbol-xyz"), 5, true).expect("no match");
-    assert!(none.is_empty());
+        hermes::decompile_many(&bytes, Some("no-such-symbol-xyz"), 5, 0, true).expect("no match");
+    assert!(none.functions.is_empty());
+}
+
+#[test]
+fn decompile_pages_without_repeating_or_dropping() {
+    let bytes = fixture();
+    let summary = hermes::summarize(&bytes).expect("summarize");
+    let total = summary.functions as usize;
+    let mut seen = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = hermes::decompile_many(&bytes, None, 1, offset, true).expect("page");
+        assert_eq!(page.matched, total, "every fixture function is reachable");
+        assert_eq!(page.offset, offset);
+        if page.functions.is_empty() {
+            break;
+        }
+        seen.extend(page.functions.iter().map(|entry| entry.index));
+        offset += page.functions.len();
+    }
+    assert_eq!(seen.len(), total, "paging lost functions: {seen:?}");
+    let mut unique = seen.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), total, "paging repeated functions: {seen:?}");
 }
 
 #[test]

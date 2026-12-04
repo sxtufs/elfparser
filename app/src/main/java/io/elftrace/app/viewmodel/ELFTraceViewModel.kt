@@ -10,7 +10,6 @@ import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
-import com.google.gson.reflect.TypeToken
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -391,8 +390,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _packageXrefError.value = null
     }
 
-    private val _hermesFunctions = MutableStateFlow<List<PackageHermesFunction>>(emptyList())
-    val hermesFunctions: StateFlow<List<PackageHermesFunction>> = _hermesFunctions.asStateFlow()
+    private val _hermesPage = MutableStateFlow(PackageHermesPage())
+    val hermesPage: StateFlow<PackageHermesPage> = _hermesPage.asStateFlow()
     private val _hermesLoading = MutableStateFlow(false)
     val hermesLoading: StateFlow<Boolean> = _hermesLoading.asStateFlow()
     private val _hermesError = MutableStateFlow<String?>(null)
@@ -400,17 +399,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesBundle = MutableStateFlow("")
     val hermesBundle: StateFlow<String> = _hermesBundle.asStateFlow()
 
-    /** Decompiles the functions of one Hermes bundle whose name contains [filter]. */
-    fun loadHermesFunctions(path: String, entry: String, filter: String = "") {
+    /**
+     * Decompiles the functions of one Hermes bundle whose name contains [filter].
+     * [offset] pages: it appends the next page to what is already shown.
+     */
+    fun loadHermesFunctions(
+        path: String,
+        entry: String,
+        filter: String = "",
+        offset: Int = 0
+    ) {
         if (path.isEmpty() || entry.isEmpty()) return
         _hermesBundle.value = entry
         viewModelScope.launch {
             _hermesLoading.value = true
             _hermesError.value = null
-            _hermesFunctions.value = emptyList()
+            if (offset == 0) {
+                _hermesPage.value = PackageHermesPage()
+            }
             val outcome = runCatching {
                 withContext(nativeDispatcher) {
-                    JNIBridge.apkHermesDecompile(path, entry, filter.trim(), PACKAGE_HERMES_LIMIT)
+                    JNIBridge.apkHermesDecompile(
+                        path,
+                        entry,
+                        filter.trim(),
+                        PACKAGE_HERMES_LIMIT,
+                        offset
+                    )
                 }
             }
             outcome.onSuccess { json ->
@@ -419,14 +434,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _hermesError.value = error
                 } else {
                     val parsed = runCatching {
-                        val type = object : TypeToken<List<PackageHermesFunction>>() {}.type
-                        packageGson.fromJson<List<PackageHermesFunction>>(json, type)
+                        packageGson.fromJson(json, PackageHermesPage::class.java)
                     }
-                    parsed.onSuccess { functions ->
-                        _hermesFunctions.value = functions
-                        if (functions.isEmpty()) {
-                            _hermesError.value =
-                                if (filter.isBlank()) "No functions in this bundle" else "No function name contains \"$filter\""
+                    parsed.onSuccess { page ->
+                        val shown = if (offset == 0) page.functions else _hermesPage.value.functions + page.functions
+                        _hermesPage.value = page.copy(functions = shown)
+                        if (shown.isEmpty()) {
+                            _hermesError.value = when {
+                                filter.isNotBlank() -> "No function name contains \"$filter\""
+                                page.trustworthy == 0L -> "The parser could not resolve any function header in this bundle"
+                                else -> "No functions in this bundle"
+                            }
                         }
                     }.onFailure { _hermesError.value = "unreadable reply: ${it.message ?: "not JSON"}" }
                 }
@@ -436,7 +454,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearHermesFunctions() {
-        _hermesFunctions.value = emptyList()
+        _hermesPage.value = PackageHermesPage()
         _hermesError.value = null
         _hermesBundle.value = ""
     }

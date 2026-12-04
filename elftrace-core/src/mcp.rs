@@ -685,12 +685,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hermes_decompile",
-            "description": "Decompile Hermes bytecode back to readable JavaScript (droidsaw's full pipeline: SSA, control flow, expression rebuild). Give 'function' for one index from hermes_functions, or 'filter' to decompile every function whose name contains it. Without either, the first 'limit' functions are decompiled. Output is capped at 200 KB, and each entry says whether its source failed and why.",
+            "description": "Decompile Hermes bytecode back to readable JavaScript (droidsaw's full pipeline: SSA, control flow, expression rebuild). Give 'function' for one index from hermes_functions, or 'filter' to decompile every function whose name contains it. Without either, the first 'limit' resolvable functions are decompiled. A function whose header the parser could not resolve has no body and is never listed; 'trustworthy' says how many functions can be read at all, so a short list is never mistaken for the whole bundle. Page with 'offset' and 'next_offset'. Output is capped at 200 KB, and each entry says whether its source failed and why.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to a .hbc bundle"),
                 "function": int_prop("Function index from hermes_functions (decompiles just this one)"),
                 "filter": string_prop("Case-insensitive substring of the function name"),
                 "limit": int_prop("Maximum functions in a bundle-wide pass (default 20, max 200)"),
+                "offset": int_prop("Skip this many matches, for paging through a long bundle"),
                 "js": bool_prop("Emit JavaScript (default true); false prints droidsaw's intermediate form")
             }), &["path"])
         },
@@ -2579,20 +2580,23 @@ fn tool_hermes_decompile(_host: &mut Host, args: &Value) -> Result<String, Strin
     }
     let filter = optional_string(args, "filter").filter(|f| !f.trim().is_empty());
     let limit = optional_usize(args, "limit", 20)?.clamp(1, 200);
-    let mut produced = crate::hermes::decompile_many(&bytes, filter.as_deref(), limit, js)?;
+    let offset = optional_usize(args, "offset", 0)?;
+    let mut page = crate::hermes::decompile_many(&bytes, filter.as_deref(), limit, offset, js)?;
     let mut truncated = false;
-    for entry in produced.iter_mut() {
+    for entry in page.functions.iter_mut() {
         if let Some(source) = entry.source.as_mut() {
             truncated |= cap_text(source);
         }
     }
-    let total = crate::hermes::functions(&bytes, filter.as_deref(), usize::MAX)
-        .map(|all| all.len())
-        .unwrap_or(produced.len());
+    let shown = page.offset + page.functions.len();
     serde_json::to_string(&serde_json::json!({
-        "functions": produced,
-        "matched": total,
-        "truncated": truncated || total > produced.len()
+        "functions": page.functions,
+        "matched": page.matched,
+        "offset": page.offset,
+        "next_offset": if shown < page.matched { Some(shown) } else { None },
+        "trustworthy": page.trustworthy,
+        "total_functions": page.total_functions,
+        "truncated": truncated || shown < page.matched
     }))
     .map_err(|e| e.to_string())
 }

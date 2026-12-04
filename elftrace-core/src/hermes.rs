@@ -225,40 +225,59 @@ pub fn decompile(bytes: &[u8], id: u32, js: bool) -> Result<String, String> {
     decompile_function(&file, bytes, id, js).map_err(|error| error.to_string())
 }
 
+/// One page of decompiled functions plus the counts that say how much of the
+/// bundle can be reached at all.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DecompilePage {
+    pub functions: Vec<DecompiledFunction>,
+    /// Functions the filter matched among the trustworthy ones, before paging.
+    pub matched: usize,
+    /// Index of the first returned function; ask for the next page with
+    /// `offset + functions.len()`.
+    pub offset: usize,
+    /// Functions whose header the parser resolved; only these have a body.
+    pub trustworthy: u32,
+    pub total_functions: u32,
+}
+
 /// Decompile the selected functions one at a time. Whole-bundle decompilation
 /// (with inter-procedural argument naming) costs every function in the bundle,
 /// which is minutes on a real React Native bundle, so a filter narrows the work
 /// first and `limit` caps it.
+///
+/// Only functions whose header the parser trusts are selected: an unresolved
+/// function has no body and no name of its own (the header reads as zeroes), so
+/// listing it would put an invented name beside an error. `offset` pages.
 pub fn decompile_many(
     bytes: &[u8],
     filter: Option<&str>,
     limit: usize,
+    offset: usize,
     js: bool,
-) -> Result<Vec<DecompiledFunction>, String> {
+) -> Result<DecompilePage, String> {
     let file = parse(bytes)?;
     let needle = filter
         .map(|f| f.to_ascii_lowercase())
         .filter(|f| !f.is_empty());
-    let selected: Vec<u32> = (0..file.function_count)
+    let candidates: Vec<u32> = (0..file.function_count)
+        .filter(|index| !file.is_function_unrecognized(*index))
         .filter(|index| match &needle {
             None => true,
             Some(needle) => function_name(&file, file.function_get(*index).name_id)
                 .to_ascii_lowercase()
                 .contains(needle),
         })
-        .take(limit)
         .collect();
-    Ok(selected
-        .into_iter()
-        .map(|index| {
+    let unrecognized = file.unrecognized_functions().len() as u32;
+    let functions = candidates
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|&index| {
             let name = function_name(&file, file.function_get(index).name_id);
-            let (source, error) = if file.is_function_unrecognized(index) {
-                (None, Some("function has no trustworthy body".to_string()))
-            } else {
-                match decompile_function(&file, bytes, index, js) {
-                    Ok(source) => (Some(source), None),
-                    Err(error) => (None, Some(error.to_string())),
-                }
+            let (source, error) = match decompile_function(&file, bytes, index, js) {
+                Ok(source) => (Some(source), None),
+                Err(error) => (None, Some(error.to_string())),
             };
             DecompiledFunction {
                 index,
@@ -267,5 +286,12 @@ pub fn decompile_many(
                 error,
             }
         })
-        .collect())
+        .collect();
+    Ok(DecompilePage {
+        functions,
+        matched: candidates.len(),
+        offset,
+        trustworthy: file.function_count.saturating_sub(unrecognized),
+        total_functions: file.function_count,
+    })
 }

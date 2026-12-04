@@ -1302,6 +1302,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkHermesDecompile0
     entry: JString,
     filter: JString,
     limit: jint,
+    offset: jint,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
         let result = path_arg(env, &path).and_then(|path| {
@@ -1318,13 +1319,14 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkHermesDecompile0
                 crate::apk::find(&package, &entry)
                     .ok_or_else(|| format!("'{entry}' is not in this package"))?,
             )?;
-            let functions = crate::hermes::decompile_many(
+            let page = crate::hermes::decompile_many(
                 &data,
                 Some(filter.as_str()).filter(|text| !text.is_empty()),
                 limit.max(1) as usize,
+                offset.max(0) as usize,
                 true,
             )?;
-            Ok(functions)
+            Ok(page)
         });
         jstring_or_null(env, package_json(result))
     })
