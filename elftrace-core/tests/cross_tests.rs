@@ -132,3 +132,91 @@ fn a_capped_report_says_so_instead_of_hiding_rows() {
     assert_eq!(whole.returned, 4);
     assert!(!whole.truncated);
 }
+
+/// The prefix pass: a literal the native side only holds as part of a longer
+/// string, or that only starts with a native string, is reported separately
+/// from an exact hit and never inflates `shared`.
+mod prefix_pass {
+    use super::*;
+
+    #[test]
+    fn a_literal_the_native_side_extends_is_reported_as_a_prefix() {
+        let dex = set(&["https://api.example.com/v2"]);
+        let mut native = BTreeMap::new();
+        native.insert(
+            "lib/arm64-v8a/libnet.so".to_string(),
+            set(&["https://api.example.com/v2/beacon?id="]),
+        );
+
+        let report = cross::compare(&dex, &native, None, None, 50);
+        assert_eq!(report.shared, 0, "no library carries the literal verbatim");
+        assert_eq!(report.prefix, 1);
+        let row = &report.strings[0];
+        assert_eq!(row.via, "prefix");
+        assert_eq!(
+            row.fragment.as_deref(),
+            Some("https://api.example.com/v2/beacon?id=")
+        );
+        assert_eq!(row.native, vec!["lib/arm64-v8a/libnet.so".to_string()]);
+    }
+
+    #[test]
+    fn a_literal_that_starts_with_a_native_string_is_reported_too() {
+        let dex = set(&["https://api.example.com/v1/user/%s"]);
+        let mut native = BTreeMap::new();
+        native.insert(
+            "lib/arm64-v8a/libnet.so".to_string(),
+            set(&["https://api.example.com/v1/user/"]),
+        );
+
+        let report = cross::compare(&dex, &native, None, None, 50);
+        assert_eq!(report.shared, 0);
+        assert_eq!(report.prefix, 1);
+        let row = &report.strings[0];
+        assert_eq!(row.via, "prefix");
+        assert_eq!(
+            row.fragment.as_deref(),
+            Some("https://api.example.com/v1/user/%s"),
+            "the literal is the longer side"
+        );
+        assert_eq!(row.native, vec!["lib/arm64-v8a/libnet.so".to_string()]);
+    }
+
+    #[test]
+    fn prefix_matching_ignores_unrelated_text_and_short_or_plain_kinds() {
+        let dex = set(&[
+            // A path that only shares a directory with the native string, and
+            // does not prefix it.
+            "/data/local/tmp/x",
+            // Plain words are never prefix-matched.
+            "configuration",
+        ]);
+        let mut native = BTreeMap::new();
+        native.insert(
+            "lib/arm64-v8a/libapp.so".to_string(),
+            set(&["/data/local/tmp/another/file", "configuration/with/more"]),
+        );
+
+        let report = cross::compare(&dex, &native, None, None, 50);
+        assert_eq!(report.prefix, 0, "neither is an extension of the other");
+        assert!(report.strings.iter().all(|row| row.via.is_empty()));
+        assert!(report.strings.iter().all(|row| row.native.is_empty()));
+    }
+}
+
+/// A CamelCase identifier classifies as `key` by accident (`…Key…`), and a
+/// library's symbol table shares its prefix — that is noise, not a cross-layer
+/// reference, so the prefix pass skips bare identifiers.
+#[test]
+fn a_bare_identifier_is_not_prefix_matched() {
+    let dex = set(&["getEncodedPrivateKeyInfo"]);
+    let mut native = BTreeMap::new();
+    native.insert(
+        "lib/arm64-v8a/libcrypto.so".to_string(),
+        set(&["getEncodedPrivate"]),
+    );
+
+    let report = cross::compare(&dex, &native, None, None, 50);
+    assert_eq!(report.prefix, 0);
+    assert!(report.strings[0].native.is_empty());
+}

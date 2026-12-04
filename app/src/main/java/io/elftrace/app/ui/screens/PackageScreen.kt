@@ -961,6 +961,7 @@ private fun StringXrefCard(
                     Text(
                         buildString {
                             append("${formatCount(reference.dex_strings.toLong())} DEX literals · ${formatCount(reference.native_strings.toLong())} native strings · ${reference.shared} shared")
+                            if (reference.prefix > 0) append(" · ${reference.prefix} only by prefix")
                             if (reference.truncated) append(" · list capped at ${reference.returned}")
                         },
                         fontSize = 12.sp,
@@ -977,10 +978,19 @@ private fun StringXrefCard(
                                 )
                             }
                             Text(
-                                "${shared.kind} · ${shared.native.size} libraries",
+                                "${shared.kind} · ${shared.native.size} libraries" +
+                                    if (shared.via == "prefix") " · prefix" else "",
                                 fontSize = 10.sp,
                                 color = colors.textSecondary
                             )
+                            shared.fragment?.takeIf { it != shared.text }?.let { fragment ->
+                                Text(
+                                    "extends: ${fragment.take(120)}",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colors.textSecondary
+                                )
+                            }
                         }
                     }
                     if (reference.shared == 0) {

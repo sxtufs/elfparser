@@ -594,7 +594,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_strings",
-            "description": "Cross-layer string reference: every literal constant in an APK's DEX files, classified by shape (url, ipv4, class descriptor, path, key-like blob, other), and which of them a native library of the same package also carries verbatim. A row's 'native' list names the libraries holding that exact whole string; it is an exact match, not a substring hit. 'shared' counts matches across the whole package and 'truncated' is true when 'limit' cut the returned rows.",
+            "description": "Cross-layer string reference: every literal constant in an APK's DEX files, classified by shape (url, ipv4, class descriptor, path, key-like blob, other), and which of them a native library of the same package also carries. Each row's 'via' says how it matched: 'exact' when a library holds that whole string, 'prefix' when the literal and a native string only share a prefix (a URL the native side builds with a suffix, or a format template), with the longer side in 'fragment' — that is text containment, not proof a value flows between the layers. 'native' names the libraries. 'shared' and 'prefix' count matches across the whole package and 'truncated' is true when 'limit' cut the returned rows.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk/.xapk/.zip"),
                 "filter": string_prop("Case-insensitive substring of the literal"),

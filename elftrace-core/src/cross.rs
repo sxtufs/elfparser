@@ -2,14 +2,24 @@
 //! carry, classified, and which of them the same package's native libraries
 //! also hold.
 //!
-//! The match is exact whole-string equality against a library's own printable
-//! string data — not a substring hit — so a reported shared string is one the
-//! native code literally carries, not one that happens to share a prefix.
+//! Exact whole-string equality is the first pass — a reported `exact` string is
+//! one the native code literally carries. A literal that only lives inside a
+//! longer native string (a URL the native side builds with a suffix), or that
+//! starts with a shorter native string (a format template), is reported as
+//! `prefix`, with the longer side quoted in `fragment`. That is still a
+//! containment test on text, not a data-flow analysis: it says the two layers
+//! hold related text, not that a value flows between them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Shortest DEX string considered; below this nearly everything matches.
 pub const MIN_STRING: usize = 6;
+/// Shortest literal tried for the prefix pass; shorter text matches far too
+/// much to be worth a row.
+pub const MIN_PREFIX: usize = 8;
+/// How much longer than the literal a native string may be and still count as
+/// carrying it — beyond this it is a blob, not a built-up copy of the literal.
+pub const MAX_PREFIX_GROWTH: usize = 128;
 
 /// Native libraries read from one package, and how many string literals each
 /// was scanned for.
@@ -25,17 +35,25 @@ pub struct Shared {
     pub text: String,
     pub kind: String,
     pub native: Vec<String>,
+    /// `exact` when a library carries the literal verbatim, `prefix` when the
+    /// two strings only have one as a prefix of the other.
+    pub via: String,
+    /// For `prefix`, the longer of the two strings (the native one when it
+    /// extends the literal, the literal when it starts with a native string).
+    pub fragment: Option<String>,
 }
 
 /// The result of one cross-layer scan.
 ///
-/// `shared` counts every matching literal in the whole package, so it stays
-/// accurate when `limit` caps the returned rows; `truncated` says that it did.
+/// `shared` counts exact matches and `prefix` prefix-only matches, both across
+/// the whole package, so they stay accurate when `limit` caps the returned
+/// rows; `truncated` says that it did.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Report {
     pub dex_strings: usize,
     pub native_strings: usize,
     pub shared: usize,
+    pub prefix: usize,
     pub returned: usize,
     pub truncated: bool,
     pub strings: Vec<Shared>,
@@ -109,6 +127,51 @@ fn scan(data: &[u8], min: usize, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Kinds worth the prefix pass: shapes that name an endpoint, a path or a
+/// secret. A class descriptor or a bare word would match half a library.
+fn prefix_worthy(kind: &str) -> bool {
+    matches!(kind, "url" | "ipv4" | "path" | "key")
+}
+
+/// Whether a literal is distinctive enough for a prefix hit to mean anything.
+/// A CamelCase method name (`getEncodedPrivateKeyInfo`) shares prefixes with
+/// half a library's symbol table, so a literal that is a bare identifier only
+/// counts when it is a long blob. Real endpoints and paths carry separators.
+fn distinctive(text: &str) -> bool {
+    text.contains(['.', '/', ':', '@', '=', '?', '&', '%'])
+        || (text.len() >= 32 && !text.contains(char::is_whitespace))
+}
+
+/// The native string related to `text` by a prefix, if any: either a native
+/// string that starts with the literal, or the longest native string the
+/// literal starts with. Both directions are cheap — the first is a range scan
+/// of the sorted set, the second a handful of exact lookups.
+fn prefix_match<'a, 't: 'a>(text: &'t str, union: &BTreeSet<&'a str>) -> Option<&'a str> {
+    if let Some(candidate) = union.range(text..).next() {
+        if candidate.starts_with(text) && candidate.len() <= text.len() + MAX_PREFIX_GROWTH {
+            return Some(candidate);
+        }
+    }
+    let mut longest: Option<&'a str> = None;
+    for (index, _) in text.char_indices().skip(1) {
+        if index < MIN_PREFIX {
+            continue;
+        }
+        if let Some(found) = union.get(&text[..index]) {
+            longest = Some(found);
+        }
+    }
+    longest
+}
+
+fn holders_of(text: &str, native: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
+    native
+        .iter()
+        .filter(|(_, strings)| strings.contains(text))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// Compare DEX literals with the native libraries' own strings.
 ///
 /// `dex` holds every literal across the package's DEX files; `native` maps a
@@ -129,6 +192,7 @@ pub fn compare(
     let needle = search.map(|text| text.to_lowercase());
     let mut rows = Vec::new();
     let mut shared = 0usize;
+    let mut prefix_hits = 0usize;
     for text in dex {
         if text.len() < MIN_STRING {
             continue;
@@ -144,20 +208,35 @@ pub fn compare(
                 continue;
             }
         }
-        let holders: Vec<String> = if union.contains(text.as_str()) {
+        let (holders, via, fragment) = if union.contains(text.as_str()) {
             shared += 1;
-            native
-                .iter()
-                .filter(|(_, strings)| strings.contains(text))
-                .map(|(name, _)| name.clone())
-                .collect()
+            (holders_of(text, native), "exact", None)
+        } else if prefix_worthy(kind) && text.len() >= MIN_PREFIX && distinctive(text) {
+            match prefix_match(text, &union) {
+                Some(partner) => {
+                    prefix_hits += 1;
+                    let longer = if partner.len() > text.len() {
+                        partner
+                    } else {
+                        text.as_str()
+                    };
+                    (
+                        holders_of(partner, native),
+                        "prefix",
+                        Some(longer.to_string()),
+                    )
+                }
+                None => (Vec::new(), "", None),
+            }
         } else {
-            Vec::new()
+            (Vec::new(), "", None)
         };
         rows.push(Shared {
             text: text.clone(),
             kind: kind.to_string(),
             native: holders,
+            via: via.to_string(),
+            fragment,
         });
     }
     rows.sort_by(|a, b| {
@@ -172,6 +251,7 @@ pub fn compare(
         dex_strings: dex.len(),
         native_strings: union.len(),
         shared,
+        prefix: prefix_hits,
         returned: rows.len(),
         truncated: matched > rows.len(),
         strings: rows,

@@ -162,7 +162,9 @@ data class PackageComponentQuery(
 data class SharedString(
     val text: String = "",
     val kind: String = "",
-    val native: List<String> = emptyList()
+    val native: List<String> = emptyList(),
+    val via: String = "",
+    val fragment: String? = null
 )
 
 /** Cross-layer string reference: DEX literals against native string data. */
@@ -170,6 +172,7 @@ data class StringCrossReference(
     val dex_strings: Int = 0,
     val native_strings: Int = 0,
     val shared: Int = 0,
+    val prefix: Int = 0,
     val returned: Int = 0,
     val truncated: Boolean = false,
     val strings: List<SharedString> = emptyList()
