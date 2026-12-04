@@ -83,9 +83,9 @@ private fun highlightPseudoC(
             while (idx >= 0) {
                 addStyle(
                     SpanStyle(
-                        background = AmberAccent.copy(alpha = 0.35f),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        background = colors.annotation.copy(alpha = 0.26f),
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Medium
                     ),
                     idx,
                     idx + q.length

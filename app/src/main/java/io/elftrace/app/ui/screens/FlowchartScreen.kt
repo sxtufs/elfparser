@@ -453,7 +453,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val isHighlighted = selectedBlockId == edge.fromId || selectedBlockId == edge.toId
 
                             val baseColor = when {
-                                isBackEdge -> AmberAccent
+                                isBackEdge -> colors.annotation
                                 edge.kind == CfgEdgeKind.TRUE -> GreenAccent
                                 edge.kind == CfgEdgeKind.FALSE -> RedAccent
                                 else -> colors.primary
