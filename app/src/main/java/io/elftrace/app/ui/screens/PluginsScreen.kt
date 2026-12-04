@@ -489,7 +489,7 @@ private fun PluginCard(
                                 MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
                             } else {
                                 MetaChip(
-                                    plural(report.total_findings, "match").uppercase(),
+                                    plural(report.total_findings, "match", "matches").uppercase(),
                                     tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
                                 )
                             }
@@ -870,5 +870,5 @@ private fun RhaiEditorDialog(
     }
 }
 
-private fun plural(count: Int, noun: String): String =
-    if (count == 1) "$count $noun" else "$count ${noun}s"
+internal fun plural(count: Int, noun: String, pluralNoun: String = noun + "s"): String =
+    if (count == 1) "$count $noun" else "$count $pluralNoun"

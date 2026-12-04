@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.BottomNavBar
+import io.elftrace.app.viewmodel.Screen
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.FlatRow
@@ -116,6 +118,24 @@ class FlatRowSnapshotTest {
         content()
         compose.onNodeWithText("JNI_OnLoad").assertIsDisplayed()
         snapshot("flat-rows-wide")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun bottom_nav_is_flat_and_edge_to_edge() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(40.dp))
+                        BottomNavBar(currentScreen = Screen.Files, onNavigate = {}, colors = DarkThemeColors)
+                    }
+                }
+            }
+        }
+        listOf("Files", "Code", "Analysis", "Plugins")
+            .forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        snapshot("bottom-nav-phone")
     }
 
     private fun snapshot(name: String) {

@@ -1,5 +1,6 @@
 package io.elftrace.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -141,56 +143,65 @@ fun EmulationPanel(
                     report = rep
                 }
             }
-            // One primary action, full width, above the narrower variant: the
-            // plain call is what almost every run is, and Cancel sits under it
-            // as text so the primary never competes with a border.
-            Button(
-                onClick = { start(false) },
-                enabled = !running,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.bg,
-                    disabledContainerColor = colors.border,
-                    disabledContentColor = colors.textSecondary
-                )
-            ) {
-                if (running) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.bg
-                    )
-                } else {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (running) "Running…" else "Run",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-            }
+            // The variant goes above the shared row, then Cancel | Run side by
+            // side: the primary keeps the right edge where the thumb lands, and
+            // nothing is stacked below it, so the panel ends on its action.
             if (constructorName != null) {
-                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { start(true) },
                     enabled = !running,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
                     Text("Run with object", color = colors.primary, fontSize = 12.sp)
                 }
+                Spacer(Modifier.height(8.dp))
             }
-            if (onClose != null) {
-                Spacer(Modifier.height(4.dp))
-                TextButton(
-                    onClick = onClose,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onClose != null) {
+                    OutlinedButton(
+                        onClick = onClose,
+                        enabled = !running,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Text("Cancel", color = colors.textSecondary, fontSize = 13.sp)
+                    }
+                }
+                Button(
+                    onClick = { start(false) },
                     enabled = !running,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = (if (onClose != null) Modifier.weight(1f) else Modifier.fillMaxWidth()).height(44.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.bg,
+                        disabledContainerColor = colors.border,
+                        disabledContentColor = colors.textSecondary
+                    )
                 ) {
-                    Text("Cancel", color = colors.textSecondary, fontSize = 12.sp)
+                    if (running) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.bg
+                        )
+                    } else {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (running) "Running…" else "Run",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
             }
         } else {

@@ -27,8 +27,10 @@ class DisasmPatchPresetsTest {
     }
 
     @Test
-    fun `return sites offer the value presets, everything else only NOP`() {
-        assertEquals(listOf(2, 3, 4, 1), patchPresetsFor(true).map { it.first })
-        assertEquals(listOf(1), patchPresetsFor(false).map { it.first })
+    fun `every instruction offers the four presets in one order`() {
+        val expected = listOf(1, 3, 2, 4)
+        assertEquals(expected, patchPresetsFor(true).map { it.first })
+        assertEquals(expected, patchPresetsFor(false).map { it.first })
+        assertEquals(listOf("NOP", "False", "True", "Void"), patchPresetsFor(false).map { it.second })
     }
 }

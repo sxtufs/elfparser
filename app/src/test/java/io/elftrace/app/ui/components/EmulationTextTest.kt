@@ -1,5 +1,6 @@
 package io.elftrace.app.ui.components
 
+import io.elftrace.app.ui.screens.plural
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -69,5 +70,14 @@ class EmulationTextTest {
             listOf("First note.", "Second note."),
             novelNotes(listOf("First note.", "First note.  ", "Second note."))
         )
+    }
+
+    @Test
+    fun matchCountsUseTheRightPlural() {
+        assertEquals("1 MATCH", plural(1, "match", "matches").uppercase())
+        assertEquals("2 MATCHES", plural(2, "match", "matches").uppercase())
+        assertEquals("0 MATCHES", plural(0, "match", "matches").uppercase())
+        assertEquals("1 plugin", plural(1, "plugin"))
+        assertEquals("3 plugins", plural(3, "plugin"))
     }
 }

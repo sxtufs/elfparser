@@ -7,17 +7,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -188,7 +185,7 @@ class MainActivity : ComponentActivity() {
  * the familiar Android pattern.
  */
 @Composable
-private fun BottomNavBar(
+internal fun BottomNavBar(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
     colors: ELFTraceColors
@@ -196,51 +193,41 @@ private fun BottomNavBar(
     // With the keyboard up the navigation-bar inset sits under the IME, so
     // honouring it would leave a dead band between the bar and the keyboard.
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    // An opaque sheet under the floating pill: without it the list below reads
-    // through the pill's rounded corners and side margins while scrolling.
-    Surface(
+    // Flat and edge to edge, closed by the same hairline as the top tab strip:
+    // no card, no side margins, nothing floating over the list.
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(colors.bg)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(
                     if (imeVisible) WindowInsetsSides.Horizontal
                     else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                 )
-            ),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = colors.bg,
-        shadowElevation = 8.dp
+            )
     ) {
-        Surface(
+        HorizontalDivider(color = colors.border, thickness = 1.dp)
+        NavigationBar(
+            containerColor = colors.bg,
+            windowInsets = WindowInsets(0, 0, 0, 0),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-            shadowElevation = 3.dp
+                .height(64.dp)
         ) {
-            NavigationBar(
-                containerColor = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-            ) {
-                navDestinations.forEach { destination ->
-                    NavigationBarItem(
-                        selected = currentScreen == destination.screen,
-                        onClick = { onNavigate(destination.screen) },
-                        icon = { Icon(destination.icon, contentDescription = destination.label) },
-                        label = { Text(destination.label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = colors.primary,
-                            selectedTextColor = colors.primary,
-                            unselectedIconColor = colors.textSecondary,
-                            unselectedTextColor = colors.textSecondary,
-                            indicatorColor = colors.primary.copy(alpha = 0.18f)
-                        )
+            navDestinations.forEach { destination ->
+                NavigationBarItem(
+                    selected = currentScreen == destination.screen,
+                    onClick = { onNavigate(destination.screen) },
+                    icon = { Icon(destination.icon, contentDescription = destination.label) },
+                    label = { Text(destination.label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                        indicatorColor = colors.primary.copy(alpha = 0.18f)
                     )
-                }
+                )
             }
         }
     }

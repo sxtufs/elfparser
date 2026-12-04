@@ -1,9 +1,19 @@
 package io.elftrace.app.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,10 +30,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.Instruction
+import io.elftrace.app.ui.screens.InstructionPatchBar
 import io.elftrace.app.ui.screens.InstructionRow
+import io.elftrace.app.ui.screens.isReturnInstruction
+import io.elftrace.app.ui.screens.patchPresetsFor
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
+import io.elftrace.app.ui.theme.SheetActionTile
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -116,6 +130,53 @@ class InstructionRowSnapshotTest {
         compose.onNodeWithText("0x0001A2C4").assertIsDisplayed()
         compose.onNodeWithText(longNote).assertIsDisplayed()
         snapshot("instruction-row-wide")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun sheet_controls_fit_phone() {
+        val actions = listOf(
+            "Find XREFs" to Icons.Default.AccountTree,
+            "Assemble" to Icons.Default.Build,
+            "Propagate" to Icons.Default.CallSplit,
+            "Rename" to Icons.Default.Edit,
+            "Frida" to Icons.Default.Bolt
+        )
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        InstructionPatchBar(
+                            presets = patchPresetsFor(isReturnInstruction("ret", "")),
+                            onPatch = { _, _ -> }
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            actions.chunked(3).forEach { rowActions ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    rowActions.forEach { (label, icon) ->
+                                        SheetActionTile(label, icon, {}, Modifier.weight(1f))
+                                    }
+                                    repeat(3 - rowActions.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        listOf("NOP", "False", "True", "Void", "Find XREFs", "Assemble", "Propagate", "Rename", "Frida")
+            .forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+
+        val bar = compose.onNodeWithText("NOP").getUnclippedBoundsInRoot()
+        val barHeight = bar.bottom - bar.top
+        assertTrue("the patch row stays a single compact bar, height=$barHeight", barHeight <= 44.dp)
+        val lastTile = compose.onNodeWithText("Propagate").getUnclippedBoundsInRoot()
+        assertTrue("tile labels must stay inside 360 dp, right=${lastTile.right}", lastTile.right <= 344.dp)
+        snapshot("instruction-sheet-phone")
     }
 
     private fun snapshot(name: String) {
