@@ -255,7 +255,7 @@ private val navDestinations = listOf(
     NavDestination(Screen.Plugins, Icons.Default.Extension, "Plugins")
 )
 
-/** Rounded-card top navigation bar shared by the portrait and landscape shells. */
+/** The top navigation strip: one flat row of tabs on the page background, closed by a hairline. */
 @Composable
 fun ELFTraceTopTabBar(
     selectedTabIndex: Int,
@@ -263,25 +263,17 @@ fun ELFTraceTopTabBar(
     onTabSelected: (Int) -> Unit
 ) {
     val colors = LocalELFTraceColors.current
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.border),
-        shadowElevation = 2.dp
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         TabRow(
             selectedTabIndex = selectedTabIndex,
-            containerColor = Color.Transparent,
+            containerColor = colors.bg,
             contentColor = colors.primary,
             indicator = { tabPositions ->
                 if (selectedTabIndex < tabPositions.size) {
                     TabRowDefaults.SecondaryIndicator(
                         modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
                         color = colors.primary,
-                        height = 3.dp
+                        height = 2.dp
                     )
                 }
             },
@@ -297,6 +289,7 @@ fun ELFTraceTopTabBar(
                             text = title,
                             fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.5.sp,
+                            letterSpacing = 0.3.sp,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -304,5 +297,6 @@ fun ELFTraceTopTabBar(
                 )
             }
         }
+        HorizontalDivider(color = colors.border, thickness = 1.dp)
     }
 }

@@ -381,48 +381,45 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val filePane: @Composable () -> Unit = {
         Spacer(Modifier.height(8.dp))
 
-        if (recentSessions.isNotEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                    Eyebrow("RECENT")
-                    // One scrollable line of chips instead of a full row per
-                    // session: the card keeps a fixed height no matter how
-                    // many recents are stored (capped at 10 in WorkspaceStore).
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(recentSessions, key = { it.fileKey }) { session ->
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = colors.card,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.clickable {
-                                    viewModel.openRecent(session) { ok ->
-                                        if (!ok) {
-                                            Toast.makeText(
-                                                context,
-                                                "That file is no longer cached — open it again",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
+        // Recents are a landing shortcut, not a section: they sit above the open
+        // file only when nothing is open, and they carry no card, so the file bar
+        // and the symbol list start at the top of the screen.
+        if (recentSessions.isNotEmpty() && elfInfo == null) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Eyebrow("RECENT")
+                Spacer(Modifier.height(4.dp))
+                // One scrollable line of chips instead of a full row per
+                // session: the section keeps a fixed height no matter how
+                // many recents are stored (capped at 10 in WorkspaceStore).
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(recentSessions, key = { it.fileKey }) { session ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = colors.card,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.clickable {
+                                viewModel.openRecent(session) { ok ->
+                                    if (!ok) {
+                                        Toast.makeText(
+                                            context,
+                                            "That file is no longer cached — open it again",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 }
-                            ) {
-                                Text(
-                                    text = session.displayName,
-                                    fontSize = 11.sp,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
                             }
+                        ) {
+                            Text(
+                                text = session.displayName,
+                                fontSize = 11.sp,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
@@ -524,120 +521,53 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
         if (elfInfo != null) {
             val info = elfInfo!!
-            // Dependencies and header facts open in one sheet, so the card keeps
-            // a single row and the symbol list below gets the height back.
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+            val archName = archLabel(info.e_machine)
+            val depCount = if (info.libraries.size == 1) "1 dep" else "${info.libraries.size} deps"
+            val symCount = if (info.syms.size == 1) "1 sym" else "${info.syms.size} syms"
+            // One compact bar for the loaded file. Tapping it opens the layout
+            // sheet that holds dependencies, segments, sections and the header
+            // facts; the occasional actions sit under ⋮ so the bar costs 44 dp
+            // instead of a card and the symbol list below keeps the height.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.surface)
+                    .clickable(role = Role.Button, onClickLabel = "Open binary layout") {
+                        showBinaryDialog = true
+                    }
+                    .heightIn(min = 44.dp)
+                    .padding(start = 12.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Eyebrow("LOADED BINARY")
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                                fontFamily = FontFamily.Monospace,
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { il2cppPicker.launch(arrayOf("application/json", "*/*")) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("Il2Cpp JSON", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
-                            OutlinedButton(
-                                onClick = { showBookmarksDialog = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("Bookmarks", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.border))
-                    Spacer(Modifier.height(4.dp))
-
-                    val archName = when (info.e_machine) {
-                        183 -> "AArch64 (ARM64)"
-                        40 -> "ARM32"
-                        62 -> "x86_64"
-                        3 -> "x86"
-                        243 -> "RISC-V 64"
-                        else -> "Machine ${info.e_machine}"
-                    }
-
-                    MetadataRow("ARCHITECTURE", "$archName  ·  ${if (info.is_64) "64-bit" else "32-bit"}")
-                    MetadataRow("ENTRYPOINT", "0x${"%08X".format(info.entry)}")
-
-                    Spacer(Modifier.height(8.dp))
-
-                    // One row for both facts. Tapping it opens the binary layout sheet
-                    // (dependencies, segments, sections), so neither eats the height
-                    // the symbol list needs.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.card)
-                            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open binary layout"
-                            ) { showBinaryDialog = true }
-                            .heightIn(min = 42.dp)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Dependencies",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        MetaChip(
-                            text = info.libraries.size.takeIf { it > 0 }?.toString() ?: "STATIC",
-                            tone = MetaTone.Muted
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = "Segments ${info.segments.size} · Sections ${info.sections.size}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textSecondary,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = currentFileName.ifEmpty { "ELF Header Metadata" },
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$archName · $depCount · $symCount",
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                OverflowMenu(
+                    contentDescription = "Binary actions",
+                    actions = listOf(
+                        OverflowAction("Il2Cpp JSON") {
+                            il2cppPicker.launch(arrayOf("application/json", "*/*"))
+                        },
+                        OverflowAction("Bookmarks") { showBookmarksDialog = true },
+                        OverflowAction("Recover Functions") {
                             viewModel.recoverFunctions { res ->
                                 val msg = when {
                                     res.error != null -> res.error
@@ -649,18 +579,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().height(36.dp)
-                    ) {
-                        Text(
-                            "Recover Functions",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                        }
+                    )
+                )
             }
         }
     }
@@ -687,10 +608,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                Eyebrow(
-                    text = "${info.syms.size} SYMBOLS",
-                    modifier = Modifier.padding(end = 4.dp)
-                )
                 IconButton(onClick = {
                     showSearch = !showSearch
                     if (!showSearch) searchQuery = ""
@@ -780,46 +697,35 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     key = { idx, sym -> "${idx}_${sym.value}_${sym.sym}" },
                     contentType = { _, _ -> "symbol_item" }
                 ) { _, sym ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colors.card),
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                viewModel.selectFunction(sym.value, sym.displayName)
-                                viewModel.codeSubTab.value = 0
-                                viewModel.navigateTo(Screen.Code)
-                            }
+                    FlatRow(
+                        onClick = {
+                            viewModel.selectFunction(sym.value, sym.displayName)
+                            viewModel.codeSubTab.value = 0
+                            viewModel.navigateTo(Screen.Code)
+                        },
+                        onClickLabel = "Open ${sym.displayName}"
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = sym.displayName,
-                                    color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "0x${"%08X".format(sym.value)}  ·  ${sym.size} B",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                            }
-                            if (info.e_machine == 40 && sym.thumb) {
-                                MetaChip("THUMB")
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sym.displayName,
+                                color = if (sym.isJni) colors.primary else colors.textPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "0x${"%08X".format(sym.value)}  ·  ${sym.size} B",
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp
+                            )
+                        }
+                        if (info.e_machine == 40 && sym.thumb) {
+                            Spacer(Modifier.width(10.dp))
+                            MetaChip("THUMB")
                         }
                     }
                 }
@@ -1081,6 +987,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ) {
                                     when (binaryTab) {
                                         0 -> {
+                                            MetadataRow(
+                                                "ARCHITECTURE",
+                                                archLabel(info.e_machine) +
+                                                    "  ·  " + if (info.is_64) "64-bit" else "32-bit"
+                                            )
+                                            MetadataRow("ENTRYPOINT", "0x" + "%08X".format(info.entry))
                                             MetadataRow("SONAME", info.soname.ifEmpty { "—" })
                                             MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
                                             if (info.libraries.isEmpty()) {
@@ -1551,4 +1463,14 @@ private fun SettingsMenu(
             onClick = onOpenMcp
         )
     }
+}
+
+/** e_machine to the name a reverse-engineer uses, for the file bar and the layout sheet. */
+private fun archLabel(machine: Int): String = when (machine) {
+    183 -> "AArch64 (ARM64)"
+    40 -> "ARM32"
+    62 -> "x86_64"
+    3 -> "x86"
+    243 -> "RISC-V 64"
+    else -> "Machine $machine"
 }

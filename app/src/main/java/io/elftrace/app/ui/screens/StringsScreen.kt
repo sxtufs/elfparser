@@ -126,21 +126,9 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(
-                selected = refFilter == "all",
-                onClick = { refFilter = "all" },
-                label = { Text("All", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = refFilter == "refd",
-                onClick = { refFilter = "refd" },
-                label = { Text("Referenced", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = refFilter == "unrefd",
-                onClick = { refFilter = "unrefd" },
-                label = { Text("Unreferenced", fontSize = 11.sp) }
-            )
+            ChoiceChip(label = "All", selected = refFilter == "all", onClick = { refFilter = "all" })
+            ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
+            ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
         }
     }
     }
@@ -156,48 +144,36 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 key = { idx, it -> "${idx}_${it.vaddr}_${it.paddr}" },
                 contentType = { _, _ -> "string" }
             ) { _, item ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = colors.card),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val codeAddr = xrefFor[item.vaddr]
-                            if (codeAddr != null) {
-                                viewModel.jumpToStringReference(item.vaddr)
-                                viewModel.codeSubTab.value = 0
-                                viewModel.navigateTo(Screen.Code)
-                            } else {
-                                selectedString = item
-                                viewModel.loadXrefsFor(item.vaddr) { list ->
-                                    xrefsList = list
-                                }
+                FlatRow(
+                    onClick = {
+                        val codeAddr = xrefFor[item.vaddr]
+                        if (codeAddr != null) {
+                            viewModel.jumpToStringReference(item.vaddr)
+                            viewModel.codeSubTab.value = 0
+                            viewModel.navigateTo(Screen.Code)
+                        } else {
+                            selectedString = item
+                            viewModel.loadXrefsFor(item.vaddr) { list ->
+                                xrefsList = list
                             }
                         }
+                    },
+                    onClickLabel = "Show cross-references for 0x${"%08X".format(item.vaddr)}"
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "0x${"%08X".format(item.vaddr)}",
-                            color = colors.address,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            modifier = Modifier.width(90.dp)
-                        )
-                        Text(
-                            text = item.string,
-                            color = colors.textPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    Text(
+                        text = "0x${"%08X".format(item.vaddr)}",
+                        color = colors.address,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        modifier = Modifier.width(90.dp)
+                    )
+                    Text(
+                        text = item.string,
+                        color = colors.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

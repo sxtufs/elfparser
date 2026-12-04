@@ -31,6 +31,7 @@ import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.Eyebrow
+import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -184,22 +185,12 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         contentType = { "function" }
                     ) { fn ->
                         val isSelected = selected?.value == fn.value
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) colors.primary.copy(alpha = 0.12f) else colors.card
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) colors.primary.copy(alpha = 0.55f) else colors.border
-                            ),
-                            modifier = Modifier.fillMaxWidth().clickable { selected = fn }
+                        FlatRow(
+                            selected = isSelected,
+                            onClick = { selected = fn },
+                            onClickLabel = "Select ${fn.displayName}"
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = fn.displayName,
                                     color = if (isSelected) colors.primary else colors.textPrimary,

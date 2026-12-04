@@ -106,66 +106,59 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(8.dp)
     ) {
-        // Function header: identity on its own row, actions on the next, so a
-        // long symbol name keeps room instead of collapsing to "JNI_OnLo…".
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.surface, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+        // Function header: identity and address share one line, actions sit on
+        // the next and a hairline closes the block. No card, so the disassembly
+        // below starts higher and reads as the payload.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (canGoBack) {
-                    IconButton(
-                        onClick = { viewModel.goBack() },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to previous function",
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = shortTitle,
-                        color = colors.textPrimary,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        text = "0x${"%08X".format(currentAddr)}",
-                        color = colors.address,
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1
-                    )
-                }
+            if (canGoBack) {
                 IconButton(
-                    onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
+                    onClick = { viewModel.goBack() },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        Icons.Default.Star,
-                        contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                        tint = if (isBookmarked) colors.annotation else colors.textSecondary,
-                        modifier = Modifier.size(17.dp)
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to previous function",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = shortTitle,
+                color = colors.textPrimary,
+                fontSize = 13.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "0x${"%08X".format(currentAddr)}",
+                color = colors.address,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1
+            )
+            IconButton(
+                onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                    tint = if (isBookmarked) colors.annotation else colors.textSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -186,7 +179,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(color = colors.border, thickness = 1.dp)
+        Spacer(Modifier.height(5.dp))
 
         // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
@@ -462,7 +457,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(42.dp)
                         ) {
-                            Text("Frida Hook", color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text("Frida Hook", color = colors.annotation, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
 

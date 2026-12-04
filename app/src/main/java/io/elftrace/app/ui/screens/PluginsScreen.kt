@@ -66,81 +66,78 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colors.surface),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, colors.border),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            Eyebrow("PLUGINS & RECIPES")
+            val totalFindings = plugins.sumOf { it.lastReport?.total_findings ?: 0 }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                MetaChip(plural(plugins.size, "plugin").uppercase(), tone = MetaTone.Muted)
+                MetaChip(
+                    plural(totalFindings, "finding").uppercase(),
+                    tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { showEditor = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
                 ) {
-                    Eyebrow("PLUGINS & RECIPES")
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        OutlinedButton(
-                            onClick = { showEditor = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = { showAddDialog = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
                 ) {
-                    val totalFindings = plugins.sumOf { it.lastReport?.total_findings ?: 0 }
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        MetaChip(plural(plugins.size, "plugin").uppercase(), tone = MetaTone.Muted)
-                        MetaChip(
-                            plural(totalFindings, "finding").uppercase(),
-                            tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
-                        )
-                    }
-                    IconButton(
-                        enabled = bridge != null && !isRunning,
-                        onClick = { viewModel.runAllEnabledPlugins() },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        if (isRunning) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primary)
-                        } else {
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = "Run All",
-                                tint = if (bridge != null) colors.primary else colors.textSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                    Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            // One labelled button instead of a bare ▶ icon: the action names
+            // itself, and its tint carries the only accent in the header.
+            Button(
+                enabled = bridge != null && !isRunning,
+                onClick = { viewModel.runAllEnabledPlugins() },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary.copy(alpha = 0.16f),
+                    contentColor = colors.primary,
+                    disabledContainerColor = colors.card,
+                    disabledContentColor = colors.textSecondary
+                ),
+                modifier = Modifier.height(32.dp)
+            ) {
+                if (isRunning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary
+                    )
+                } else {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                Text("Run All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 

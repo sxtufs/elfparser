@@ -3,6 +3,8 @@ package io.elftrace.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -139,7 +141,39 @@ fun EmulationPanel(
                     report = rep
                 }
             }
+            // One primary action, full width, above the narrower variant: the
+            // plain call is what almost every run is, and Cancel sits under it
+            // as text so the primary never competes with a border.
+            Button(
+                onClick = { start(false) },
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.bg,
+                    disabledContainerColor = colors.border,
+                    disabledContentColor = colors.textSecondary
+                )
+            ) {
+                if (running) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.bg
+                    )
+                } else {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (running) "Running…" else "Run",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
             if (constructorName != null) {
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { start(true) },
                     enabled = !running,
@@ -148,29 +182,15 @@ fun EmulationPanel(
                 ) {
                     Text("Run with object", color = colors.primary, fontSize = 12.sp)
                 }
-                Spacer(Modifier.height(8.dp))
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (running) {
-                    Text("Running…", color = colors.textSecondary, fontSize = 12.sp)
-                    Spacer(Modifier.width(12.dp))
-                }
-                if (onClose != null) {
-                    TextButton(onClick = onClose, enabled = !running) {
-                        Text("Cancel", color = colors.textSecondary)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-                Button(
-                    onClick = { start(false) },
+            if (onClose != null) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = onClose,
                     enabled = !running,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Run", color = colors.bg, fontWeight = FontWeight.Bold)
+                    Text("Cancel", color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
         } else {

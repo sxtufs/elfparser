@@ -1,24 +1,42 @@
 package io.elftrace.app.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -46,7 +64,7 @@ fun Eyebrow(
     )
 }
 
-/** Mutually exclusive filters (All / Functions / JNI). */
+/** A mutually exclusive filter chip: All / Functions / JNI, Referenced / Unreferenced. */
 @Composable
 fun ChoiceChip(
     label: String,
@@ -196,4 +214,109 @@ fun DialogFooter(
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
+}
+
+/**
+ * A row in a long list: no border, no card, one 44 dp line of content on the
+ * page background. Selection is a tinted fill plus a 3 dp leading accent bar,
+ * so the eye lands on the row without a second outline competing with the
+ * payload text that has to stay readable.
+ */
+@Composable
+fun FlatRow(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+    selected: Boolean = false,
+    content: @Composable RowScope.() -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = onClickLabel,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .heightIn(min = 44.dp)
+            .padding(start = 9.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (selected) {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .background(colors.primary, RoundedCornerShape(2.dp))
+            )
+            Spacer(Modifier.width(9.dp))
+        }
+        content()
+    }
+}
+
+/** One action inside an [OverflowMenu]. */
+data class OverflowAction(
+    val label: String,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit
+)
+
+/**
+ * The ⋮ button and its menu: actions that are not worth a permanent button.
+ * The menu closes itself after an action, so a caller never has to track an
+ * expanded flag of its own.
+ */
+@Composable
+fun OverflowMenu(
+    actions: List<OverflowAction>,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "More actions"
+) {
+    val colors = LocalELFTraceColors.current
+    var open by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = contentDescription,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = colors.card,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.widthIn(min = 184.dp)
+        ) {
+            actions.forEach { action ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            action.label,
+                            color = if (action.enabled) colors.textPrimary else colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    enabled = action.enabled,
+                    onClick = {
+                        open = false
+                        action.onClick()
+                    }
+                )
+            }
+        }
+    }
 }
