@@ -563,6 +563,423 @@ fn first_certificate(value: &[u8]) -> Option<&[u8]> {
     (!certificate.is_empty()).then_some(certificate)
 }
 
+/// One DER element: its tag, its whole encoding and its content bytes.
+fn der_at(bytes: &[u8], at: usize) -> Option<(u8, &[u8], &[u8], usize)> {
+    let tag = *bytes.get(at)?;
+    if tag & 0x1f == 0x1f {
+        return None;
+    }
+    let first = *bytes.get(at + 1)? as usize;
+    let (len, start) = if first < 0x80 {
+        (first, at + 2)
+    } else {
+        let count = first & 0x7f;
+        if count == 0 || count > 4 {
+            return None;
+        }
+        let mut len = 0usize;
+        for index in 0..count {
+            len = (len << 8) | *bytes.get(at + 2 + index)? as usize;
+        }
+        (len, at + 2 + count)
+    };
+    let end = start.checked_add(len)?;
+    Some((tag, bytes.get(at..end)?, bytes.get(start..end)?, end))
+}
+
+/// Re-encode one DER element around `content` (the authenticated attributes
+/// are stored with an implicit `[0]` tag but signed with the `SET OF` tag).
+fn der_wrap(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    let len = content.len();
+    if len < 0x80 {
+        out.push(len as u8);
+    } else if len <= 0xff {
+        out.extend_from_slice(&[0x81, len as u8]);
+    } else {
+        out.extend_from_slice(&[0x82, (len >> 8) as u8, len as u8]);
+    }
+    out.extend_from_slice(content);
+    out
+}
+
+/// Standard base64, padding and line breaks tolerated.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut value = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        } as u32;
+        value = (value << 6) | digit;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((value >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn digest_with(algorithm: &str, data: &[u8]) -> Option<Vec<u8>> {
+    use sha2::Digest;
+    match algorithm {
+        "SHA-256" => Some(sha2::Sha256::digest(data).to_vec()),
+        "SHA-512" => Some(sha2::Sha512::digest(data).to_vec()),
+        _ => None,
+    }
+}
+
+/// `manifest`-style sections: the main attributes first, then one section per
+/// signed entry. Lines starting with a single space continue the previous one.
+fn manifest_sections(bytes: &[u8]) -> Vec<Vec<(String, String)>> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut joined: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix(' ') {
+            if let Some(last) = joined.last_mut() {
+                last.push_str(rest);
+                continue;
+            }
+        }
+        joined.push(line.to_string());
+    }
+    let mut sections: Vec<Vec<(String, String)>> = vec![Vec::new()];
+    for line in joined {
+        if line.trim().is_empty() {
+            if sections.last().is_some_and(|section| !section.is_empty()) {
+                sections.push(Vec::new());
+            }
+            continue;
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            if let Some(section) = sections.last_mut() {
+                section.push((key.trim().to_string(), value.trim().to_string()));
+            }
+        }
+    }
+    sections.retain(|section| !section.is_empty());
+    sections
+}
+
+fn section_value<'a>(section: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    section
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.as_str())
+}
+
+/// The digest a MANIFEST.MF entry section carries, as `(algorithm, value)`.
+fn section_digest(section: &[(String, String)]) -> Option<(&'static str, &str)> {
+    for algorithm in ["SHA-256", "SHA-512"] {
+        let key = format!("{algorithm}-Digest");
+        if let Some(value) = section_value(section, &key) {
+            return Some((algorithm, value));
+        }
+    }
+    None
+}
+
+/// The `subjectPublicKeyInfo` of a DER certificate, as it appears in the cert.
+fn public_key_from_certificate(certificate: &[u8]) -> Option<&[u8]> {
+    let (tag, _, body, _) = der_at(certificate, 0)?;
+    if tag != 0x30 {
+        return None;
+    }
+    let (tag, _, tbs, _) = der_at(body, 0)?;
+    if tag != 0x30 {
+        return None;
+    }
+    let (first, _, _, after_first) = der_at(tbs, 0)?;
+    let mut at = if first == 0xa0 { after_first } else { 0 };
+    // serial, signature algorithm, issuer, validity, subject, then the key.
+    let mut seen = 0;
+    while let Some((_, encoded, _, next)) = der_at(tbs, at) {
+        at = next;
+        seen += 1;
+        if seen == 6 {
+            return Some(encoded);
+        }
+    }
+    None
+}
+
+/// Map a signature-algorithm OID to the verifier ids `verify_signature` uses.
+fn signature_algorithm(oid: &[u8]) -> Option<u32> {
+    match oid {
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b] => Some(0x0103),
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d] => Some(0x0104),
+        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02] => Some(0x0201),
+        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04] => Some(0x0202),
+        _ => None,
+    }
+}
+
+fn message_digest_attribute(attributes: &[u8]) -> Option<&[u8]> {
+    const MESSAGE_DIGEST: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
+    let mut at = 0;
+    while let Some((tag, _, attribute, next)) = der_at(attributes, at) {
+        at = next;
+        if tag != 0x30 {
+            continue;
+        }
+        let (oid_tag, _, oid, after_oid) = der_at(attribute, 0)?;
+        if oid_tag != 0x06 || oid != MESSAGE_DIGEST {
+            continue;
+        }
+        let (_, _, values, _) = der_at(attribute, after_oid)?;
+        let (_, _, value, _) = der_at(values, 0)?;
+        return Some(value);
+    }
+    None
+}
+
+/// Verify a PKCS#7 SignedData blob over `message`, returning the signer
+/// certificate's DER on success.
+fn verify_pkcs7<'a>(der: &'a [u8], message: &[u8]) -> Result<&'a [u8], String> {
+    let (tag, _, body, _) =
+        der_at(der, 0).ok_or_else(|| "signature block is not DER".to_string())?;
+    if tag != 0x30 {
+        return Err("signature block is not a SignedData sequence".to_string());
+    }
+    // The block is a ContentInfo { OID, [0] SignedData }; a bare SignedData
+    // starts with an INTEGER and is used as is.
+    let mut signed_data = body;
+    if let Some((0x06, _, _, after_oid)) = der_at(body, 0) {
+        if let Some((0xa0, _, inner, _)) = der_at(body, after_oid) {
+            if let Some((0x30, _, content, _)) = der_at(inner, 0) {
+                signed_data = content;
+            }
+        }
+    }
+    let mut at = 0;
+    let mut sets: Vec<&[u8]> = Vec::new();
+    let mut certificates: Option<&[u8]> = None;
+    while let Some((tag, _, content, next)) = der_at(signed_data, at) {
+        at = next;
+        match tag {
+            0xa0 => certificates = Some(content),
+            0x31 => sets.push(content),
+            _ => {}
+        }
+    }
+    if sets.len() < 2 {
+        return Err("SignedData has no signer infos".to_string());
+    }
+    let signer_infos = sets[sets.len() - 1];
+    let certificates = certificates.ok_or_else(|| "SignedData has no certificates".to_string())?;
+    let (_, certificate, _, _) =
+        der_at(certificates, 0).ok_or_else(|| "SignedData certificate set is empty".to_string())?;
+    let public_key = public_key_from_certificate(certificate)
+        .ok_or_else(|| "signer certificate has no public key".to_string())?;
+
+    let (_, _, signer, _) =
+        der_at(signer_infos, 0).ok_or_else(|| "signer info is truncated".to_string())?;
+    let mut elements: Vec<(u8, &[u8])> = Vec::new();
+    let mut at = 0;
+    while at < signer.len() {
+        let Some((tag, _, content, next)) = der_at(signer, at) else {
+            break;
+        };
+        at = next;
+        elements.push((tag, content));
+    }
+    if elements.len() < 5 {
+        return Err("signer info is truncated".to_string());
+    }
+    let (_, digest_algorithm) = elements[2];
+    let (digest_oid_tag, _, digest_oid, _) = der_at(digest_algorithm, 0)
+        .ok_or_else(|| "signer info has no digest algorithm".to_string())?;
+    if digest_oid_tag != 0x06 {
+        return Err("signer info has no digest algorithm".to_string());
+    }
+    let digest_algorithm = match digest_oid {
+        [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01] => "SHA-256",
+        [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03] => "SHA-512",
+        _ => return Err("signer info uses a digest this build does not know".to_string()),
+    };
+    let mut index = 3;
+    let mut authenticated = None;
+    if elements[index].0 == 0xa0 {
+        authenticated = Some(elements[index].1);
+        index += 1;
+    }
+    if elements.len() < index + 2 {
+        return Err("signer info has no signature".to_string());
+    }
+    let (_, algorithm) = elements[index];
+    let (signature_tag, signature) = elements[index + 1];
+    if signature_tag != 0x04 {
+        return Err("signer info has no signature".to_string());
+    }
+    let (oid_tag, _, oid, _) =
+        der_at(algorithm, 0).ok_or_else(|| "signer info has no signature algorithm".to_string())?;
+    if oid_tag != 0x06 {
+        return Err("signer info has no signature algorithm".to_string());
+    }
+    let algorithm = signature_algorithm(oid)
+        .ok_or_else(|| "signature algorithm is not one this build verifies".to_string())?;
+
+    let signed_bytes = match authenticated {
+        Some(attributes) => {
+            let recorded = message_digest_attribute(attributes)
+                .ok_or_else(|| "authenticated attributes have no message digest".to_string())?;
+            let expected = digest_with(digest_algorithm, message)
+                .ok_or_else(|| "message digest algorithm is unknown".to_string())?;
+            if expected != recorded {
+                return Err("the signature does not cover this .SF file".to_string());
+            }
+            der_wrap(0x31, attributes)
+        }
+        None => message.to_vec(),
+    };
+    verify_signature(public_key, algorithm, &signed_bytes, signature)?;
+    Ok(certificate)
+}
+
+/// Verify a JAR (v1) signature: every entry against MANIFEST.MF, that manifest
+/// against the .SF file, and the .SF against the PKCS#7 block. Returns the
+/// verdict, the reason and the signer certificate.
+fn verify_v1(bytes: &[u8], package: &Package) -> (Option<bool>, Option<String>, Option<Vec<u8>>) {
+    let find = |suffix: &str| -> Option<&Entry> {
+        package.entries.iter().find(|entry| {
+            let name = entry.name.to_ascii_uppercase();
+            name.starts_with("META-INF/")
+                && name.ends_with(suffix)
+                && !name["META-INF/".len()..].contains('/')
+        })
+    };
+    let (Some(manifest), Some(sf), Some(block)) = (
+        find("MANIFEST.MF"),
+        find(".SF"),
+        find(".RSA")
+            .or_else(|| find(".EC"))
+            .or_else(|| find(".DSA")),
+    ) else {
+        return (
+            Some(false),
+            Some(
+                "a JAR signature needs MANIFEST.MF, an .SF file and a signature block".to_string(),
+            ),
+            None,
+        );
+    };
+    let unreadable = |entry: &Entry| {
+        (
+            Some(false),
+            Some(format!("'{}' cannot be read", entry.name)),
+            None,
+        )
+    };
+    let manifest_bytes = match extract(bytes, manifest) {
+        Ok(data) => data,
+        Err(_) => return unreadable(manifest),
+    };
+    let sections = manifest_sections(&manifest_bytes);
+    let mut named: Vec<&str> = Vec::new();
+    for section in sections.iter().skip(1) {
+        let Some(name) = section_value(section, "Name") else {
+            continue;
+        };
+        let Some((algorithm, recorded)) = section_digest(section) else {
+            return (
+                Some(false),
+                Some(format!("'{name}' has no supported digest in MANIFEST.MF")),
+                None,
+            );
+        };
+        let Some(entry) = package.entries.iter().find(|entry| entry.name == name) else {
+            return (
+                Some(false),
+                Some(format!(
+                    "MANIFEST.MF names '{name}', which is not in the package"
+                )),
+                None,
+            );
+        };
+        let Ok(data) = extract(bytes, entry) else {
+            return unreadable(entry);
+        };
+        let Some(recorded) = base64_decode(recorded) else {
+            return (
+                Some(false),
+                Some(format!("'{name}' has an unreadable digest in MANIFEST.MF")),
+                None,
+            );
+        };
+        if digest_with(algorithm, &data).as_deref() != Some(recorded.as_slice()) {
+            return (
+                Some(false),
+                Some(format!("'{name}' does not match its MANIFEST.MF digest")),
+                None,
+            );
+        }
+        named.push(name);
+    }
+    for entry in &package.entries {
+        if entry.name.starts_with("META-INF/") || entry.name.ends_with('/') {
+            continue;
+        }
+        if !named.contains(&entry.name.as_str()) {
+            return (
+                Some(false),
+                Some(format!("'{}' is not covered by MANIFEST.MF", entry.name)),
+                None,
+            );
+        }
+    }
+
+    let sf_bytes = match extract(bytes, sf) {
+        Ok(data) => data,
+        Err(_) => return unreadable(sf),
+    };
+    let sf_sections = manifest_sections(&sf_bytes);
+    let Some(main) = sf_sections.first() else {
+        return (Some(false), Some("the .SF file is empty".to_string()), None);
+    };
+    let whole = ["SHA-256", "SHA-512"].into_iter().find_map(|algorithm| {
+        section_value(main, &format!("{algorithm}-Digest-Manifest")).map(|value| (algorithm, value))
+    });
+    let Some((algorithm, recorded)) = whole else {
+        return (
+            Some(false),
+            Some("the .SF file does not cover MANIFEST.MF".to_string()),
+            None,
+        );
+    };
+    let Some(recorded) = base64_decode(recorded) else {
+        return (
+            Some(false),
+            Some("the .SF manifest digest is unreadable".to_string()),
+            None,
+        );
+    };
+    if digest_with(algorithm, &manifest_bytes).as_deref() != Some(recorded.as_slice()) {
+        return (
+            Some(false),
+            Some("MANIFEST.MF does not match the .SF signature file".to_string()),
+            None,
+        );
+    }
+
+    let block_bytes = match extract(bytes, block) {
+        Ok(data) => data,
+        Err(_) => return unreadable(block),
+    };
+    match verify_pkcs7(&block_bytes, &sf_bytes) {
+        Ok(certificate) => (Some(true), None, Some(certificate.to_vec())),
+        Err(error) => (Some(false), Some(error), None),
+    }
+}
+
 /// Read the signing schemes and the signer certificate digest. Never fails:
 /// an unsigned or malformed block is reported in the struct.
 pub fn signing(bytes: &[u8], package: &Package) -> Signing {
@@ -574,6 +991,7 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
     });
 
     let mut certificate: Option<&[u8]> = None;
+    let mut v1_certificate: Option<Vec<u8>> = None;
     // v3 is checked in preference to v2: it is the scheme newer devices enforce.
     let mut v2_check: Option<(usize, usize, usize, &[u8])> = None;
     let mut v3_check: Option<(usize, usize, usize, &[u8])> = None;
@@ -648,17 +1066,27 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
             signing.verification_error = error;
         }
         None if has_v1 => {
-            signing.verdict = "v1-only".to_string();
-            signing.verification_error =
-                Some("JAR (v1) signatures are not verified by this build".to_string());
+            let (verified, error, der) = verify_v1(bytes, package);
+            signing.verified = verified.unwrap_or(false);
+            signing.verdict = if signing.verified {
+                "verified"
+            } else {
+                "v1-unverified"
+            }
+            .to_string();
+            signing.verification_error = error;
+            v1_certificate = der;
         }
         None => signing.verdict = "unsigned".to_string(),
     }
-    signing.signer_sha256 = certificate.map(|der| {
+    if certificate.is_none() {
+        certificate = v1_certificate.as_deref();
+    }
+    if let Some(der) = certificate {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(der);
-        digest.iter().map(|b| format!("{b:02x}")).collect()
-    });
+        signing.signer_sha256 = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+    }
     signing
 }
 

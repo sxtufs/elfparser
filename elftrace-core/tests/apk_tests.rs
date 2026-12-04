@@ -424,3 +424,219 @@ fn a_bundle_that_is_not_hbc_reports_why() {
     assert!(summary.hermes[0].summary.is_none());
     assert!(summary.hermes[0].error.is_some());
 }
+
+mod v1_jar {
+    use super::{test_key, ZipBuilder};
+    use elftrace::apk;
+    use rsa::pkcs8::EncodePublicKey;
+    use rsa::signature::{SignatureEncoding, Signer};
+    use sha2::Digest;
+
+    const OID_SIGNED_DATA: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+    const OID_DATA: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
+    const OID_SHA256: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+    const OID_SHA256_WITH_RSA: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+
+    fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        let len = content.len();
+        if len < 0x80 {
+            out.push(len as u8);
+        } else if len <= 0xff {
+            out.extend_from_slice(&[0x81, len as u8]);
+        } else {
+            out.extend_from_slice(&[0x82, (len >> 8) as u8, len as u8]);
+        }
+        out.extend_from_slice(content);
+        out
+    }
+
+    fn seq(items: &[&[u8]]) -> Vec<u8> {
+        der(0x30, &items.concat())
+    }
+
+    fn algorithm(oid: &[u8]) -> Vec<u8> {
+        seq(&[&der(0x06, oid), &der(0x05, &[])])
+    }
+
+    fn base64(data: &[u8]) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let triple = [
+                chunk[0],
+                *chunk.get(1).unwrap_or(&0),
+                *chunk.get(2).unwrap_or(&0),
+            ];
+            let value = ((triple[0] as u32) << 16) | ((triple[1] as u32) << 8) | triple[2] as u32;
+            for index in 0..4 {
+                if index <= chunk.len() {
+                    out.push(ALPHABET[((value >> (18 - 6 * index)) & 0x3f) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    fn sha256_base64(data: &[u8]) -> String {
+        base64(&sha2::Sha256::digest(data))
+    }
+
+    /// A certificate shaped like an X.509 one: the verifier only walks to the
+    /// subjectPublicKeyInfo, so the signature and validity are not meaningful.
+    fn certificate(spki: &[u8]) -> Vec<u8> {
+        let name = der(
+            0x30,
+            &der(
+                0x31,
+                &seq(&[
+                    &der(0x06, &[0x55, 0x04, 0x03]),
+                    &der(0x13, b"ELFTrace test"),
+                ]),
+            ),
+        );
+        let signature_algorithm = algorithm(&OID_SHA256_WITH_RSA);
+        let validity = seq(&[&der(0x17, b"250101000000Z"), &der(0x17, b"350101000000Z")]);
+        let tbs = seq(&[
+            &der(0xa0, &der(0x02, &[0x02])),
+            &der(0x02, &[0x01]),
+            &signature_algorithm,
+            &name,
+            &validity,
+            &name,
+            spki,
+        ]);
+        let signature = der(0x03, &[0x00]);
+        seq(&[&tbs, &signature_algorithm, &signature])
+    }
+
+    fn signed_data(key: &rsa::RsaPrivateKey, cert: &[u8], message: &[u8]) -> Vec<u8> {
+        let signing_key = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(key.clone());
+        let signature = signing_key.sign(message).to_vec();
+        let signer_info = seq(&[
+            &der(0x02, &[0x01]),
+            &der(0x30, &[]),
+            &algorithm(&OID_SHA256),
+            &algorithm(&OID_SHA256_WITH_RSA),
+            &der(0x04, &signature),
+        ]);
+        let content = seq(&[&der(0x06, &OID_DATA), &der(0xa0, &der(0x04, message))]);
+        let body = seq(&[
+            &der(0x02, &[0x01]),
+            &der(0x31, &algorithm(&OID_SHA256)),
+            &content,
+            &der(0xa0, cert),
+            &der(0x31, &signer_info),
+        ]);
+        seq(&[&der(0x06, &OID_SIGNED_DATA), &der(0xa0, &body)])
+    }
+
+    fn manifest(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = b"Manifest-Version: 1.0\r\nCreated-By: ELFTrace\r\n\r\n".to_vec();
+        for (name, data) in entries {
+            out.extend_from_slice(
+                format!(
+                    "Name: {name}\r\nSHA-256-Digest: {}\r\n\r\n",
+                    sha256_base64(data)
+                )
+                .as_bytes(),
+            );
+        }
+        out
+    }
+
+    fn signature_file(manifest: &[u8]) -> Vec<u8> {
+        format!(
+            "Signature-Version: 1.0\r\nSHA-256-Digest-Manifest: {}\r\n\r\n",
+            sha256_base64(manifest)
+        )
+        .into_bytes()
+    }
+
+    fn jar_signed_apk(manifest: &[u8]) -> Vec<u8> {
+        let sf = signature_file(manifest);
+        let key = test_key();
+        let spki = key.to_public_key().to_public_key_der().expect("SPKI DER");
+        let cert = certificate(spki.as_bytes());
+        let block = signed_data(key, &cert, &sf);
+        let mut zip = ZipBuilder::new();
+        zip.add("AndroidManifest.xml", b"manifest bytes", true);
+        zip.add("classes.dex", b"dex bytes", true);
+        zip.add("META-INF/MANIFEST.MF", manifest, true);
+        zip.add("META-INF/CERT.SF", &sf, false);
+        zip.add("META-INF/CERT.RSA", &block, false);
+        zip.finish()
+    }
+
+    #[test]
+    fn a_v1_only_apk_is_verified() {
+        let manifest = manifest(&[
+            ("AndroidManifest.xml", b"manifest bytes"),
+            ("classes.dex", b"dex bytes"),
+        ]);
+        let bytes = jar_signed_apk(&manifest);
+        let package = apk::open("signed.apk", &bytes).expect("zip parses");
+        let signing = apk::signing(&bytes, &package);
+        assert_eq!(signing.schemes, vec!["v1"]);
+        assert_eq!(
+            signing.verdict, "verified",
+            "{:?}",
+            signing.verification_error
+        );
+        assert!(signing.verified);
+        assert!(signing.signer_sha256.is_some());
+    }
+
+    #[test]
+    fn a_v1_apk_with_a_tampered_entry_is_not_verified() {
+        let manifest = manifest(&[
+            ("AndroidManifest.xml", b"manifest bytes"),
+            ("classes.dex", b"dex bytes"),
+        ]);
+        let mut zip = ZipBuilder::new();
+        zip.add("AndroidManifest.xml", b"manifest bytes", true);
+        zip.add("classes.dex", b"patched dex!", true);
+        zip.add("META-INF/MANIFEST.MF", &manifest, true);
+        let sf = signature_file(&manifest);
+        let key = test_key();
+        let spki = key.to_public_key().to_public_key_der().expect("SPKI DER");
+        let cert = certificate(spki.as_bytes());
+        zip.add("META-INF/CERT.SF", &sf, false);
+        zip.add("META-INF/CERT.RSA", &signed_data(key, &cert, &sf), false);
+        let bytes = zip.finish();
+        let package = apk::open("tampered.apk", &bytes).expect("zip parses");
+        let signing = apk::signing(&bytes, &package);
+        assert_eq!(signing.verdict, "v1-unverified");
+        assert!(!signing.verified);
+        let error = signing.verification_error.clone().expect("a reason");
+        assert!(error.contains("classes.dex"), "{error}");
+    }
+
+    #[test]
+    fn a_v1_apk_with_an_altered_sf_signature_is_not_verified() {
+        let manifest = manifest(&[
+            ("AndroidManifest.xml", b"manifest bytes"),
+            ("classes.dex", b"dex bytes"),
+        ]);
+        let sf = signature_file(&manifest);
+        let key = test_key();
+        let spki = key.to_public_key().to_public_key_der().expect("SPKI DER");
+        let cert = certificate(spki.as_bytes());
+        let mut block = signed_data(key, &cert, &sf);
+        let last = block.len() - 20;
+        block[last] ^= 0x40;
+        let mut zip = ZipBuilder::new();
+        zip.add("AndroidManifest.xml", b"manifest bytes", true);
+        zip.add("classes.dex", b"dex bytes", true);
+        zip.add("META-INF/MANIFEST.MF", &manifest, true);
+        zip.add("META-INF/CERT.SF", &sf, false);
+        zip.add("META-INF/CERT.RSA", &block, false);
+        let bytes = zip.finish();
+        let package = apk::open("bad.apk", &bytes).expect("zip parses");
+        let signing = apk::signing(&bytes, &package);
+        assert_eq!(signing.verdict, "v1-unverified");
+        assert!(signing.verification_error.is_some());
+    }
+}
