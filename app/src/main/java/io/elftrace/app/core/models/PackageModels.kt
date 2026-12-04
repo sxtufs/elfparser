@@ -19,7 +19,28 @@ data class PackageLibrary(
 data class PackageSigning(
     val schemes: List<String> = emptyList(),
     val signer_sha256: String? = null,
+    val verified: Boolean = false,
+    val verdict: String? = null,
+    val verification_error: String? = null,
     val error: String? = null
+)
+
+/** One Hermes bundle inside the package, with its HBC header counts. */
+data class PackageHermes(
+    val name: String = "",
+    val size: Long = 0,
+    val summary: PackageHermesSummary? = null,
+    val error: String? = null
+)
+
+data class PackageHermesSummary(
+    val version: Long = 0,
+    val functions: Long = 0,
+    val strings: Long = 0,
+    val unrecognized_functions: Long = 0,
+    val roundtrip_identical: Boolean = false,
+    val differing_bytes: Long? = null,
+    val emit_error: String? = null
 )
 
 data class PackageManifest(
@@ -55,6 +76,7 @@ data class PackageSummary(
     val abis: List<String> = emptyList(),
     val dex_files: List<String> = emptyList(),
     val dex: List<PackageDexInfo> = emptyList(),
+    val hermes: List<PackageHermes> = emptyList(),
     val libraries: List<PackageLibrary> = emptyList(),
     val signing: PackageSigning = PackageSigning(),
     val manifest: PackageManifest? = null,

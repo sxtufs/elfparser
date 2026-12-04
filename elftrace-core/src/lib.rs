@@ -1,4 +1,7 @@
 #![allow(clippy::missing_safety_doc)]
+// The tools/list schema is one json! literal, which needs more macro recursion
+// than the default 128 once every tool is declared.
+#![recursion_limit = "256"]
 pub mod apk;
 pub mod axml;
 pub mod decompiler;
@@ -8,6 +11,7 @@ pub mod discovery;
 pub mod elf_parser;
 pub mod emulator;
 pub mod ghidra;
+pub mod hermes;
 pub mod il2cpp;
 pub mod jni_bridge;
 pub mod jni_resolver;

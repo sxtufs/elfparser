@@ -60,11 +60,14 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `identify_functions` | `path`?, `signatures`, `apply`?, `limit`? | Matches a signature file against the `sub_*` functions of a stripped target: `considered`, `matched`, `renamed`, `matches:[{address, from, to}]`. With `apply`, the names go into the symbol table |
 | `apk_list` | `path`, `kind`? | Members of an APK/XAPK/zip: native libraries under `lib/<abi>/`, `classes*.dex`, the ABI folders found (`arm64-v8a` first) |
 | `apk_extract` | `path`, `entry` or `abi`, `out`? | Writes one member out (a `.so` by exact name, by ABI, or the best native library; or a `classes.dex`) and returns where it landed |
-| `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags, native libraries per ABI, `classes*.dex` with class/method/string counts, signing schemes (`v1`/`v2`/`v3`) and the signer certificate SHA-256 |
+| `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags, native libraries per ABI, `classes*.dex` with class/method/string counts, signing schemes (`v1`/`v2`/`v3`), the signer certificate SHA-256, and whether the v2 signature still matches the file contents (`verified`, `verdict` = `verified`/`modified`/`bad-signature`/`unsupported`, `verification_error`) |
 | `dex_info` | `path` | A `.dex` file: version, class/method/string counts, and whether droidsaw re-emits it byte-identically under preservation mode (`roundtrip_identical`, `differing_bytes`, `emit_error`) |
 | `dex_classes` | `path`, `filter`?, `limit`? | Classes declared in a `.dex`: descriptor, source file, method count; `filter` is a case-insensitive descriptor substring |
 | `dex_methods` | `path`, `class` | Methods declared by one class: name, return type, parameters, access flags, whether it has code |
 | `dex_decompile` | `path`, `class` | Java/Kotlin source for one class (droidsaw picks the language from the class shape); truncated at 200 KB. Costs ~20 ms per class |
+| `hermes_info` | `path` | A Hermes bytecode bundle (`.hbc`, `index.android.bundle`): version, function/string counts, unrecognised functions, and whether the bundle re-emits byte-identically (`roundtrip_identical`, `differing_bytes`, `emit_error`) |
+| `hermes_functions` | `path`, `filter`?, `limit`? | Functions in a Hermes bundle: index, name, bytecode offset, size; `filter` is a case-insensitive name substring |
+| `hermes_disassemble` | `path`, `function` | Opcode listing for one function by index, with the resolved string/identifier operands; `truncated` when the listing was cut |
 
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their

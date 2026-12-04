@@ -35,6 +35,8 @@ pub struct Package {
     pub dex_files: usize,
     /// ABI folders present, most specific first (`arm64-v8a`, `armeabi-v7a`, ...).
     pub abis: Vec<String>,
+    /// Hermes bundles, identified by entry name only; no header is read here.
+    pub hermes_files: usize,
 }
 
 fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -65,6 +67,8 @@ fn kind_of(name: &str) -> &'static str {
         "native"
     } else if lower.starts_with("classes") && lower.ends_with(".dex") {
         "dex"
+    } else if lower.ends_with(".hbc") || lower.ends_with("index.android.bundle") {
+        "hermes"
     } else {
         "other"
     }
@@ -137,6 +141,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
     }
     let libraries = entries.iter().filter(|e| e.kind == "native").count();
     let dex_files = entries.iter().filter(|e| e.kind == "dex").count();
+    let hermes_files = entries.iter().filter(|e| e.kind == "hermes").count();
     let mut abis: Vec<String> = entries
         .iter()
         .filter(|e| e.kind == "native")
@@ -152,6 +157,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
         libraries,
         dex_files,
         abis,
+        hermes_files,
     })
 }
 
@@ -279,6 +285,12 @@ pub struct Signing {
     pub schemes: Vec<String>,
     /// Lowercase hex SHA-256 over the first signer certificate's DER encoding.
     pub signer_sha256: Option<String>,
+    /// True only when the content digests match the file's bytes *and* the
+    /// signature over the signed data verifies with the embedded public key.
+    pub verified: bool,
+    /// `verified`, `modified`, `bad-signature`, `unsupported` or `unsigned`.
+    pub verdict: String,
+    pub verification_error: Option<String>,
     pub error: Option<String>,
 }
 
@@ -296,7 +308,9 @@ fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
 
 /// The pairs region of the APK Signing Block, which sits immediately before
 /// the central directory and ends with its size and magic.
-fn signing_block(bytes: &[u8]) -> Option<&[u8]> {
+/// The signing block's pairs region and the offset where the block starts
+/// (which the content digest uses in place of the central-directory offset).
+fn signing_block_at(bytes: &[u8]) -> Option<(usize, &[u8])> {
     let end = eocd(bytes)?;
     let cd = read_u32(bytes, end + 16)? as usize;
     let magic_at = cd.checked_sub(16)?;
@@ -309,7 +323,7 @@ fn signing_block(bytes: &[u8]) -> Option<&[u8]> {
     if declared != size {
         return None;
     }
-    bytes.get(start + 8..cd - 24)
+    Some((start, bytes.get(start + 8..cd - 24)?))
 }
 
 /// A length-prefixed byte range: `(content, offset after it)`.
@@ -318,6 +332,223 @@ fn lp(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let start = at + 4;
     let end = start.checked_add(len)?;
     Some((bytes.get(start..end)?, end))
+}
+
+/// One signer of a v2/v3 scheme block.
+struct Signer<'a> {
+    signed_data: &'a [u8],
+    signatures: &'a [u8],
+    public_key: &'a [u8],
+}
+
+fn first_signer(value: &[u8]) -> Option<Signer<'_>> {
+    let (signers, _) = lp(value, 0)?;
+    let (signer, _) = lp(signers, 0)?;
+    let (signed_data, rest) = lp(signer, 0)?;
+    let (signatures, after) = lp(signer, rest)?;
+    let (public_key, _) = lp(signer, after)?;
+    Some(Signer {
+        signed_data,
+        signatures,
+        public_key,
+    })
+}
+
+/// Every `(algorithm, digest)` pair in the signed data's digest sequence.
+/// The sequence is itself length-prefixed, and so is every record in it.
+fn digests(signed_data: &[u8]) -> Option<Vec<(u32, &[u8])>> {
+    let (sequence, _) = lp(signed_data, 0)?;
+    let mut out = Vec::new();
+    let mut offset = 0;
+    while offset < sequence.len() {
+        let (record, next) = lp(sequence, offset)?;
+        offset = next;
+        let algorithm = read_u32(record, 0)?;
+        let (digest, _) = lp(record, 4)?;
+        out.push((algorithm, digest));
+    }
+    Some(out)
+}
+
+const CHUNK: usize = 1024 * 1024;
+
+/// The APK Signature Scheme content digest over three sections (everything
+/// before the signing block, the central directory, the end-of-central-
+/// directory with its CD offset replaced by the block's start). Each section
+/// splits into 1 MiB chunks hashed as `0xa5 || len || chunk`; the answer is one
+/// hash over `0x5a || chunk count || all chunk digests`, in section order.
+fn content_digest<D: sha2::Digest>(sections: [&[u8]; 3]) -> Vec<u8> {
+    let mut chunk_digests = Vec::new();
+    let mut count = 0u32;
+    for section in sections {
+        for chunk in section.chunks(CHUNK) {
+            let mut per_chunk = D::new();
+            per_chunk.update([0xa5]);
+            per_chunk.update((chunk.len() as u32).to_le_bytes());
+            per_chunk.update(chunk);
+            chunk_digests.extend_from_slice(&per_chunk.finalize());
+            count += 1;
+        }
+    }
+    let mut digest = D::new();
+    digest.update([0x5a]);
+    digest.update(count.to_le_bytes());
+    digest.update(&chunk_digests);
+    digest.finalize().to_vec()
+}
+
+fn apk_content_digest(
+    algorithm: u32,
+    bytes: &[u8],
+    block_start: usize,
+    cd: usize,
+    eocd_at: usize,
+) -> Option<Vec<u8>> {
+    let comment =
+        u16::from_le_bytes(bytes.get(eocd_at + 20..eocd_at + 22)?.try_into().ok()?) as usize;
+    let eocd_end = (eocd_at + 22 + comment).min(bytes.len());
+    let mut tail = bytes.get(eocd_at..eocd_end)?.to_vec();
+    tail.get_mut(16..20)?
+        .copy_from_slice(&(block_start as u32).to_le_bytes());
+    let sections = [bytes.get(..block_start)?, bytes.get(cd..eocd_at)?, &tail];
+    Some(match algorithm {
+        0x0101 | 0x0103 | 0x0201 => content_digest::<sha2::Sha256>(sections),
+        0x0102 | 0x0104 | 0x0202 => content_digest::<sha2::Sha512>(sections),
+        _ => return None,
+    })
+}
+
+fn verify_signature(
+    public_key: &[u8],
+    algorithm: u32,
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), String> {
+    use sha2::Digest;
+    match algorithm {
+        0x0101..=0x0104 => {
+            use rsa::pkcs8::DecodePublicKey;
+            use rsa::signature::Verifier;
+            let key = rsa::RsaPublicKey::from_public_key_der(public_key)
+                .map_err(|error| error.to_string())?;
+            let ok = match algorithm {
+                0x0101 => rsa::pss::VerifyingKey::<sha2::Sha256>::new(key)
+                    .verify(
+                        message,
+                        &rsa::pss::Signature::try_from(signature)
+                            .map_err(|error| error.to_string())?,
+                    )
+                    .is_ok(),
+                0x0102 => rsa::pss::VerifyingKey::<sha2::Sha512>::new(key)
+                    .verify(
+                        message,
+                        &rsa::pss::Signature::try_from(signature)
+                            .map_err(|error| error.to_string())?,
+                    )
+                    .is_ok(),
+                0x0103 => key
+                    .verify(
+                        rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
+                        &sha2::Sha256::digest(message),
+                        signature,
+                    )
+                    .is_ok(),
+                _ => key
+                    .verify(
+                        rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
+                        &sha2::Sha512::digest(message),
+                        signature,
+                    )
+                    .is_ok(),
+            };
+            if ok {
+                Ok(())
+            } else {
+                Err("signature does not verify with the embedded key".to_string())
+            }
+        }
+        0x0201 | 0x0202 => {
+            use p256::ecdsa::signature::hazmat::PrehashVerifier;
+            use p256::ecdsa::signature::Verifier;
+            use p256::pkcs8::DecodePublicKey;
+            let key = p256::ecdsa::VerifyingKey::from_public_key_der(public_key)
+                .map_err(|error| error.to_string())?;
+            let signature: p256::ecdsa::Signature =
+                p256::ecdsa::Signature::from_der(signature).map_err(|error| error.to_string())?;
+            let outcome = if algorithm == 0x0201 {
+                key.verify(message, &signature)
+            } else {
+                let digest = sha2::Sha512::digest(message);
+                key.verify_prehash(&digest, &signature)
+            };
+            outcome.map_err(|_| "signature does not verify with the embedded key".to_string())
+        }
+        other => Err(format!("no verifier for algorithm 0x{other:04x}")),
+    }
+}
+
+/// `(verified, verdict, error)` for one v2/v3 signer block.
+fn verify_scheme(
+    bytes: &[u8],
+    block_start: usize,
+    cd: usize,
+    eocd_at: usize,
+    value: &[u8],
+) -> (Option<bool>, Option<String>) {
+    let Some(signer) = first_signer(value) else {
+        return (Some(false), Some("signer block is truncated".to_string()));
+    };
+    let Some(signed_digests) = digests(signer.signed_data) else {
+        return (
+            Some(false),
+            Some("signed data has no digest sequence".to_string()),
+        );
+    };
+    let sequence = signer.signatures;
+    let mut offset = 0;
+    let mut last_error = "no signature this build can verify".to_string();
+    while offset < sequence.len() {
+        let Some((record, next)) = lp(sequence, offset) else {
+            break;
+        };
+        offset = next;
+        let Some(algorithm) = read_u32(record, 0) else {
+            break;
+        };
+        let Some((signature, _)) = lp(record, 4) else {
+            break;
+        };
+        match verify_signature(signer.public_key, algorithm, signer.signed_data, signature) {
+            Ok(()) => {}
+            Err(error) => {
+                last_error = error;
+                continue;
+            }
+        }
+        let Some((_, recorded)) = signed_digests
+            .iter()
+            .find(|(recorded_algorithm, _)| *recorded_algorithm == algorithm)
+        else {
+            return (
+                Some(false),
+                Some("signed data has no digest for its algorithm".to_string()),
+            );
+        };
+        let Some(computed) = apk_content_digest(algorithm, bytes, block_start, cd, eocd_at) else {
+            return (
+                Some(false),
+                Some(format!("no digest for algorithm 0x{algorithm:04x}")),
+            );
+        };
+        if computed != *recorded {
+            return (
+                Some(false),
+                Some("content digest does not match the signed digest".to_string()),
+            );
+        }
+        return (Some(true), None);
+    }
+    (Some(false), Some(last_error))
 }
 
 /// Walk v2/v3 scheme block → signers → signer → signed data → certificates
@@ -343,7 +574,12 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
     });
 
     let mut certificate: Option<&[u8]> = None;
-    if let Some(pairs) = signing_block(bytes) {
+    // v3 is checked in preference to v2: it is the scheme newer devices enforce.
+    let mut v2_check: Option<(usize, usize, usize, &[u8])> = None;
+    let mut v3_check: Option<(usize, usize, usize, &[u8])> = None;
+    if let Some((block_start, pairs)) = signing_block_at(bytes) {
+        let eocd_at = eocd(bytes).unwrap_or(0);
+        let cd = read_u32(bytes, eocd_at + 16).unwrap_or(0) as usize;
         let mut offset = 0;
         while offset + 12 <= pairs.len() {
             let Some(len) = u64_at(pairs, offset) else {
@@ -375,10 +611,19 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
                 if certificate.is_none() {
                     certificate = first_certificate(value);
                 }
+                let slot = if id == SIG_V2 {
+                    &mut v2_check
+                } else {
+                    &mut v3_check
+                };
+                if slot.is_none() {
+                    *slot = Some((block_start, cd, eocd_at, value));
+                }
             }
             offset = end;
         }
     }
+    let check = v3_check.or(v2_check);
     if has_v1 {
         signing.schemes.push("v1".to_string());
     }
@@ -389,6 +634,25 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
             .any(|s| s == "v2" || s == "v3" || s == "v3.1")
     {
         signing.error = Some("signing block has no readable signer certificate".to_string());
+    }
+    match check {
+        Some((block_start, cd, eocd_at, value)) => {
+            let (verified, error) = verify_scheme(bytes, block_start, cd, eocd_at, value);
+            signing.verified = verified.unwrap_or(false);
+            signing.verdict = if signing.verified {
+                "verified"
+            } else {
+                "unverified"
+            }
+            .to_string();
+            signing.verification_error = error;
+        }
+        None if has_v1 => {
+            signing.verdict = "v1-only".to_string();
+            signing.verification_error =
+                Some("JAR (v1) signatures are not verified by this build".to_string());
+        }
+        None => signing.verdict = "unsigned".to_string(),
     }
     signing.signer_sha256 = certificate.map(|der| {
         use sha2::{Digest, Sha256};
@@ -413,9 +677,23 @@ pub struct Summary {
     pub dex: Vec<DexInfo>,
     pub libraries: Vec<NativeLibrary>,
     pub signing: Signing,
+    /// Hermes bundles in the package, with header counts and the round-trip
+    /// verdict so the package browser can tell read-only bundles from ones
+    /// ELFTrace could write back.
+    pub hermes: Vec<HermesBundle>,
     pub manifest: Option<crate::manifest::Manifest>,
     /// Why the manifest could not be read, when it could not.
     pub manifest_error: Option<String>,
+}
+
+/// One Hermes bundle inside the package. `summary` is absent when the entry
+/// could not be read or did not parse, and `error` says why.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HermesBundle {
+    pub name: String,
+    pub size: u64,
+    pub summary: Option<crate::hermes::HermesSummary>,
+    pub error: Option<String>,
 }
 
 /// Read the manifest facts out of an APK buffer.
@@ -467,6 +745,21 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         .collect();
     libraries.sort_by(|a, b| a.name.cmp(&b.name));
     let signing = signing(bytes, &package);
+    let mut hermes = Vec::new();
+    for entry in package.entries.iter().filter(|e| e.kind == "hermes") {
+        let mut bundle = HermesBundle {
+            name: entry.name.clone(),
+            size: entry.size,
+            summary: None,
+            error: None,
+        };
+        match extract(bytes, entry).and_then(|data| crate::hermes::summarize(&data)) {
+            Ok(summary) => bundle.summary = Some(summary),
+            Err(error) => bundle.error = Some(error),
+        }
+        hermes.push(bundle);
+    }
+    hermes.sort_by(|a, b| a.name.cmp(&b.name));
     let detail = manifest.as_ref();
     Ok(Summary {
         path: package.path.clone(),
@@ -480,6 +773,7 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         dex,
         libraries,
         signing,
+        hermes,
         manifest,
         manifest_error,
     })

@@ -76,9 +76,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * An APK read as a package: identity and signing, its `classes*.dex` files and
- * the native libraries inside. A DEX opens into a class browser, and a library
- * extracts into the ELF analyzer.
+ * An APK read as a package: identity and signing, its `classes*.dex` files,
+ * Hermes bundles and native libraries. A DEX opens into a class browser, and a
+ * library extracts into the ELF analyzer.
  */
 @Composable
 fun PackageScreen(viewModel: ELFTraceViewModel) {
@@ -303,6 +303,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
         }
     }
 
+    if (summary.hermes.isNotEmpty()) {
+        item(key = "hermes-title") { SectionHeading("Hermes bundles", "${summary.hermes.size} in this package") }
+        items(summary.hermes, key = { "hermes-${it.name}" }) { bundle -> HermesRow(bundle) }
+    }
+
     item(key = "libs-title") { SectionHeading("Native libraries", "${summary.libraries.size} across ${summary.abis.size} ABIs") }
     if (summary.libraries.isEmpty()) {
         item(key = "libs-empty") { StatusCard("This package ships no native libraries") }
@@ -374,7 +379,66 @@ private fun SigningCard(summary: PackageSummary) {
                     )
                 }
             }
+            if (schemes.isNotEmpty()) {
+                Text(
+                    when (summary.signing.verdict) {
+                        "verified" -> "Signature matches the file contents"
+                        "modified" -> "Signed, but the file changed after signing"
+                        "bad-signature" -> "Signature does not verify with the embedded key"
+                        "unsupported" -> "Signature algorithm this build cannot verify"
+                        else -> "Signature not checked"
+                    },
+                    fontSize = 12.sp,
+                    color = if (summary.signing.verified) colors.textSecondary else colors.annotation
+                )
+            }
+            if (!summary.signing.verified) {
+                summary.signing.verification_error?.let { Text(it, fontSize = 11.sp, color = colors.annotation) }
+            }
             summary.signing.error?.let { Text(it, fontSize = 11.sp, color = colors.annotation) }
+        }
+    }
+}
+
+@Composable
+private fun HermesRow(bundle: io.elftrace.app.core.models.PackageHermes) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(bundle.name, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary)
+                val summary = bundle.summary
+                Text(
+                    when {
+                        summary != null -> buildString {
+                            append(formatCount(summary.functions))
+                            append(" functions · ")
+                            append(formatCount(summary.strings))
+                            append(" strings · ")
+                            append(formatSize(bundle.size))
+                        }
+                        else -> formatSize(bundle.size)
+                    },
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+                (bundle.error ?: bundle.summary?.emit_error)?.let {
+                    Text(it, fontSize = 11.sp, color = colors.annotation)
+                }
+            }
+            bundle.summary?.let { summary ->
+                MetaChip("v${summary.version}")
+                Spacer(Modifier.width(8.dp))
+                MetaChip(if (summary.roundtrip_identical) "lossless emit verified" else "read-only, emit not lossless")
+            }
         }
     }
 }

@@ -110,6 +110,9 @@ fn tools_list_is_well_formed_and_read_only() {
     for expected in ["elf_info", "decompile", "disassemble", "run_plugin"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
+    for expected in ["hermes_info", "hermes_functions", "hermes_disassemble"] {
+        assert!(names.contains(&expected), "missing tool {expected}");
+    }
 }
 
 #[test]
@@ -337,7 +340,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        37
+        40
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -1075,4 +1078,53 @@ fn function_info_and_resolve_import_answer_questions_about_a_real_elf() {
         .as_str()
         .unwrap_or_default()
         .contains("relocation"));
+}
+
+#[test]
+fn hermes_tools_read_a_bundle_over_mcp() {
+    let mut host = Host::new();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample.hbc").to_string();
+
+    let (info, is_error) = call_tool(&mut host, "hermes_info", json!({"path": path}));
+    assert!(!is_error, "{info}");
+    let info: Value = serde_json::from_str(&info).expect("hermes_info JSON");
+    assert_eq!(info["version"], 84);
+    assert_eq!(info["functions"], 3);
+    assert_eq!(info["roundtrip_identical"], true);
+
+    let (functions, is_error) = call_tool(
+        &mut host,
+        "hermes_functions",
+        json!({"path": path, "filter": "greet"}),
+    );
+    assert!(!is_error, "{functions}");
+    let functions: Value = serde_json::from_str(&functions).expect("hermes_functions JSON");
+    let names: Vec<&str> = functions
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
+    assert_eq!(names, ["greet"]);
+
+    let (listing, is_error) = call_tool(
+        &mut host,
+        "hermes_disassemble",
+        json!({"path": path, "function": 1}),
+    );
+    assert!(!is_error, "{listing}");
+    let listing: Value = serde_json::from_str(&listing).expect("hermes_disassemble JSON");
+    assert_eq!(listing["function"], 1);
+    assert_eq!(listing["truncated"], false);
+    assert!(listing["listing"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Add"));
+
+    let (_, is_error) = call_tool(
+        &mut host,
+        "hermes_disassemble",
+        json!({"path": path, "function": 99}),
+    );
+    assert!(is_error, "an out-of-range function must be an error");
 }

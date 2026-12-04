@@ -28,11 +28,19 @@ memmap2 = "0.9"
 libc = "0.2"
 # APK support: read and inflate the deflated entries of a zip container.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-# APK signing block: the signer certificate digest is SHA-256 over its DER.
+# APK signing block: verify v2/v3 content digests and the signer signature.
 sha2 = "0.10"
+rsa = { version = "0.9", features = ["sha2"] }
+p256 = { version = "0.13", features = ["ecdsa"] }
 # DEX index and the preservation-mode round trip (BSD-3-Clause).
 droidsaw-dex = "2.0.0"
+# Hermes (React Native) bytecode: HBC header, instruction decoding and emit.
+droidsaw-hermes = "2.0.0"
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
+
+[dev-dependencies]
+# Sign a synthetic APK in the signature tests, so they need no binary fixture.
+rand = "0.8"
 
 [profile.release]
 # Remove internal symbol names (Rust function/type names).

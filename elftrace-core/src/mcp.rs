@@ -236,7 +236,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 37] = [
+const TOOL_NAMES: &[&str] = &[
     "current_file",
     "list_imports",
     "elf_info",
@@ -274,6 +274,9 @@ const TOOL_NAMES: [&str; 37] = [
     "dex_classes",
     "dex_methods",
     "dex_decompile",
+    "hermes_info",
+    "hermes_functions",
+    "hermes_disassemble",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -578,6 +581,30 @@ fn tool_definitions() -> Value {
             }), &["path", "class"])
         },
         {
+            "name": "hermes_info",
+            "description": "Read a Hermes bundle (React Native's assets/index.android.bundle): bytecode version, function and string counts, and whether droidsaw can re-emit it byte-identically. Only v84, v96, v98 and v99 have a writer; every other version is read-only and reports 'emit_error'.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .hbc bundle")
+            }), &["path"])
+        },
+        {
+            "name": "hermes_functions",
+            "description": "List the functions in a Hermes bundle: index, name, body offset/size, parameter count. 'filter' is a case-insensitive substring of the name; 'limit' defaults to 200.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .hbc bundle"),
+                "filter": string_prop("Case-insensitive substring of the function name"),
+                "limit": int_prop("Maximum functions to return (default 200, max 5000)")
+            }), &["path"])
+        },
+        {
+            "name": "hermes_disassemble",
+            "description": "Decode one function's HBC bytecode to an instruction listing with resolved opcode names and operands. 'function' is the index hermes_functions returns; output is truncated at 200 KB.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .hbc bundle"),
+                "function": int_prop("Function index from hermes_functions")
+            }), &["path", "function"])
+        },
+        {
             "name": "triage_constant",
             "description": "Run a function with several argument sets and say whether its result depends on them. A constant return with identical writes and strings usually marks a license/integrity gate, a stub, or a counter. Returns {attempted, returned, constant_return, same_writes, same_strings, is_constant, return_value}.",
             "inputSchema": object_schema(json!({
@@ -875,6 +902,9 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
         "dex_decompile" => tool_dex_decompile(host, args),
+        "hermes_info" => tool_hermes_info(host, args),
+        "hermes_functions" => tool_hermes_functions(host, args),
+        "hermes_disassemble" => tool_hermes_disassemble(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2164,6 +2194,48 @@ fn tool_dex_decompile(_host: &mut Host, args: &Value) -> Result<String, String> 
     serde_json::to_string(&serde_json::json!({
         "class": class,
         "source": source,
+        "truncated": truncated
+    }))
+    .map_err(|e| e.to_string())
+}
+
+fn tool_hermes_info(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let summary = crate::hermes::summarize(&bytes)?;
+    serde_json::to_string(&summary).map_err(|e| e.to_string())
+}
+
+fn tool_hermes_functions(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let filter = optional_string(args, "filter");
+    let limit = optional_usize(args, "limit", 200)?.min(5000);
+    let functions = crate::hermes::functions(&bytes, filter.as_deref(), limit)?;
+    serde_json::to_string(&functions).map_err(|e| e.to_string())
+}
+
+fn tool_hermes_disassemble(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = args
+        .get("function")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "'function' must be the index hermes_functions returned".to_string())?;
+    let id = u32::try_from(id).map_err(|_| format!("function index {id} is out of range"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let mut listing = crate::hermes::disassemble(&bytes, id)?;
+    let mut truncated = false;
+    if listing.len() > 200_000 {
+        let cut = (0..=200_000)
+            .rev()
+            .find(|index| listing.is_char_boundary(*index))
+            .unwrap_or(0);
+        listing.truncate(cut);
+        truncated = true;
+    }
+    serde_json::to_string(&serde_json::json!({
+        "function": id,
+        "listing": listing,
         "truncated": truncated
     }))
     .map_err(|e| e.to_string())
