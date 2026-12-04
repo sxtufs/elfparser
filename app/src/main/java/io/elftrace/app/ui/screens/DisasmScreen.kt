@@ -40,6 +40,72 @@ import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
+/**
+ * One decoded instruction: address, bytes, mnemonic and operands are the
+ * payload; the annotation under them is commentary in [AnnotationText], so it
+ * never competes with the code it describes.
+ */
+@Composable
+internal fun InstructionRow(
+    ins: Instruction,
+    isCurrent: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "0x${"%08X".format(ins.address)}",
+                color = colors.address,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                modifier = Modifier.width(86.dp)
+            )
+
+            Text(
+                text = ins.bytesHex,
+                color = colors.hexBytes,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                modifier = Modifier.width(92.dp)
+            )
+
+            Text(
+                text = ins.mnemonic,
+                color = colors.mnemonic,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(52.dp)
+            )
+
+            Text(
+                text = ins.op_str,
+                color = colors.operands,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp
+            )
+        }
+
+        if (!ins.comment.isNullOrEmpty()) {
+            AnnotationText(
+                text = ins.comment,
+                modifier = Modifier.padding(start = 86.dp, top = 1.dp)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
@@ -196,65 +262,28 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     key = { it.address },
                     contentType = { "instruction" }
                 ) { ins ->
-                    val isCurrent = selectedInsn?.address == ins.address
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
-                            .clickable { selectedInsn = ins }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "0x${"%08X".format(ins.address)}",
-                            color = colors.address,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.width(86.dp)
-                        )
-
-                        Text(
-                            text = ins.bytesHex,
-                            color = colors.hexBytes,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            modifier = Modifier.width(92.dp)
-                        )
-
-                        Text(
-                            text = ins.mnemonic,
-                            color = colors.mnemonic,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(52.dp)
-                        )
-
-                        Text(
-                            text = ins.op_str,
-                            color = colors.operands,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    // Inline annotations: strings, JNI calls, syscalls.
-                        if (!ins.comment.isNullOrEmpty()) {
-                            Row(modifier = Modifier.padding(start = 86.dp, top = 1.dp)) {
-                                Text(
-                                    text = ins.comment,
-                                    color = colors.annotation, // theme annotation: gold in dark, bronze in light
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
+                    InstructionRow(
+                        ins = ins,
+                        isCurrent = selectedInsn?.address == ins.address,
+                        onClick = { selectedInsn = ins }
+                    )
+                }
+            }
+            if (instructions.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Eyebrow("NO INSTRUCTIONS")
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Nothing decoded at this address. Pick a function in Files, or jump with Go to.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
             }
@@ -303,19 +332,16 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     }
                     if (!ins.comment.isNullOrEmpty()) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
+                        AnnotationText(
                             text = ins.comment,
-                            color = colors.annotation,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Normal,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    SectionLabel("PATCH", colors)
+                    Eyebrow("PATCH")
                     Spacer(Modifier.height(6.dp))
 
                     // One compact row of four chips keeps the sheet short.
@@ -343,7 +369,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    SectionLabel("NAVIGATE", colors)
+                    Eyebrow("NAVIGATE")
                     Spacer(Modifier.height(6.dp))
 
                     // Analyze row: Jump (if a branch target exists) + XREF side by side.
@@ -385,7 +411,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    SectionLabel("EDIT", colors)
+                    Eyebrow("EDIT")
                     Spacer(Modifier.height(6.dp))
 
                     // Edit actions: Assemble + Propagate side by side.
@@ -462,7 +488,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    SectionLabel("GLOBAL", colors)
+                    Eyebrow("GLOBAL")
                     Spacer(Modifier.height(6.dp))
 
                     Row(
@@ -1076,17 +1102,6 @@ private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
         }
     }
     return null
-}
-
-@Composable
-private fun SectionLabel(text: String, colors: ELFTraceColors) {
-    Text(
-        text,
-        color = colors.textSecondary,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.2.sp
-    )
 }
 
 /**

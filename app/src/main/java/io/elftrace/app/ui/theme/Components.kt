@@ -37,7 +37,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -130,6 +132,32 @@ fun MetaChip(
 }
 
 enum class MetaTone { Annotation, Muted, Action }
+
+/**
+ * One inline annotation: a string, JNI call or syscall note beside an
+ * instruction. Normal weight and mono so it reads as commentary under the
+ * payload; the colour comes from [ELFTraceColors.annotation] so light theme
+ * gets its darker bronze variant instead of unreadable gold.
+ */
+@Composable
+fun AnnotationText(
+    text: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip
+) {
+    val colors = LocalELFTraceColors.current
+    Text(
+        text = text,
+        color = colors.annotation,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Normal,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier
+    )
+}
 
 /**
  * Height one dialog card may occupy: a compact share of the window (68 %,
