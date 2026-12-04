@@ -56,7 +56,6 @@ class BinaryLayoutRowsTest {
             size = "0x1a4b0 B",
             flags = "R-X",
             isExec = true,
-            showDivider = true,
             onClickLabel = "Open segment code",
             onClick = {}
         )
@@ -66,7 +65,6 @@ class BinaryLayoutRowsTest {
             size = "0x0 B",
             flags = "R--",
             isExec = false,
-            showDivider = false,
             onClickLabel = "Open section",
             onClick = null
         )
@@ -92,7 +90,7 @@ class BinaryLayoutRowsTest {
         snapshot("binary-layout-phone")
     }
 
-    /** Rows are flat: the page background reaches the row, a hairline divides. */
+    /** Rows are flat: the page background reaches the row, and no hairline divides them. */
     @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun rowsStayFlatOnThePage() {
@@ -112,8 +110,8 @@ class BinaryLayoutRowsTest {
         // Left of the name column there is page, not a card fill.
         assertEquals(bg, shot.getPixel(6, first.top.toInt() + 4))
 
-        // Flat rows: nothing paints the old card fill, and the hairline between
-        // the two rows is the only thing drawn across the width.
+        // Flat rows: nothing paints the old card fill, and no hairline is drawn
+        // between them — the list reads like the symbol list in Files.
         var cardPixels = 0
         var dividerPixels = 0
         for (y in 0 until shot.height) {
@@ -122,7 +120,7 @@ class BinaryLayoutRowsTest {
             if (px == border && y > first.top && y < last.bottom) dividerPixels++
         }
         assertEquals("rows must not paint a card fill any more", 0, cardPixels)
-        assertTrue("a 1 px divider separates the rows", dividerPixels in 1..4)
+        assertEquals("rows carry no divider", 0, dividerPixels)
     }
 
     /** The popup is one elevated surface: no divider, its own colour, both themes. */
