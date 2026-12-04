@@ -226,6 +226,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
         const val PACKAGE_CLASS_LIMIT = 500
+        const val PACKAGE_BATCH_LIMIT = 200
         const val RESOURCE_FILTER_DELAY_MS = 220L
     }
 
@@ -314,6 +315,35 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val packageClassError: StateFlow<String?> = _packageClassError.asStateFlow()
     private val _packageIcon = MutableStateFlow<PackageIcon?>(null)
     val packageIcon: StateFlow<PackageIcon?> = _packageIcon.asStateFlow()
+    private val _packageBatch = MutableStateFlow<PackageBatch?>(null)
+    val packageBatch: StateFlow<PackageBatch?> = _packageBatch.asStateFlow()
+    private val _packageBatchLoading = MutableStateFlow(false)
+    val packageBatchLoading: StateFlow<Boolean> = _packageBatchLoading.asStateFlow()
+    private val _packageBatchError = MutableStateFlow<String?>(null)
+    val packageBatchError: StateFlow<String?> = _packageBatchError.asStateFlow()
+
+    /** Triages every APK in a folder; `null` here means "nothing opened yet". */
+    fun loadPackageBatch(directory: String, recursive: Boolean = false) {
+        viewModelScope.launch {
+            _packageBatchLoading.value = true
+            _packageBatchError.value = null
+            val outcome = runCatching {
+                withContext(nativeDispatcher) {
+                    JNIBridge.apkBatch(directory, recursive, "", PACKAGE_BATCH_LIMIT)
+                }
+            }
+            outcome.onSuccess { json ->
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageBatchError.value = error
+                    _packageBatch.value = null
+                } else {
+                    _packageBatch.value = packageGson.fromJson(json, PackageBatch::class.java)
+                }
+            }.onFailure { _packageBatchError.value = it.message ?: "scan failed" }
+            _packageBatchLoading.value = false
+        }
+    }
 
     /** Reads the launcher icon; a package without a raster icon is not an error. */
     private fun loadPackageIcon(path: String) {

@@ -85,6 +85,37 @@ data class PackageSummary(
     val resources_error: String? = null
 )
 
+/** One package in a folder scan. */
+data class PackageBatchRow(
+    val file: String = "",
+    val size: Long = 0,
+    val package_name: String? = null,
+    val label: String? = null,
+    val version_name: String? = null,
+    val version_code: Long? = null,
+    val min_sdk: Long? = null,
+    val target_sdk: Long? = null,
+    val abis: List<String> = emptyList(),
+    val dex_files: Int = 0,
+    val classes: Long = 0,
+    val native_libraries: Int = 0,
+    val signing: String = "",
+    val schemes: List<String> = emptyList(),
+    val surface: List<String> = emptyList(),
+    val concerns: Int = 0,
+    val error: String? = null
+)
+
+/** A folder's worth of triage rows. */
+data class PackageBatch(
+    val directory: String = "",
+    val scanned: Int = 0,
+    val returned: Int = 0,
+    val truncated: Boolean = false,
+    val skipped: List<String> = emptyList(),
+    val rows: List<PackageBatchRow> = emptyList()
+)
+
 /** The launcher icon bytes plus where they came from. */
 data class PackageIcon(
     val path: String = "",

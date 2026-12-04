@@ -275,6 +275,7 @@ const TOOL_NAMES: &[&str] = &[
     "apk_strings",
     "apk_components",
     "apk_icon",
+    "apk_batch",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -593,6 +594,16 @@ fn tool_definitions() -> Value {
             }), &["path"])
         },
         {
+            "name": "apk_batch",
+            "description": "Triage a whole folder of APKs in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
+            "inputSchema": object_schema(json!({
+                "directory": string_prop("Folder to scan for .apk files"),
+                "recursive": bool_prop("Walk sub-folders too (default false, depth 8)"),
+                "filter": string_prop("Case-insensitive substring of the relative path"),
+                "limit": int_prop("Rows to report, default 50, at most 500")
+            }), &["directory"])
+        },
+        {
             "name": "apk_strings",
             "description": "Cross-layer string reference: every literal constant in an APK's DEX files, classified by shape (url, ipv4, class descriptor, path, key-like blob, other), and which of them a native library of the same package also carries. Each row's 'via' says how it matched: 'exact' when a library holds that whole string, 'prefix' when the literal and a native string only share a prefix (a URL the native side builds with a suffix, or a format template), with the longer side in 'fragment' — that is text containment, not proof a value flows between the layers. 'native' names the libraries. 'shared' and 'prefix' count matches across the whole package and 'truncated' is true when 'limit' cut the returned rows.",
             "inputSchema": object_schema(json!({
@@ -802,6 +813,33 @@ fn file_arg(args: &Value) -> Result<String, String> {
     })
 }
 
+/// A folder argument, subject to the same shared-storage guard as `file_arg`.
+fn dir_arg(args: &Value, key: &str) -> Result<String, String> {
+    let path = string_arg(args, key)?;
+    if path.trim().is_empty() {
+        return Err(format!("'{key}' is empty"));
+    }
+    if is_shared_storage_path(&path) {
+        if !shared_access() {
+            return Err(format!(
+                "Android scoped storage denies this app every path under /storage ({}). \
+                 Grant all-files access in the MCP settings and set a home folder.",
+                path
+            ));
+        }
+        let home = import_dir().ok_or_else(|| {
+            "all-files access is on but the app has not registered a home folder".to_string()
+        })?;
+        if !path_within(&path, &home) {
+            return Err(format!(
+                "{} is outside the MCP home folder ({home}); move the samples there.",
+                path
+            ));
+        }
+    }
+    Ok(path)
+}
+
 /// Shared-storage locations. On API 33+ Android blocks them from app-private
 /// code unless the user granted all-files access, so they are refused unless
 /// the app registered that grant and the path is inside its home folder.
@@ -957,6 +995,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_strings" => tool_apk_strings(host, args),
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
+        "apk_batch" => tool_apk_batch(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2276,6 +2315,20 @@ fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> 
         "error": error,
     });
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// One triage row per APK in a folder.
+fn tool_apk_batch(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let directory = dir_arg(args, "directory")?;
+    let recursive = optional_bool(args, "recursive", false);
+    let filter = optional_string(args, "filter").filter(|text| !text.is_empty());
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(50);
+    let batch = crate::batch::scan(&directory, recursive, filter.as_deref(), limit)?;
+    serde_json::to_string(&batch).map_err(|error| error.to_string())
 }
 
 /// The launcher icon's bytes plus where they came from.

@@ -69,9 +69,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.models.DexClassInfo
 import io.elftrace.app.core.models.DexMethodInfo
 import io.elftrace.app.core.models.NativeLinks
+import io.elftrace.app.core.models.PackageBatch
+import io.elftrace.app.core.models.PackageBatchRow
 import io.elftrace.app.core.models.PackageComponent
 import io.elftrace.app.core.models.PackageComponentQuery
 import io.elftrace.app.core.models.PackageIcon
@@ -113,6 +116,9 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val stringsLoading by viewModel.packageStringsLoading.collectAsStateWithLifecycle()
     val stringsError by viewModel.packageStringsError.collectAsStateWithLifecycle()
     val icon by viewModel.packageIcon.collectAsStateWithLifecycle()
+    val batch by viewModel.packageBatch.collectAsStateWithLifecycle()
+    val batchLoading by viewModel.packageBatchLoading.collectAsStateWithLifecycle()
+    val batchError by viewModel.packageBatchError.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -228,6 +234,23 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 onScanStrings = { viewModel.loadPackageStrings(apkPath) }
             )
         }
+        if (summary == null && !loading) {
+            item(key = "batch") {
+                BatchCard(
+                    batch = batch,
+                    loading = batchLoading,
+                    error = batchError,
+                    onScan = { viewModel.loadPackageBatch(McpServer.homeFolder(context)) },
+                    onOpen = { row ->
+                        val root = batch?.directory?.trimEnd('/')
+                        if (!root.isNullOrEmpty()) {
+                            apkName = row.file
+                            viewModel.loadPackage("$root/${row.file}")
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -272,6 +295,84 @@ private fun PackageHeader(title: String, onPick: () -> Unit) {
                     Text("Manifest, signing, DEX and native libraries", fontSize = 12.sp, color = colors.textSecondary)
                 }
                 Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchCard(
+    batch: PackageBatch?,
+    loading: Boolean,
+    error: String?,
+    onScan: () -> Unit,
+    onOpen: (PackageBatchRow) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Batch triage", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                    Text(
+                        batch?.let { "${it.scanned} APKs found · ${it.returned} shown" }
+                            ?: "Read every APK in the MCP home folder",
+                        fontSize = 11.sp,
+                        color = colors.textSecondary
+                    )
+                }
+                Text(
+                    if (loading) "Scanning…" else "Scan",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (loading) colors.textSecondary else colors.primary,
+                    modifier = Modifier.clickable(enabled = !loading, onClick = onScan)
+                )
+            }
+            error?.let { Text(it, fontSize = 11.sp, color = colors.annotation) }
+            batch?.truncated?.let {
+                if (it) Text("list capped — narrow the folder or raise the limit", fontSize = 10.sp, color = colors.textSecondary)
+            }
+            batch?.rows?.forEach { row ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(row) }
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        row.label?.takeIf { label -> !label.startsWith("@") } ?: row.package_name ?: row.file,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        listOfNotNull(
+                            row.package_name ?: row.file,
+                            row.version_name?.let { "v$it" },
+                            "minSdk ${row.min_sdk ?: "?"}",
+                            row.signing.ifEmpty { null },
+                            "${row.classes} classes",
+                            "${row.native_libraries} libs"
+                        ).joinToString(" · "),
+                        fontSize = 10.sp,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    row.error?.let { Text(it, fontSize = 10.sp, color = colors.annotation) }
+                    if (row.concerns > 0) {
+                        Text("${row.concerns} components with concerns", fontSize = 10.sp, color = AmberAccent)
+                    }
+                }
             }
         }
     }
