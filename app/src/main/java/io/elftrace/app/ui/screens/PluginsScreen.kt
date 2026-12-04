@@ -508,12 +508,12 @@ internal fun PluginCard(
                                 color = colors.annotation,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
-                                    .height(30.dp)
+                                    .height(26.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onPatchAll() }
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -673,8 +673,9 @@ private fun PluginFindingRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onJump,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
                     ) {
                         Text("Inspect", fontSize = 11.sp)
                     }
@@ -687,12 +688,13 @@ private fun PluginFindingRow(
                     }
                     Button(
                         onClick = onPatch,
+                        shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.primary,
                             contentColor = Color.White
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(30.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
                     ) {
                         Text(patchLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }

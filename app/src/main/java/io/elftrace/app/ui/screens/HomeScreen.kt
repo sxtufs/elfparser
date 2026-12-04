@@ -1000,7 +1000,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             )
                                             meta.forEach { (label, value) ->
                                                 MetadataRow(label, value)
-                                                RowDivider()
                                             }
                                             if (info.libraries.isEmpty()) {
                                                 Text(
@@ -1010,7 +1009,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     modifier = Modifier.padding(vertical = 12.dp)
                                                 )
                                             } else {
-                                                info.libraries.forEachIndexed { index, lib ->
+                                                info.libraries.forEach { lib ->
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -1028,11 +1027,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                             modifier = Modifier.weight(1f)
                                                         )
                                                     }
-                                                    if (index < info.libraries.lastIndex) RowDivider()
                                                 }
                                             }
                                         }
-                                        1 -> info.segments.forEachIndexed { index, seg ->
+                                        1 -> info.segments.forEach { seg ->
                                             val isExec = seg.flags.contains("X")
                                             val target = when {
                                                 seg.vaddr > 0L -> seg.vaddr
@@ -1045,7 +1043,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 size = "0x" + seg.filesz.toString(16) + " B",
                                                 flags = seg.flags,
                                                 isExec = isExec,
-                                                showDivider = index < info.segments.lastIndex,
                                                 onClickLabel = if (isExec) "Open segment code" else "Open segment bytes",
                                                 onClick = if (target > 0L) {
                                                     {
@@ -1057,7 +1054,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 } else null
                                             )
                                         }
-                                        else -> info.sections.forEachIndexed { index, sec ->
+                                        else -> info.sections.forEach { sec ->
                                             val isExec = sec.flags.contains("X")
                                             val vaddr = sec.vaddr
                                             LayoutRow(
@@ -1066,7 +1063,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 size = "0x" + sec.size.toString(16) + " B",
                                                 flags = sec.flags,
                                                 isExec = isExec,
-                                                showDivider = index < info.sections.lastIndex,
                                                 onClickLabel = "Open section",
                                                 onClick = if (vaddr > 0L) {
                                                     {
@@ -1081,6 +1077,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1162,17 +1159,10 @@ private fun BinaryTabRow(
     }
 }
 
-/** The 1 px hairline that separates flat rows; the same weight as the sheet's border. */
-@Composable
-internal fun RowDivider() {
-    val colors = LocalELFTraceColors.current
-    HorizontalDivider(thickness = 1.dp, color = colors.border)
-}
-
 /**
  * One segment or section as a flat list row: name and offset on the left, the
- * size right-aligned, permission flags in a narrow right column. Rows are
- * divided by a hairline instead of being boxed, so the sheet reads as one list.
+ * size right-aligned, permission flags in a narrow right column. Rows carry no
+ * hairline between them, the way the symbol list reads in `Files`.
  */
 @Composable
 internal fun LayoutRow(
@@ -1181,70 +1171,66 @@ internal fun LayoutRow(
     size: String,
     flags: String,
     isExec: Boolean,
-    showDivider: Boolean,
     onClickLabel: String,
     onClick: (() -> Unit)?
 ) {
     val colors = LocalELFTraceColors.current
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (onClick != null) Modifier.clickable(
-                        role = Role.Button,
-                        onClickLabel = onClickLabel,
-                        onClick = onClick
-                    ) else Modifier
-                )
-                .heightIn(min = 44.dp)
-                .padding(vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = onClickLabel,
+                    onClick = onClick
+                ) else Modifier
+            )
+            .heightIn(min = 44.dp)
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = name,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(1.dp))
+            Row(Modifier.fillMaxWidth()) {
                 Text(
-                    text = name,
+                    text = offset,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary,
+                    fontSize = 10.sp,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(1.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = offset,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = size,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = colors.textSecondary,
-                        textAlign = TextAlign.End,
-                        maxLines = 1
-                    )
-                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = size,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1
+                )
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = flags.ifEmpty { "—" },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isExec) colors.annotation else colors.address,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.width(34.dp)
-            )
         }
-        if (showDivider) RowDivider()
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = flags.ifEmpty { "—" },
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isExec) colors.annotation else colors.address,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(34.dp)
+        )
     }
 }
 
