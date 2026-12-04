@@ -43,6 +43,14 @@ data class PackageHermesSummary(
     val emit_error: String? = null
 )
 
+/** One function decompiled out of a Hermes bundle; `error` replaces `source`. */
+data class PackageHermesFunction(
+    val index: Long = 0,
+    val name: String = "",
+    val source: String? = null,
+    val error: String? = null
+)
+
 data class PackageManifest(
     @com.google.gson.annotations.SerializedName("package") val packageName: String? = null,
     val version_name: String? = null,

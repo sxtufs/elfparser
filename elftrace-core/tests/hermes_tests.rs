@@ -7,8 +7,85 @@
 use elftrace::hermes;
 
 fn fixture() -> Vec<u8> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample.hbc");
-    std::fs::read(path).expect("fixture is committed")
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/sample.hbc"
+    ))
+    .expect("sample.hbc fixture")
+}
+
+#[test]
+fn decompiles_javascript_from_bytecode() {
+    let bytes = fixture();
+    let summary = hermes::summarize(&bytes).expect("summarize");
+    // The fixture is hermesc output, so every function has a trustworthy body
+    // and the decompiler has to produce real JavaScript for all of them.
+    let all = hermes::decompile_many(&bytes, None, summary.functions as usize, true)
+        .expect("decompile every function");
+    assert_eq!(all.len(), summary.functions as usize);
+    for entry in &all {
+        let source = entry.source.as_deref().unwrap_or_else(|| {
+            panic!(
+                "function {} {} failed: {:?}",
+                entry.index, entry.name, entry.error
+            )
+        });
+        assert!(
+            !source.trim().is_empty(),
+            "function {} was empty",
+            entry.index
+        );
+        assert!(
+            source.contains('{') && source.contains('}'),
+            "function {} is not a body: {source}",
+            entry.index
+        );
+    }
+    let joined = all
+        .iter()
+        .filter_map(|entry| entry.source.as_deref())
+        .collect::<Vec<_>>()
+        .join("\n");
+    // The fixture's global function calls add(2, 3); the call must survive as a
+    // call expression rather than being flattened into something else.
+    assert!(
+        joined.contains("add(2, 3)"),
+        "the add(2, 3) call did not survive: {joined}"
+    );
+}
+
+#[test]
+fn decompile_names_functions_and_rejects_out_of_range() {
+    let bytes = fixture();
+    let summary = hermes::summarize(&bytes).expect("summarize");
+    let single = hermes::decompile(&bytes, 0, true).expect("decompile function 0");
+    assert!(!single.trim().is_empty());
+    assert_eq!(
+        hermes::name_of(&bytes, 0).expect("name"),
+        hermes::functions(&bytes, None, 1).expect("functions")[0].name
+    );
+    let error = hermes::decompile(&bytes, summary.functions as u32 + 7, true)
+        .expect_err("out of range must fail");
+    assert!(error.contains("out of range"), "{error}");
+}
+
+#[test]
+fn decompile_filter_selects_by_name() {
+    let bytes = fixture();
+    let named = hermes::functions(&bytes, None, 10).expect("functions");
+    let target = &named[1];
+    let filtered = hermes::decompile_many(&bytes, Some(&target.name), 5, true).expect("filtered");
+    assert!(
+        filtered.iter().any(|entry| entry.index == target.index),
+        "filter '{}' missed function {}: {:?}",
+        target.name,
+        target.index,
+        filtered.iter().map(|e| e.index).collect::<Vec<_>>()
+    );
+    assert!(filtered.len() <= 5);
+    let none =
+        hermes::decompile_many(&bytes, Some("no-such-symbol-xyz"), 5, true).expect("no match");
+    assert!(none.is_empty());
 }
 
 #[test]

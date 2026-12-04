@@ -340,7 +340,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        47
+        48
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -1127,6 +1127,37 @@ fn hermes_tools_read_a_bundle_over_mcp() {
         json!({"path": path, "function": 99}),
     );
     assert!(is_error, "an out-of-range function must be an error");
+
+    let (source, is_error) = call_tool(
+        &mut host,
+        "hermes_decompile",
+        json!({"path": path, "function": 1}),
+    );
+    assert!(!is_error, "{source}");
+    let source: Value = serde_json::from_str(&source).expect("hermes_decompile JSON");
+    assert_eq!(source["function"], 1);
+    assert_eq!(source["name"], "add");
+    assert_eq!(source["truncated"], false);
+    let body = source["source"].as_str().expect("source string");
+    assert!(body.contains("return"), "no return in {body}");
+    assert!(body.contains('{') && body.contains('}'));
+
+    let (all, is_error) = call_tool(
+        &mut host,
+        "hermes_decompile",
+        json!({"path": path, "filter": "greet"}),
+    );
+    assert!(!is_error, "{all}");
+    let all: Value = serde_json::from_str(&all).expect("hermes_decompile bundle JSON");
+    assert_eq!(all["matched"], 1);
+    assert_eq!(all["truncated"], false);
+    let entries = all["functions"].as_array().expect("functions array");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "greet");
+    assert!(entries[0]["source"]
+        .as_str()
+        .unwrap_or_default()
+        .contains('{'));
 }
 
 /// A minimal stored-only zip, enough for `apk::open` to accept it.

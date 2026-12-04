@@ -284,6 +284,7 @@ const TOOL_NAMES: &[&str] = &[
     "hermes_info",
     "hermes_functions",
     "hermes_disassemble",
+    "hermes_decompile",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -683,6 +684,17 @@ fn tool_definitions() -> Value {
             }), &["path", "function"])
         },
         {
+            "name": "hermes_decompile",
+            "description": "Decompile Hermes bytecode back to readable JavaScript (droidsaw's full pipeline: SSA, control flow, expression rebuild). Give 'function' for one index from hermes_functions, or 'filter' to decompile every function whose name contains it. Without either, the first 'limit' functions are decompiled. Output is capped at 200 KB, and each entry says whether its source failed and why.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .hbc bundle"),
+                "function": int_prop("Function index from hermes_functions (decompiles just this one)"),
+                "filter": string_prop("Case-insensitive substring of the function name"),
+                "limit": int_prop("Maximum functions in a bundle-wide pass (default 20, max 200)"),
+                "js": bool_prop("Emit JavaScript (default true); false prints droidsaw's intermediate form")
+            }), &["path"])
+        },
+        {
             "name": "triage_constant",
             "description": "Run a function with several argument sets and say whether its result depends on them. A constant return with identical writes and strings usually marks a license/integrity gate, a stub, or a counter. Returns {attempted, returned, constant_return, same_writes, same_strings, is_constant, return_value}.",
             "inputSchema": object_schema(json!({
@@ -1017,6 +1029,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hermes_info" => tool_hermes_info(host, args),
         "hermes_functions" => tool_hermes_functions(host, args),
         "hermes_disassemble" => tool_hermes_disassemble(host, args),
+        "hermes_decompile" => tool_hermes_decompile(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2521,19 +2534,65 @@ fn tool_hermes_disassemble(_host: &mut Host, args: &Value) -> Result<String, Str
     let id = u32::try_from(id).map_err(|_| format!("function index {id} is out of range"))?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
     let mut listing = crate::hermes::disassemble(&bytes, id)?;
-    let mut truncated = false;
-    if listing.len() > 200_000 {
-        let cut = (0..=200_000)
-            .rev()
-            .find(|index| listing.is_char_boundary(*index))
-            .unwrap_or(0);
-        listing.truncate(cut);
-        truncated = true;
-    }
+    let truncated = cap_text(&mut listing);
     serde_json::to_string(&serde_json::json!({
         "function": id,
         "listing": listing,
         "truncated": truncated
+    }))
+    .map_err(|e| e.to_string())
+}
+
+const TEXT_CAP: usize = 200_000;
+
+fn cap_text(text: &mut String) -> bool {
+    if text.len() <= TEXT_CAP {
+        return false;
+    }
+    let cut = (0..=TEXT_CAP)
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or(0);
+    text.truncate(cut);
+    true
+}
+
+fn tool_hermes_decompile(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let js = optional_bool(args, "js", true);
+    if let Some(id) = args.get("function").filter(|value| !value.is_null()) {
+        let id = id
+            .as_u64()
+            .ok_or_else(|| "'function' must be the index hermes_functions returned".to_string())?;
+        let id = u32::try_from(id).map_err(|_| format!("function index {id} is out of range"))?;
+        let mut source = crate::hermes::decompile(&bytes, id, js)?;
+        let truncated = cap_text(&mut source);
+        let name = crate::hermes::name_of(&bytes, id).unwrap_or_default();
+        return serde_json::to_string(&serde_json::json!({
+            "function": id,
+            "name": name,
+            "source": source,
+            "truncated": truncated
+        }))
+        .map_err(|e| e.to_string());
+    }
+    let filter = optional_string(args, "filter").filter(|f| !f.trim().is_empty());
+    let limit = optional_usize(args, "limit", 20)?.clamp(1, 200);
+    let mut produced = crate::hermes::decompile_many(&bytes, filter.as_deref(), limit, js)?;
+    let mut truncated = false;
+    for entry in produced.iter_mut() {
+        if let Some(source) = entry.source.as_mut() {
+            truncated |= cap_text(source);
+        }
+    }
+    let total = crate::hermes::functions(&bytes, filter.as_deref(), usize::MAX)
+        .map(|all| all.len())
+        .unwrap_or(produced.len());
+    serde_json::to_string(&serde_json::json!({
+        "functions": produced,
+        "matched": total,
+        "truncated": truncated || total > produced.len()
     }))
     .map_err(|e| e.to_string())
 }

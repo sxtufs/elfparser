@@ -1295,6 +1295,42 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkBatch0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkHermesDecompile0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    entry: JString,
+    filter: JString,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let mut text = |value: &JString| {
+                env.get_string(value)
+                    .map(|text| text.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let (entry, filter) = (text(&entry), text(&filter));
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            let data = crate::apk::extract(
+                &bytes,
+                crate::apk::find(&package, &entry)
+                    .ok_or_else(|| format!("'{entry}' is not in this package"))?,
+            )?;
+            let functions = crate::hermes::decompile_many(
+                &data,
+                Some(filter.as_str()).filter(|text| !text.is_empty()),
+                limit.max(1) as usize,
+                true,
+            )?;
+            serde_json::to_string(&functions).map_err(|error| error.to_string())
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkXref0(
     mut env: JNIEnv,
     _class: JClass,

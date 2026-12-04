@@ -10,6 +10,7 @@ import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
+import com.google.gson.reflect.TypeToken
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -228,6 +229,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         const val PACKAGE_CLASS_LIMIT = 500
         const val PACKAGE_BATCH_LIMIT = 200
         const val PACKAGE_XREF_LIMIT = 200
+        const val PACKAGE_HERMES_LIMIT = 20
         const val RESOURCE_FILTER_DELAY_MS = 220L
     }
 
@@ -387,6 +389,51 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun clearPackageXref() {
         _packageXref.value = null
         _packageXrefError.value = null
+    }
+
+    private val _hermesFunctions = MutableStateFlow<List<PackageHermesFunction>>(emptyList())
+    val hermesFunctions: StateFlow<List<PackageHermesFunction>> = _hermesFunctions.asStateFlow()
+    private val _hermesLoading = MutableStateFlow(false)
+    val hermesLoading: StateFlow<Boolean> = _hermesLoading.asStateFlow()
+    private val _hermesError = MutableStateFlow<String?>(null)
+    val hermesError: StateFlow<String?> = _hermesError.asStateFlow()
+    private val _hermesBundle = MutableStateFlow("")
+    val hermesBundle: StateFlow<String> = _hermesBundle.asStateFlow()
+
+    /** Decompiles the functions of one Hermes bundle whose name contains [filter]. */
+    fun loadHermesFunctions(path: String, entry: String, filter: String = "") {
+        if (path.isEmpty() || entry.isEmpty()) return
+        _hermesBundle.value = entry
+        viewModelScope.launch {
+            _hermesLoading.value = true
+            _hermesError.value = null
+            _hermesFunctions.value = emptyList()
+            val outcome = runCatching {
+                withContext(nativeDispatcher) {
+                    JNIBridge.apkHermesDecompile(path, entry, filter.trim(), PACKAGE_HERMES_LIMIT)
+                }
+            }
+            outcome.onSuccess { json ->
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _hermesError.value = error
+                } else {
+                    val type = object : TypeToken<List<PackageHermesFunction>>() {}.type
+                    _hermesFunctions.value = packageGson.fromJson(json, type)
+                    if (_hermesFunctions.value.isEmpty()) {
+                        _hermesError.value =
+                            if (filter.isBlank()) "No functions in this bundle" else "No function name contains \"$filter\""
+                    }
+                }
+            }.onFailure { _hermesError.value = it.message ?: "decompile failed" }
+            _hermesLoading.value = false
+        }
+    }
+
+    fun clearHermesFunctions() {
+        _hermesFunctions.value = emptyList()
+        _hermesError.value = null
+        _hermesBundle.value = ""
     }
 
     /** Reads the launcher icon; a package without a raster icon is not an error. */

@@ -7,6 +7,7 @@
 //! disassembles it but will not write it back.
 
 use droidsaw_hermes::decompile::decode::{decode_function, DecodedInst, Operand};
+use droidsaw_hermes::decompile::decompile_function;
 use droidsaw_hermes::emit::{emit_hbc, emit_hbc_v84, emit_hbc_v98, emit_hbc_v99};
 use droidsaw_hermes::parser::HbcFile;
 
@@ -48,6 +49,17 @@ pub struct FunctionInfo {
 
 pub fn parse(bytes: &[u8]) -> Result<HbcFile<'_>, String> {
     HbcFile::parse(bytes, None).map_err(|error| error.to_string())
+}
+
+/// One function's decompiled source, or why it could not be produced.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DecompiledFunction {
+    pub index: u32,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Emit under the version's own writer. droidsaw only round-trips the four
@@ -96,6 +108,19 @@ fn function_name(file: &HbcFile<'_>, name_id: u32) -> String {
         .flatten()
         .map(|name| name.into_owned())
         .unwrap_or_default()
+}
+
+/// The name droidsaw recorded for one function, so decompiled output can be
+/// labelled even when only a single index was asked for.
+pub fn name_of(bytes: &[u8], id: u32) -> Result<String, String> {
+    let file = parse(bytes)?;
+    if id >= file.function_count {
+        return Err(format!(
+            "function {id} is out of range (bundle has {})",
+            file.function_count
+        ));
+    }
+    Ok(function_name(&file, file.function_get(id).name_id))
 }
 
 /// Every function, in bundle order. `filter` is a case-insensitive substring
@@ -181,4 +206,66 @@ pub fn disassemble(bytes: &[u8], id: u32) -> Result<String, String> {
         out.push_str(&render(inst));
     }
     Ok(out)
+}
+
+/// Decompile one function to readable code. `js` selects full JavaScript
+/// emission; otherwise droidsaw prints its intermediate form. Only the parser's
+/// bytecode version matters here, so this works on bundles that have no writer.
+pub fn decompile(bytes: &[u8], id: u32, js: bool) -> Result<String, String> {
+    let file = parse(bytes)?;
+    if id >= file.function_count {
+        return Err(format!(
+            "function {id} is out of range (bundle has {})",
+            file.function_count
+        ));
+    }
+    if file.is_function_unrecognized(id) {
+        return Err(format!("function {id} has no trustworthy body"));
+    }
+    decompile_function(&file, bytes, id, js).map_err(|error| error.to_string())
+}
+
+/// Decompile the selected functions one at a time. Whole-bundle decompilation
+/// (with inter-procedural argument naming) costs every function in the bundle,
+/// which is minutes on a real React Native bundle, so a filter narrows the work
+/// first and `limit` caps it.
+pub fn decompile_many(
+    bytes: &[u8],
+    filter: Option<&str>,
+    limit: usize,
+    js: bool,
+) -> Result<Vec<DecompiledFunction>, String> {
+    let file = parse(bytes)?;
+    let needle = filter
+        .map(|f| f.to_ascii_lowercase())
+        .filter(|f| !f.is_empty());
+    let selected: Vec<u32> = (0..file.function_count)
+        .filter(|index| match &needle {
+            None => true,
+            Some(needle) => function_name(&file, file.function_get(*index).name_id)
+                .to_ascii_lowercase()
+                .contains(needle),
+        })
+        .take(limit)
+        .collect();
+    Ok(selected
+        .into_iter()
+        .map(|index| {
+            let name = function_name(&file, file.function_get(index).name_id);
+            let (source, error) = if file.is_function_unrecognized(index) {
+                (None, Some("function has no trustworthy body".to_string()))
+            } else {
+                match decompile_function(&file, bytes, index, js) {
+                    Ok(source) => (Some(source), None),
+                    Err(error) => (None, Some(error.to_string())),
+                }
+            };
+            DecompiledFunction {
+                index,
+                name,
+                source,
+                error,
+            }
+        })
+        .collect())
 }

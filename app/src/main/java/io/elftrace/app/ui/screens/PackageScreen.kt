@@ -77,6 +77,7 @@ import io.elftrace.app.core.models.PackageBatch
 import io.elftrace.app.core.models.PackageBatchRow
 import io.elftrace.app.core.models.PackageComponent
 import io.elftrace.app.core.models.PackageComponentQuery
+import io.elftrace.app.core.models.PackageHermesFunction
 import io.elftrace.app.core.models.PackageIcon
 import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageResourceQuery
@@ -124,6 +125,10 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val xref by viewModel.packageXref.collectAsStateWithLifecycle()
     val xrefLoading by viewModel.packageXrefLoading.collectAsStateWithLifecycle()
     val xrefError by viewModel.packageXrefError.collectAsStateWithLifecycle()
+    val hermesBundle by viewModel.hermesBundle.collectAsStateWithLifecycle()
+    val hermesFunctions by viewModel.hermesFunctions.collectAsStateWithLifecycle()
+    val hermesLoading by viewModel.hermesLoading.collectAsStateWithLifecycle()
+    val hermesError by viewModel.hermesError.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -243,6 +248,13 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 xrefError = xrefError,
                 onXref = { kind, target, className, mode ->
                     viewModel.loadPackageXref(apkPath, kind, target, className, mode)
+                },
+                hermesBundle = hermesBundle,
+                hermesFunctions = hermesFunctions,
+                hermesLoading = hermesLoading,
+                hermesError = hermesError,
+                onDecompileHermes = { entry ->
+                    viewModel.loadHermesFunctions(apkPath, entry)
                 }
             )
         }
@@ -438,7 +450,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     xref: PackageXref? = null,
     xrefLoading: Boolean = false,
     xrefError: String? = null,
-    onXref: (kind: String, target: String, className: String, mode: String) -> Unit = { _, _, _, _ -> }
+    onXref: (kind: String, target: String, className: String, mode: String) -> Unit = { _, _, _, _ -> },
+    hermesBundle: String = "",
+    hermesFunctions: List<PackageHermesFunction> = emptyList(),
+    hermesLoading: Boolean = false,
+    hermesError: String? = null,
+    onDecompileHermes: (entry: String) -> Unit = {}
 ) {
     item(key = "identity") { IdentityCard(summary, icon, error) }
     item(key = "signing") { SigningCard(summary) }
@@ -512,7 +529,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
 
     if (summary.hermes.isNotEmpty()) {
         item(key = "hermes-title") { SectionHeading("Hermes bundles", "${summary.hermes.size} in this package") }
-        items(summary.hermes, key = { "hermes-${it.name}" }) { bundle -> HermesRow(bundle) }
+        items(summary.hermes, key = { "hermes-${it.name}" }) { bundle ->
+            HermesRow(
+                bundle = bundle,
+                selected = hermesBundle == bundle.name,
+                functions = if (hermesBundle == bundle.name) hermesFunctions else emptyList(),
+                loading = hermesBundle == bundle.name && hermesLoading,
+                error = if (hermesBundle == bundle.name) hermesError else null,
+                onDecompile = { onDecompileHermes(bundle.name) }
+            )
+        }
     }
 
     item(key = "libs-title") { SectionHeading("Native libraries", "${summary.libraries.size} across ${summary.abis.size} ABIs") }
@@ -872,43 +898,168 @@ private fun SigningCard(summary: PackageSummary) {
 }
 
 @Composable
-private fun HermesRow(bundle: io.elftrace.app.core.models.PackageHermes) {
+internal fun HermesRow(
+    bundle: io.elftrace.app.core.models.PackageHermes,
+    selected: Boolean = false,
+    functions: List<PackageHermesFunction> = emptyList(),
+    loading: Boolean = false,
+    error: String? = null,
+    onDecompile: () -> Unit = {}
+) {
     val colors = LocalELFTraceColors.current
+    var expanded by rememberSaveable(bundle.name) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = colors.card,
         border = BorderStroke(1.dp, colors.border)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(bundle.name, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary)
-                val summary = bundle.summary
-                Text(
-                    when {
-                        summary != null -> buildString {
-                            append(formatCount(summary.functions))
-                            append(" functions · ")
-                            append(formatCount(summary.strings))
-                            append(" strings · ")
-                            append(formatSize(bundle.size))
-                        }
-                        else -> formatSize(bundle.size)
-                    },
-                    fontSize = 11.sp,
-                    color = colors.textSecondary
-                )
-                (bundle.error ?: bundle.summary?.emit_error)?.let {
-                    Text(it, fontSize = 11.sp, color = colors.annotation)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(bundle.name, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary)
+                    val summary = bundle.summary
+                    Text(
+                        when {
+                            summary != null -> buildString {
+                                append(formatCount(summary.functions))
+                                append(" functions · ")
+                                append(formatCount(summary.strings))
+                                append(" strings · ")
+                                append(formatSize(bundle.size))
+                            }
+                            else -> formatSize(bundle.size)
+                        },
+                        fontSize = 11.sp,
+                        color = colors.textSecondary
+                    )
+                    (bundle.error ?: bundle.summary?.emit_error)?.let {
+                        Text(it, fontSize = 11.sp, color = colors.annotation)
+                    }
+                }
+                bundle.summary?.let { summary ->
+                    MetaChip("v${summary.version}")
+                    Spacer(Modifier.width(8.dp))
+                    MetaChip(if (summary.roundtrip_identical) "lossless emit verified" else "read-only, emit not lossless")
                 }
             }
-            bundle.summary?.let { summary ->
-                MetaChip("v${summary.version}")
-                Spacer(Modifier.width(8.dp))
-                MetaChip(if (summary.roundtrip_identical) "lossless emit verified" else "read-only, emit not lossless")
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Decompile",
+                    fontSize = 12.sp,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            expanded = !expanded
+                            if (expanded) onDecompile()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                if (expanded && !loading && error == null && functions.isNotEmpty()) {
+                    MetaChip("${functions.size} functions")
+                }
+            }
+            if (expanded) {
+                HermesFunctions(
+                    functions = functions,
+                    loading = loading,
+                    error = error,
+                    selected = selected
+                )
+            }
+        }
+    }
+}
+
+/** The decompiled functions of one bundle, one collapsible block of JS each. */
+@Composable
+internal fun HermesFunctions(
+    functions: List<PackageHermesFunction>,
+    loading: Boolean,
+    error: String?,
+    selected: Boolean
+) {
+    val colors = LocalELFTraceColors.current
+    when {
+        loading -> Row(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("Decompiling…", fontSize = 11.sp, color = colors.textSecondary)
+        }
+
+        error != null -> Text(error, fontSize = 11.sp, color = colors.annotation, modifier = Modifier.padding(top = 8.dp))
+
+        selected && functions.isEmpty() -> Text(
+            "No function came out of this bundle",
+            fontSize = 11.sp,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+
+        else -> functions.forEach { function ->
+            HermesFunctionCard(function)
+        }
+    }
+}
+
+@Composable
+private fun HermesFunctionCard(function: PackageHermesFunction) {
+    val colors = LocalELFTraceColors.current
+    var open by rememberSaveable(function.index) { mutableStateOf(false) }
+    Column(Modifier.padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = !open }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                function.name.ifEmpty { "function #${function.index}" },
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(if (open) "Hide" else "Show", fontSize = 11.sp, color = colors.primary)
+        }
+        val failure = function.error
+        if (failure != null) {
+            Text(failure, fontSize = 11.sp, color = colors.annotation)
+        } else if (open) {
+            val source = function.source.orEmpty()
+            if (source.isBlank()) {
+                Text("Empty body", fontSize = 11.sp, color = colors.textSecondary)
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.bg,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            source,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.textPrimary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(8.dp)
+                        )
+                    }
+                }
             }
         }
     }
