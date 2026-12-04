@@ -113,3 +113,22 @@ fn kind_and_search_filters_narrow_the_rows() {
     assert_eq!(capped.strings.len(), 2);
     assert_eq!(capped.shared, 0);
 }
+
+#[test]
+fn a_capped_report_says_so_instead_of_hiding_rows() {
+    let dex = set(&[
+        "https://one.example/path",
+        "https://two.example/path",
+        "10.1.2.3",
+        "Lcom/example/Thing;",
+    ]);
+    let native = BTreeMap::new();
+
+    let capped = cross::compare(&dex, &native, None, None, 2);
+    assert_eq!(capped.returned, 2);
+    assert!(capped.truncated, "four rows were matched, two returned");
+
+    let whole = cross::compare(&dex, &native, None, None, 50);
+    assert_eq!(whole.returned, 4);
+    assert!(!whole.truncated);
+}

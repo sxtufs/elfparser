@@ -28,11 +28,16 @@ pub struct Shared {
 }
 
 /// The result of one cross-layer scan.
+///
+/// `shared` counts every matching literal in the whole package, so it stays
+/// accurate when `limit` caps the returned rows; `truncated` says that it did.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Report {
     pub dex_strings: usize,
     pub native_strings: usize,
     pub shared: usize,
+    pub returned: usize,
+    pub truncated: bool,
     pub strings: Vec<Shared>,
 }
 
@@ -161,11 +166,14 @@ pub fn compare(
             .cmp(&a.native.len())
             .then_with(|| a.text.cmp(&b.text))
     });
+    let matched = rows.len();
     rows.truncate(limit);
     Report {
         dex_strings: dex.len(),
         native_strings: union.len(),
         shared,
+        returned: rows.len(),
+        truncated: matched > rows.len(),
         strings: rows,
     }
 }

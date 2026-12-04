@@ -121,6 +121,8 @@ data class StringCrossReference(
     val dex_strings: Int = 0,
     val native_strings: Int = 0,
     val shared: Int = 0,
+    val returned: Int = 0,
+    val truncated: Boolean = false,
     val strings: List<SharedString> = emptyList()
 )
 

@@ -733,7 +733,10 @@ private fun StringXrefCard(
                 )
                 else -> {
                     Text(
-                        "${formatCount(reference.dex_strings.toLong())} DEX literals · ${formatCount(reference.native_strings.toLong())} native strings · ${reference.shared} shared",
+                        buildString {
+                            append("${formatCount(reference.dex_strings.toLong())} DEX literals · ${formatCount(reference.native_strings.toLong())} native strings · ${reference.shared} shared")
+                            if (reference.truncated) append(" · list capped at ${reference.returned}")
+                        },
                         fontSize = 12.sp,
                         color = colors.textSecondary
                     )
