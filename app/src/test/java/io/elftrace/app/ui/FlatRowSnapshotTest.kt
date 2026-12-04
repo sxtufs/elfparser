@@ -1,17 +1,21 @@
 package io.elftrace.app.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,11 +24,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.BottomNavBar
+import io.elftrace.app.ELFTraceTopTabBar
 import io.elftrace.app.viewmodel.Screen
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.FlatRow
 import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,6 +143,82 @@ class FlatRowSnapshotTest {
         listOf("Files", "Code", "Analysis", "Plugins")
             .forEach { compose.onNodeWithText(it).assertIsDisplayed() }
         snapshot("bottom-nav-phone")
+    }
+
+    /**
+     * The old 64 dp bar squeezed Material's navigation item below the height its
+     * icon capsule and label need, so the labels were shaved off at the bottom
+     * edge of the screen. The bar now sizes its own row, pads for the system
+     * navigation inset, and paints the elevated surface under that inset: every
+     * label has to sit inside its item, and the tint has to reach the last row.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun bottom_nav_labels_fit_inside_the_bar() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                        BottomNavBar(currentScreen = Screen.Code, onNavigate = {}, colors = DarkThemeColors)
+                    }
+                }
+            }
+        }
+        val window = compose.onRoot().getUnclippedBoundsInRoot()
+        var previousLeft = window.left - 1.dp
+        listOf("Files", "Code", "Analysis", "Plugins").forEach { label ->
+            val item = compose.onNodeWithText(label).getUnclippedBoundsInRoot()
+            val text = compose.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue("$label starts above its item ($text vs $item)", text.top >= item.top)
+            assertTrue("$label is clipped by the bar ($text vs $item)", text.bottom <= item.bottom)
+            assertTrue("$label runs off the window ($item vs $window)", item.bottom <= window.bottom)
+            assertTrue("$label is out of order", item.left > previousLeft)
+            previousLeft = item.left
+        }
+
+        val density = compose.density.density
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val x = (((window.left + window.right).value / 2f) * density).toInt()
+        val bottomPx = (window.bottom.value * density).toInt()
+        assertEquals(DarkThemeColors.surface, Color(bitmap.getPixel(x, bottomPx - 2)))
+        assertEquals(DarkThemeColors.surface, Color(bitmap.getPixel(x, bottomPx - 40)))
+        snapshot("bottom-nav-labels")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun top_tabs_phone() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    ELFTraceTopTabBar(
+                        selectedTabIndex = 0,
+                        tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
+                        onTabSelected = {}
+                    )
+                }
+            }
+        }
+        val bar = compose.onNodeWithText("Disasm").getUnclippedBoundsInRoot()
+        assertEquals("tab strip height", 44f, (bar.bottom - bar.top).value, 0.5f)
+        snapshot("top-tabs-phone")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h600dp-xhdpi")
+    fun bottom_nav_wide() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                        BottomNavBar(currentScreen = Screen.Analysis, onNavigate = {}, colors = DarkThemeColors)
+                    }
+                }
+            }
+        }
+        listOf("Files", "Code", "Analysis", "Plugins")
+            .forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        snapshot("bottom-nav-wide")
     }
 
     private fun snapshot(name: String) {
