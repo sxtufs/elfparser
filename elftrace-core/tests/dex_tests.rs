@@ -44,6 +44,31 @@ fn lists_classes_with_method_counts() {
 }
 
 #[test]
+fn lists_methods_of_a_class() {
+    let methods = dex::methods(&fixture(), "Lio/elftrace/app/ui/WindowLayout;").expect("parses");
+    assert_eq!(methods.len(), 14);
+    assert!(methods.iter().any(|m| m.name == "<init>"));
+    assert!(methods.iter().all(|m| !m.return_type.is_empty()));
+    assert!(dex::methods(&fixture(), "Lcom/example/Missing;").is_err());
+}
+
+#[test]
+fn decompiles_one_class() {
+    let source = dex::decompile(&fixture(), "Lio/elftrace/app/ui/WindowLayout;").expect("parses");
+    assert!(
+        source.contains("WindowLayout"),
+        "unexpected output: {source}"
+    );
+    assert!(source.contains("data class"), "unexpected output: {source}");
+
+    let companion =
+        dex::decompile(&fixture(), "Lio/elftrace/app/ui/WindowLayout$Companion;").expect("parses");
+    assert!(companion.contains("Companion"));
+    assert!(companion.contains("class"));
+    assert!(dex::decompile(&fixture(), "Lcom/example/Missing;").is_err());
+}
+
+#[test]
 fn a_corrupted_dex_is_an_error_not_a_panic() {
     let mut bytes = fixture();
     let middle = bytes.len() / 2;

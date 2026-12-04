@@ -236,7 +236,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: [&str; 35] = [
+const TOOL_NAMES: [&str; 37] = [
     "current_file",
     "list_imports",
     "elf_info",
@@ -272,6 +272,8 @@ const TOOL_NAMES: [&str; 35] = [
     "apk_info",
     "dex_info",
     "dex_classes",
+    "dex_methods",
+    "dex_decompile",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -558,6 +560,22 @@ fn tool_definitions() -> Value {
                 "filter": string_prop("Case-insensitive substring of the class descriptor"),
                 "limit": int_prop("Maximum classes to return (default 200, max 5000)")
             }), &["path"])
+        },
+        {
+            "name": "dex_methods",
+            "description": "List the methods a class declares: name, return type, parameters, access flags and whether it has code. 'class' is the descriptor exactly as dex_classes returns it (e.g. Lcom/example/Foo;).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .dex file"),
+                "class": string_prop("Class descriptor, e.g. Lcom/example/Foo;")
+            }), &["path", "class"])
+        },
+        {
+            "name": "dex_decompile",
+            "description": "Decompile one class to Java/Kotlin source with droidsaw. The emitter picks Java or Kotlin from the class's shape; output is truncated at 200 KB. Decompiling costs about 20 ms per class, so ask one class at a time.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to a .dex file"),
+                "class": string_prop("Class descriptor, e.g. Lcom/example/Foo;")
+            }), &["path", "class"])
         },
         {
             "name": "triage_constant",
@@ -855,6 +873,8 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_info" => tool_apk_info(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
+        "dex_methods" => tool_dex_methods(host, args),
+        "dex_decompile" => tool_dex_decompile(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2117,6 +2137,36 @@ fn tool_dex_classes(_host: &mut Host, args: &Value) -> Result<String, String> {
     let limit = optional_usize(args, "limit", 200)?.min(5000);
     let classes = crate::dex::classes(&bytes, filter.as_deref(), limit)?;
     serde_json::to_string(&classes).map_err(|e| e.to_string())
+}
+
+fn tool_dex_methods(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let class = string_arg(args, "class")?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let methods = crate::dex::methods(&bytes, &class)?;
+    serde_json::to_string(&methods).map_err(|e| e.to_string())
+}
+
+fn tool_dex_decompile(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let class = string_arg(args, "class")?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let mut source = crate::dex::decompile(&bytes, &class)?;
+    let mut truncated = false;
+    if source.len() > 200_000 {
+        let cut = (0..=200_000)
+            .rev()
+            .find(|index| source.is_char_boundary(*index))
+            .unwrap_or(0);
+        source.truncate(cut);
+        truncated = true;
+    }
+    serde_json::to_string(&serde_json::json!({
+        "class": class,
+        "source": source,
+        "truncated": truncated
+    }))
+    .map_err(|e| e.to_string())
 }
 
 fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String> {

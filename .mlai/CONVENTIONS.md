@@ -12,3 +12,8 @@
 
 ## MCP file access
 - Shared-storage paths are accepted only when the app registered the all-files grant (`set_shared_access(true)`) **and** the path resolves lexically inside `import_dir()`. Keep both checks together in `file_arg`; `list_imports` must list the same folder.
+
+## DEX
+- `droidsaw-dex` 2.0.0 (BSD-3-Clause) is the DEX engine; `src/dex.rs` wraps it. Before any DEX rewrite, `dex::summarize` must report `roundtrip_identical: true`. Preservation mode means `preserve_map_list_order`, `preserve_encoded_value_width`, `preserve_data_section_layout`, `preserve_input_checksums`; a DEX that cannot round-trip exactly is read-only.
+- Fixture: `tests/fixtures/sample.dex` (6.6 KB, DEX 037, 3 classes / 37 methods / 124 strings). `tests/dex_tests.rs` pins the counts, the descriptor filter and the corrupted-input error.
+- Measured on 14 real DEX files (our APK plus Amaze): exact class/method/string parity with androguard, 14/14 byte-identical round trips, 0 panics in 1,200 mutated inputs, +699 KB stripped arm64 with the decompiler (+211 KB parse-only). Decompiling averages ~21 ms/class, so never decompile a whole DEX inline; do it per class in the background.

@@ -80,6 +80,58 @@ pub fn summarize(bytes: &[u8]) -> Result<DexSummary, String> {
     Ok(summary)
 }
 
+/// One method declared by a class.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MethodInfo {
+    pub name: String,
+    pub return_type: String,
+    pub parameters: Vec<String>,
+    pub access_flags: u32,
+    pub is_direct: bool,
+    pub has_code: bool,
+}
+
+/// Methods declared by one class, in the order the class data stores them.
+pub fn methods(bytes: &[u8], descriptor: &str) -> Result<Vec<MethodInfo>, String> {
+    let dex = parse(bytes)?;
+    let (index, def) = dex
+        .find_class(descriptor)
+        .ok_or_else(|| format!("class '{descriptor}' is not defined in this DEX"))?;
+    if dex.get_type_descriptor(def.class_idx).ok().as_deref() != Some(descriptor) {
+        return Err(format!("class '{descriptor}' is not defined in this DEX"));
+    }
+    let methods = dex
+        .list_methods(index, bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(methods
+        .into_iter()
+        .map(|method| MethodInfo {
+            name: method.name,
+            return_type: method.return_type,
+            parameters: method.parameters,
+            access_flags: method.access_flags,
+            is_direct: method.is_direct,
+            has_code: method.has_code,
+        })
+        .collect())
+}
+
+/// Decompile one class to Java/Kotlin source. The emitter picks the language
+/// from the class's shape, so the result is not always Java.
+pub fn decompile(bytes: &[u8], descriptor: &str) -> Result<String, String> {
+    let dex = parse(bytes)?;
+    let (_, def) = dex
+        .find_class(descriptor)
+        .ok_or_else(|| format!("class '{descriptor}' is not defined in this DEX"))?;
+    if dex.get_type_descriptor(def.class_idx).ok().as_deref() != Some(descriptor) {
+        return Err(format!("class '{descriptor}' is not defined in this DEX"));
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        droidsaw_dex::classes::decompile_class(&dex, bytes, def)
+    }))
+    .map_err(|_| format!("decompiling '{descriptor}' panicked"))
+}
+
 /// Every class definition, in `class_defs` order. `filter` is a
 /// case-insensitive substring match on the descriptor.
 pub fn classes(bytes: &[u8], filter: Option<&str>, limit: usize) -> Result<Vec<ClassInfo>, String> {
