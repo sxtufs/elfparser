@@ -1132,7 +1132,7 @@ private fun StringXrefCard(
 }
 
 @Composable
-private fun CodeXrefCard(
+internal fun CodeXrefCard(
     report: PackageXref?,
     loading: Boolean,
     error: String?,
@@ -1248,6 +1248,7 @@ private fun CodeXrefCard(
                     enabled = target.isNotBlank() && !loading
                 ) { Text("Look up", fontSize = 13.sp) }
                 if (loading) {
+                    Spacer(Modifier.width(10.dp))
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
             }
@@ -1294,13 +1295,23 @@ private fun CodeXrefCard(
                                             "${hit.`class`}->${hit.method}",
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace,
-                                            color = colors.textPrimary
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (hit.proto.isNotEmpty()) {
-                                            Text(hit.proto, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = colors.textSecondary)
+                                            Text(
+                                                hit.proto,
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     hit.calls?.let { calls ->
+                                        Spacer(Modifier.width(8.dp))
                                         MetaChip(if (calls == 1) "1 call" else "$calls calls")
                                     }
                                 }
