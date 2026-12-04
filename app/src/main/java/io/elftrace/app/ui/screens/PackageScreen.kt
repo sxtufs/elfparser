@@ -398,6 +398,7 @@ private fun IdentityCard(summary: PackageSummary, error: String?) {
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )
+            summary.manifest?.label?.let { KeyValue("Label", it) }
             KeyValue("Version", summary.version_name?.let { "$it (${summary.version_code ?: "?"})" } ?: "—")
             KeyValue("SDK", "min ${summary.min_sdk ?: "?"} · target ${summary.target_sdk ?: "?"}")
             KeyValue("ABIs", summary.abis.joinToString(", ").ifEmpty { "none" })

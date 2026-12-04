@@ -22,6 +22,7 @@ pub mod model;
 pub mod patcher;
 pub mod plugins;
 pub mod propagation;
+pub mod resources;
 pub mod scanner;
 pub mod signatures;
 pub mod triage;

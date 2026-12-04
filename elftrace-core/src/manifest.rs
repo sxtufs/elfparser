@@ -2,7 +2,7 @@
 //! permissions, exported components and the application flags that change how
 //! the package behaves at install or launch time.
 
-use crate::axml::{self, Element};
+use crate::axml::{self, Element, Value};
 
 /// What the manifest declares. Every field is optional because hostile or
 /// hand-built packages routinely omit required ones.
@@ -16,6 +16,11 @@ pub struct Manifest {
     pub compile_sdk: Option<i64>,
     pub label: Option<String>,
     pub icon: Option<String>,
+    /// The resource id `android:label` / `android:icon` name, when the
+    /// manifest uses a reference instead of a literal. `apk::manifest` uses
+    /// them to resolve the text through `resources.arsc`.
+    pub label_ref: Option<u32>,
+    pub icon_ref: Option<u32>,
     pub debuggable: Option<bool>,
     pub allow_backup: Option<bool>,
     pub extract_native_libs: Option<bool>,
@@ -32,6 +37,13 @@ pub struct Manifest {
     pub launcher: Option<String>,
     /// Shared native libraries the package loads (`uses-native-library`).
     pub shared_libraries: Vec<String>,
+}
+
+fn reference(value: Option<&Value>) -> Option<u32> {
+    match value {
+        Some(Value::Reference(id)) => Some(*id),
+        _ => None,
+    }
 }
 
 fn component_name(raw: &str, package: Option<&str>) -> String {
@@ -105,6 +117,8 @@ pub fn from_element(root: &Element) -> Manifest {
     };
     manifest.label = application.text("label");
     manifest.icon = application.text("icon");
+    manifest.label_ref = reference(application.attribute("label"));
+    manifest.icon_ref = reference(application.attribute("icon"));
     manifest.debuggable = application.boolean("debuggable");
     manifest.allow_backup = application.boolean("allowBackup");
     manifest.extract_native_libs = application.boolean("extractNativeLibs");

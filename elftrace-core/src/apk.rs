@@ -1137,12 +1137,27 @@ pub struct HermesBundle {
     pub error: Option<String>,
 }
 
-/// Read the manifest facts out of an APK buffer.
+/// Read the manifest facts out of an APK buffer, resolving `android:label` and
+/// `android:icon` through `resources.arsc` when the manifest references them.
 pub fn manifest(package: &Package, bytes: &[u8]) -> Result<crate::manifest::Manifest, String> {
     let entry = find(package, "AndroidManifest.xml")
         .ok_or("the package has no AndroidManifest.xml at its root")?;
     let data = extract(bytes, entry)?;
-    crate::manifest::parse(&data)
+    let mut facts = crate::manifest::parse(&data)?;
+    if facts.label_ref.is_some() || facts.icon_ref.is_some() {
+        let table = find(package, "resources.arsc")
+            .and_then(|entry| extract(bytes, entry).ok())
+            .and_then(|data| crate::resources::parse(&data).ok());
+        if let Some(table) = table {
+            if facts.label_ref.is_some() {
+                facts.label = facts.label_ref.and_then(|id| table.text(id));
+            }
+            if facts.icon_ref.is_some() {
+                facts.icon = facts.icon_ref.and_then(|id| table.text(id));
+            }
+        }
+    }
+    Ok(facts)
 }
 
 /// Summarise an APK: identity and SDK range, native libraries, DEX list and
