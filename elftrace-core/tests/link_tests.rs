@@ -88,10 +88,7 @@ fn an_export_the_dex_does_not_declare_is_reported() {
         .undeclared_exports
         .iter()
         .any(|e| e.symbol == "Java_elftrace_probe_abort" && e.abi == "arm64-v8a"));
-    assert!(report
-        .undeclared_exports
-        .iter()
-        .all(|e| e.address != 0));
+    assert!(report.undeclared_exports.iter().all(|e| e.address != 0));
 }
 
 #[test]

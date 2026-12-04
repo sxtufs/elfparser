@@ -131,9 +131,7 @@ pub fn jni_mangle(name: &str) -> String {
             0x005F => out.push_str("_1"),
             0x003B => out.push_str("_2"),
             0x005B => out.push_str("_3"),
-            0x0030..=0x0039 | 0x0041..=0x005A | 0x0061..=0x007A => {
-                out.push(unit as u8 as char)
-            }
+            0x0030..=0x0039 | 0x0041..=0x005A | 0x0061..=0x007A => out.push(unit as u8 as char),
             _ => out.push_str(&format!("_0{unit:04x}")),
         }
     }
@@ -211,7 +209,8 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
             Err(e) => report.errors.push(format!("{}: {e}", entry.name)),
         }
     }
-    declared.sort_by(|a, b| (&a.class, &a.name, &a.signature).cmp(&(&b.class, &b.name, &b.signature)));
+    declared
+        .sort_by(|a, b| (&a.class, &a.name, &a.signature).cmp(&(&b.class, &b.name, &b.signature)));
     declared.dedup();
     report.declared = declared.len();
 
@@ -249,8 +248,7 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
     let mut used: Used = BTreeMap::new();
     let mut methods = Vec::with_capacity(declared.len());
     for method in &declared {
-        let (found, missing_in, registered) =
-            match_method(method, &abis, &libraries, &mut used);
+        let (found, missing_in, registered) = match_method(method, &abis, &libraries, &mut used);
         let candidates = if found.is_empty() {
             near_misses(method, &libraries)
         } else {
@@ -428,10 +426,7 @@ mod tests {
         }
     }
 
-    fn lib(
-        exports: &[(&str, u64)],
-        registered: &[(&str, &str, u64)],
-    ) -> LibJni {
+    fn lib(exports: &[(&str, u64)], registered: &[(&str, &str, u64)]) -> LibJni {
         LibJni {
             exports: exports.iter().map(|(s, a)| (*a, s.to_string())).collect(),
             registered: registered
@@ -445,7 +440,10 @@ mod tests {
         let mut map: Libraries = BTreeMap::new();
         map.insert(
             "arm64-v8a".to_string(),
-            libraries.iter().map(|(n, j)| (n.to_string(), j.clone())).collect(),
+            libraries
+                .iter()
+                .map(|(n, j)| (n.to_string(), j.clone()))
+                .collect(),
         );
         map
     }
@@ -453,9 +451,15 @@ mod tests {
     #[test]
     fn mangles_the_jni_way() {
         assert_eq!(jni_mangle("com/example/Foo"), "com_example_Foo");
-        assert_eq!(jni_mangle("com/example/Foo$Bar"), "com_example_Foo_00024Bar");
+        assert_eq!(
+            jni_mangle("com/example/Foo$Bar"),
+            "com_example_Foo_00024Bar"
+        );
         assert_eq!(jni_mangle("a_b"), "a_1b");
-        assert_eq!(jni_mangle("Landroid/content/Context;"), "Landroid_content_Context_2");
+        assert_eq!(
+            jni_mangle("Landroid/content/Context;"),
+            "Landroid_content_Context_2"
+        );
         assert_eq!(jni_mangle("[[I"), "_3_3I");
         assert_eq!(jni_mangle("é"), "_000e9");
     }
@@ -478,7 +482,10 @@ mod tests {
 
     #[test]
     fn an_export_resolves_the_method() {
-        let libs = one(&[("libfoo.so", lib(&[("Java_com_example_Foo_bar", 0x1000)], &[]))]);
+        let libs = one(&[(
+            "libfoo.so",
+            lib(&[("Java_com_example_Foo_bar", 0x1000)], &[]),
+        )]);
         let mut used = BTreeMap::new();
         let (found, missing, _) = match_method(&method(), &["arm64-v8a".into()], &libs, &mut used);
         assert_eq!(missing, Vec::<String>::new());
@@ -530,7 +537,10 @@ mod tests {
     fn near_misses_are_reported_but_not_matched() {
         let libs = one(&[(
             "libfoo.so",
-            lib(&[("Java_com_example_Foo_bar__ILjava_lang_String_2V", 0x4000)], &[]),
+            lib(
+                &[("Java_com_example_Foo_bar__ILjava_lang_String_2V", 0x4000)],
+                &[],
+            ),
         )]);
         let mut used = BTreeMap::new();
         let (found, _, _) = match_method(&method(), &["arm64-v8a".into()], &libs, &mut used);
@@ -543,7 +553,10 @@ mod tests {
 
     #[test]
     fn an_abi_without_the_library_is_reported_missing() {
-        let libs = one(&[("libfoo.so", lib(&[("Java_com_example_Foo_bar", 0x1000)], &[]))]);
+        let libs = one(&[(
+            "libfoo.so",
+            lib(&[("Java_com_example_Foo_bar", 0x1000)], &[]),
+        )]);
         let mut used = BTreeMap::new();
         let abis = vec!["arm64-v8a".to_string(), "armeabi-v7a".to_string()];
         let (found, missing, _) = match_method(&method(), &abis, &libs, &mut used);
