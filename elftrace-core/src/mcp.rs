@@ -270,6 +270,7 @@ const TOOL_NAMES: &[&str] = &[
     "apk_list",
     "apk_extract",
     "apk_info",
+    "apk_native_links",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -546,6 +547,16 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk/.xapk/.zip"),
                 "libraries": bool_prop("Include the full native library list (default true)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_native_links",
+            "description": "Link the Java `native` methods an APK's DEX files declare to the code that implements them: `Java_<mangled class>_<method>` exports in its .so libraries and `RegisterNatives` tables found in them. Reports per method the ABI, library, address and how it was found ('export' or 'register_natives'), the ABI folders where a method is declared but not implemented, near-miss exports with a different signature, and Java_* exports no DEX declares. Use the address with disassemble/decompile on the library.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "filter": string_prop("Case-insensitive substring of the class descriptor or method name"),
+                "missing_only": bool_prop("Only methods not implemented in every ABI (default false)"),
+                "limit": int_prop("Maximum methods to return (default 500, max 5000)")
             }), &["path"])
         },
         {
@@ -898,6 +909,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_list" => tool_apk_list(host, args),
         "apk_extract" => tool_apk_extract(host, args),
         "apk_info" => tool_apk_info(host, args),
+        "apk_native_links" => tool_apk_native_links(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2151,6 +2163,16 @@ fn tool_apk_info(_host: &mut Host, args: &Value) -> Result<String, String> {
         summary.libraries.clear();
     }
     serde_json::to_string(&summary).map_err(|e| e.to_string())
+}
+
+fn tool_apk_native_links(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (_, bytes) = read_package(&path, args)?;
+    let filter = optional_string(args, "filter");
+    let missing_only = optional_bool(args, "missing_only", false);
+    let limit = optional_usize(args, "limit", 500)?.min(5000);
+    let value = crate::link::report_json(&bytes, filter.as_deref(), missing_only, limit)?;
+    serde_json::to_string(&value).map_err(|e| e.to_string())
 }
 
 fn tool_dex_info(_host: &mut Host, args: &Value) -> Result<String, String> {

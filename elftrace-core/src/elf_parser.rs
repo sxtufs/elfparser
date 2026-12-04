@@ -454,7 +454,16 @@ impl ElfContext {
     }
 
     pub fn open(path: &str) -> Result<Self, String> {
-        let raw = RawImage::open(path)?;
+        Self::build(path, RawImage::open(path)?)
+    }
+
+    /// The same context over bytes that are already in memory (an APK member
+    /// that was never written to disk).
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
+        Self::build("<memory>", RawImage::Owned(bytes))
+    }
+
+    fn build(path: &str, raw: RawImage) -> Result<Self, String> {
         if raw.len() < 4 || &raw[0..4] != b"\x7fELF" {
             return Err("Not a valid ELF file".to_string());
         }

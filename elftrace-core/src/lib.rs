@@ -15,6 +15,7 @@ pub mod hermes;
 pub mod il2cpp;
 pub mod jni_bridge;
 pub mod jni_resolver;
+pub mod link;
 pub mod manifest;
 pub mod mcp;
 pub mod model;

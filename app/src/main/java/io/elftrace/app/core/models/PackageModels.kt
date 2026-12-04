@@ -109,3 +109,42 @@ data class DexMethodInfo(
 )
 
 data class DexSource(val source: String = "")
+
+/** One place a `native` method was found implemented. */
+data class NativeFound(
+    val abi: String = "",
+    val library: String = "",
+    val via: String = "",
+    val symbol: String = "",
+    val address: Long = 0
+)
+
+/** A `native` method declared in the DEXes and where it resolves. */
+data class NativeMethodLink(
+    val `class`: String = "",
+    val name: String = "",
+    val signature: String = "",
+    val found: List<NativeFound> = emptyList(),
+    val missing_in: List<String> = emptyList(),
+    val candidates: List<String> = emptyList()
+)
+
+/** A `Java_*` export or `RegisterNatives` entry no DEX in the APK declares. */
+data class UndeclaredExport(
+    val abi: String = "",
+    val library: String = "",
+    val symbol: String = "",
+    val address: Long = 0
+)
+
+/** Cross-layer link: Java `native` declarations against native implementations. */
+data class NativeLinks(
+    val declared: Int = 0,
+    val resolved: Int = 0,
+    val unresolved: Int = 0,
+    val abis: List<String> = emptyList(),
+    val methods: List<NativeMethodLink> = emptyList(),
+    val undeclared_exports: List<UndeclaredExport> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val truncated: Boolean = false
+)

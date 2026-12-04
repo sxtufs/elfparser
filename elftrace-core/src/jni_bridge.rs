@@ -1324,3 +1324,19 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexDecompile0(
         jstring_or_null(env, payload)
     })
 }
+
+/// Cross-layer link for the Package screen: declared `native` methods against
+/// the `Java_*` exports and `RegisterNatives` tables of the shipped libraries.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkNativeLinks0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path)
+            .and_then(|path| read_bytes(&path))
+            .and_then(|bytes| crate::link::report_json(&bytes, None, false, 300));
+        jstring_or_null(env, package_json(result))
+    })
+}

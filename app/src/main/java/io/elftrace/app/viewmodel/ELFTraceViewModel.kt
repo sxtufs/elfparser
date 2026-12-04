@@ -268,6 +268,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val packageLoading: StateFlow<Boolean> = _packageLoading.asStateFlow()
     private val _packageError = MutableStateFlow<String?>(null)
     val packageError: StateFlow<String?> = _packageError.asStateFlow()
+    private val _packageLinks = MutableStateFlow<NativeLinks?>(null)
+    val packageLinks: StateFlow<NativeLinks?> = _packageLinks.asStateFlow()
 
     private val _packageDexName = MutableStateFlow("")
     val packageDexName: StateFlow<String> = _packageDexName.asStateFlow()
@@ -298,6 +300,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _packageLoading.value = true
             _packageError.value = null
             _packageSummary.value = null
+            _packageLinks.value = null
             closePackageDex()
             dexCache.clear()
             try {
@@ -307,6 +310,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _packageError.value = error
                 } else {
                     _packageSummary.value = packageGson.fromJson(json, PackageSummary::class.java)
+                    _packageLinks.value = runCatching {
+                        packageGson.fromJson(
+                            JNIBridge.apkNativeLinks(path),
+                            NativeLinks::class.java
+                        )
+                    }.getOrNull()?.takeIf { it.declared > 0 || it.undeclared_exports.isNotEmpty() }
                 }
             } catch (t: Throwable) {
                 _packageError.value = t.message ?: "Could not read the package"

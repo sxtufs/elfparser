@@ -7,8 +7,14 @@
 - Emulator hooks run inside a Unicorn callback: a Rust panic there aborts the process instead of failing a test. Add signed offsets in signed space (the AArch64 `va_list` `gr_offs` is negative) and never let a guest-supplied width or length size an allocation.
 - 32-bit x86 return values go to `EAX`; `RAX` is a no-op in 32-bit mode, and `GS_BASE` is too, so i386 has no thread pointer to set.
 
+## APK signing verification
+- `apk::signing` checks the v2 block, it does not just read it: content digest = H(`0x5a` || chunkCount LE32 || all chunk digests), each chunk hash = H(`0xa5` || len LE32 || chunk) over head / central directory / EOCD (CD offset replaced by block start), 1 MiB chunks.
+- Algorithm IDs follow apksig: `0x0101`/`0x0102` RSA-PSS SHA-256/512, `0x0103`/`0x0104` PKCS#1 v1.5 SHA-256/512, `0x0201`/`0x0202` ECDSA SHA-256/512. Anything else is reported `unsupported`, never `verified`.
+- The digest sequence and each record in it, and the signature list and each signature record, are both length-prefixed. `first_signer` strips the field prefix, so walk its records directly.
+- Do not add `.apk` fixtures: the root `.gitignore` ignores `*.apk`, so `apk_tests` builds and signs a synthetic APK in-process (`signed_apk` + `rand` dev-dependency) instead.
+
 ## Native library
-- Adding a JNI entry point means rebuilding `app/src/main/jniLibs/arm64-v8a/libelftrace.so` (it is committed, CI cannot rebuild it here) or the app aborts on the first call. Use the full CI env: `ANDROID_NDK_HOME=/opt/android-ndk-r30`, `LDFLAGS=-L elftrace-core/android`, `CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=elftrace-core/android/android.toolchain.cmake`, bindgen args against `$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot`, then `cargo ndk -t arm64-v8a -p 24 -o ../app/src/main/jniLibs build --release`. A stale Unicorn cmake cache keeps `-mcx16` for the aarch64 compiler: delete `target/aarch64-linux-android/release/build/unicorn-engine-sys-*` first. Verify with `llvm-nm -D --defined-only`.
+- Adding a JNI entry point means rebuilding `app/src/main/jniLibs/arm64-v8a/libelftrace.so` (it is gitignored; the release APK build cannot rebuild it here) or the app aborts on the first call. Use the full CI env: `ANDROID_NDK_HOME=/opt/android-ndk-r30`, `LDFLAGS=-L<abs>/elftrace-core/android`, `CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=<abs>/elftrace-core/android/android.toolchain.cmake`, bindgen args against `$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot`, then `cargo ndk -t arm64-v8a -p 24 -o ../app/src/main/jniLibs build --release`. Toolchain paths must be absolute; a relative one fails with `CMAKE_C_COMPILER not set`. Needs `ninja-build`. A stale Unicorn cmake cache keeps `-mcx16` for the aarch64 compiler: delete `target/aarch64-linux-android/release/build/unicorn-engine-sys-*` first. Verify with `llvm-nm -D --defined-only`.
 
 ## MCP file access
 - Shared-storage paths are accepted only when the app registered the all-files grant (`set_shared_access(true)`) **and** the path resolves lexically inside `import_dir()`. Keep both checks together in `file_arg`; `list_imports` must list the same folder.

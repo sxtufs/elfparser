@@ -64,8 +64,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.elftrace.app.core.models.DexClassInfo
 import io.elftrace.app.core.models.DexMethodInfo
+import io.elftrace.app.core.models.NativeLinks
 import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageSummary
+import io.elftrace.app.ui.theme.AmberAccent
+import io.elftrace.app.ui.theme.GreenAccent
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import java.io.File
@@ -86,6 +89,7 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val summary by viewModel.packageSummary.collectAsStateWithLifecycle()
     val loading by viewModel.packageLoading.collectAsStateWithLifecycle()
     val error by viewModel.packageError.collectAsStateWithLifecycle()
+    val links by viewModel.packageLinks.collectAsStateWithLifecycle()
 
     val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
     val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
@@ -176,7 +180,8 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 summary = summary!!,
                 error = error,
                 onOpenDex = ::openDex,
-                onOpenLibrary = { entry -> viewModel.openPackageLibrary(apkPath, entry) }
+                onOpenLibrary = { entry -> viewModel.openPackageLibrary(apkPath, entry) },
+                links = links
             )
         }
     }
@@ -260,10 +265,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     summary: PackageSummary,
     error: String?,
     onOpenDex: (String) -> Unit,
-    onOpenLibrary: (String) -> Unit
+    onOpenLibrary: (String) -> Unit,
+    links: NativeLinks? = null
 ) {
     item(key = "identity") { IdentityCard(summary, error) }
     item(key = "signing") { SigningCard(summary) }
+    links?.let { item(key = "links") { NativeLinksCard(it) } }
     item(key = "dex-title") { SectionHeading("DEX files", "${summary.dex.size} in this package") }
     if (summary.dex.isEmpty()) {
         item(key = "dex-empty") { StatusCard("No classes.dex found in this archive") }
@@ -314,6 +321,63 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     }
     items(summary.libraries, key = { "lib-${it.abi}-${it.name}" }) { library ->
         LibraryRow(library, onOpenLibrary)
+    }
+}
+
+@Composable
+private fun NativeLinksCard(links: NativeLinks) {
+    val colors = LocalELFTraceColors.current
+    val missing = links.methods.filter { it.missing_in.isNotEmpty() }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "JAVA ↔ NATIVE",
+                fontSize = 10.sp,
+                letterSpacing = 1.4.sp,
+                color = colors.textSecondary,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                "${links.resolved} of ${links.declared} native methods implemented",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (links.unresolved == 0) GreenAccent else colors.textPrimary
+            )
+            if (links.abis.isNotEmpty()) {
+                Text(links.abis.joinToString(" · "), fontSize = 11.sp, color = colors.textSecondary)
+            }
+            missing.take(4).forEach { method ->
+                Text(
+                    "no implementation: ${method.`class`.removePrefix("L").removeSuffix(";")}#${method.name}",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.textSecondary
+                )
+            }
+            if (missing.size > 4) {
+                Text("+${missing.size - 4} more", fontSize = 11.sp, color = colors.textSecondary)
+            }
+            if (links.undeclared_exports.isNotEmpty()) {
+                Text(
+                    "${links.undeclared_exports.size} native exports no DEX declares",
+                    fontSize = 11.sp,
+                    color = AmberAccent
+                )
+                links.undeclared_exports.take(3).forEach { export ->
+                    Text(
+                        export.symbol,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary
+                    )
+                }
+            }
+        }
     }
 }
 

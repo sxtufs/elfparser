@@ -78,12 +78,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Package (APK/DEX) inspection. These read a file by path and have no
         // handle; every call returns JSON, with `{"error":"..."}` on failure.
         @JvmStatic private external fun apkInfo0(path: String): String
+        @JvmStatic private external fun apkNativeLinks0(path: String): String
         @JvmStatic private external fun dexInfo0(path: String): String
         @JvmStatic private external fun dexClasses0(path: String, filter: String, limit: Int): String
         @JvmStatic private external fun dexMethods0(path: String, descriptor: String): String
         @JvmStatic private external fun dexDecompile0(path: String, descriptor: String): String
 
         fun apkInfo(path: String): String = apkInfo0(path)
+        fun apkNativeLinks(path: String): String = apkNativeLinks0(path)
         fun dexInfo(path: String): String = dexInfo0(path)
         fun dexClasses(path: String, filter: String, limit: Int): String =
             dexClasses0(path, filter, limit)

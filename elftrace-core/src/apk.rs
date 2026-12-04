@@ -74,7 +74,7 @@ fn kind_of(name: &str) -> &'static str {
     }
 }
 
-fn abi_of(name: &str) -> Option<String> {
+pub fn abi_of(name: &str) -> Option<String> {
     let rest = name.strip_prefix("lib/")?;
     let abi = rest.split('/').next()?;
     if abi.is_empty() {
