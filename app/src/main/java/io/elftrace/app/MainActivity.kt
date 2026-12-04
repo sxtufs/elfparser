@@ -8,13 +8,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,14 +198,15 @@ internal fun BottomNavBar(
     // With the keyboard up the navigation-bar inset sits under the IME, so
     // honouring it would leave a dead band between the bar and the keyboard.
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    // Flat and edge to edge, closed by the same hairline as the top tab strip:
-    // no card, no side margins, nothing floating over the list. The tint is
-    // painted before the inset padding, so it runs under the system bar while
-    // the labels always sit above it.
+    // Flat, edge to edge and on the page background — the same surface as the
+    // top strip, so the chrome around the content reads as one frame. No
+    // hairline above it; the selected item's tint does the separating. The
+    // background is painted before the inset padding, so it runs under the
+    // system bar while the labels always sit above it.
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surface)
+            .background(colors.bg)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(
                     if (imeVisible) WindowInsetsSides.Horizontal
@@ -213,7 +214,6 @@ internal fun BottomNavBar(
                 )
             )
     ) {
-        HorizontalDivider(color = colors.border, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -233,7 +233,7 @@ internal fun BottomNavBar(
 }
 
 /** Content height, excluding the system navigation inset below it. */
-private val BottomBarContentHeight = 60.dp
+private val BottomBarContentHeight = 64.dp
 
 @Composable
 private fun RowScope.BottomNavItem(
@@ -247,7 +247,15 @@ private fun RowScope.BottomNavItem(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .selectable(selected = selected, onClick = onClick, role = Role.Tab),
+            // No ripple: the tinted capsule and the label weight change are the
+            // whole feedback, so tapping does not flash a grey box over the bar.
+            .selectable(
+                selected = selected,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -290,7 +298,12 @@ private val navDestinations = listOf(
     NavDestination(Screen.Plugins, Icons.Default.Extension, "Plugins")
 )
 
-/** The top navigation strip: one flat row of tabs on the page background, closed by a hairline. */
+/**
+ * The top navigation strip: one flat row of tabs on the page background. It has
+ * no closing hairline and no indicator bar under the current tab — the strip and
+ * the content below it read as one surface, and the selected tab is marked by
+ * its colour and weight alone.
+ */
 @Composable
 fun ELFTraceTopTabBar(
     selectedTabIndex: Int,
@@ -298,43 +311,36 @@ fun ELFTraceTopTabBar(
     onTabSelected: (Int) -> Unit
 ) {
     val colors = LocalELFTraceColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        TabRow(
-            selectedTabIndex = selectedTabIndex,
-            containerColor = colors.bg,
-            indicator = { tabPositions ->
-                if (selectedTabIndex < tabPositions.size) {
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
-                        color = colors.primary,
-                        height = 2.dp
-                    )
-                }
-            },
-            divider = {}
-        ) {
-            tabs.forEachIndexed { index, title ->
-                val selected = selectedTabIndex == index
-                Tab(
-                    selected = selected,
-                    onClick = { onTabSelected(index) },
-                    modifier = Modifier.height(TopTabHeight),
-                    selectedContentColor = topTabLabelColor(true, colors),
-                    unselectedContentColor = topTabLabelColor(false, colors),
-                    text = {
-                        Text(
-                            text = title,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            letterSpacing = 0.3.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+    Row(modifier = Modifier.fillMaxWidth().background(colors.bg)) {
+        tabs.forEachIndexed { index, title ->
+            val selected = selectedTabIndex == index
+            // Hand-rolled instead of Material's `Tab`, which always draws a
+            // rectangular ripple and its own indicator. A tab is a view switch,
+            // so the label colour is the whole feedback.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(TopTabHeight)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onTabSelected(index) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = title,
+                    color = topTabLabelColor(selected, colors),
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.3.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
-        HorizontalDivider(color = colors.border, thickness = 1.dp)
     }
 }
 

@@ -253,8 +253,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         }
 
         Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = colors.border, thickness = 1.dp)
-        Spacer(Modifier.height(5.dp))
 
         // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
