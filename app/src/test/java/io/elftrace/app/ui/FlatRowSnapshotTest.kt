@@ -146,18 +146,18 @@ class FlatRowSnapshotTest {
     }
 
     /**
-     * The old 64 dp bar squeezed Material's navigation item below the height its
-     * icon capsule and label need, so the labels were shaved off at the bottom
-     * edge of the screen. The bar now sizes its own row, pads for the system
-     * navigation inset, and paints the elevated surface under that inset: every
-     * label has to sit inside its item, and the tint has to reach the last row.
+     * The bar has to size its own row, pad for the system navigation inset and
+     * sit flat on the page background — no elevated tint, no hairline above it.
+     * The parent here is deliberately a different colour ([DarkThemeColors.card])
+     * so "the bar paints bg" and "no divider line across it" are both real
+     * assertions rather than comparisons with the window behind it.
      */
     @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun bottom_nav_labels_fit_inside_the_bar() {
         compose.setContent {
             ELFTraceTheme {
-                Surface(color = DarkThemeColors.bg) {
+                Surface(color = DarkThemeColors.card) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
                         BottomNavBar(currentScreen = Screen.Code, onNavigate = {}, colors = DarkThemeColors)
                     }
@@ -166,6 +166,7 @@ class FlatRowSnapshotTest {
         }
         val window = compose.onRoot().getUnclippedBoundsInRoot()
         var previousLeft = window.left - 1.dp
+        var barTop = window.bottom
         listOf("Files", "Code", "Analysis", "Plugins").forEach { label ->
             val item = compose.onNodeWithText(label).getUnclippedBoundsInRoot()
             val text = compose.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -174,14 +175,24 @@ class FlatRowSnapshotTest {
             assertTrue("$label runs off the window ($item vs $window)", item.bottom <= window.bottom)
             assertTrue("$label is out of order", item.left > previousLeft)
             previousLeft = item.left
+            barTop = minOf(barTop, item.top)
         }
+        assertEquals(
+            "bar content height",
+            64f,
+            (window.bottom - barTop).value,
+            0.5f
+        )
 
         val density = compose.density.density
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         val x = (((window.left + window.right).value / 2f) * density).toInt()
         val bottomPx = (window.bottom.value * density).toInt()
-        assertEquals(DarkThemeColors.surface, Color(bitmap.getPixel(x, bottomPx - 2)))
-        assertEquals(DarkThemeColors.surface, Color(bitmap.getPixel(x, bottomPx - 40)))
+        assertEquals("bar paints the page background", DarkThemeColors.bg, Color(bitmap.getPixel(x, bottomPx - 2)))
+        assertEquals("bar paints the page background", DarkThemeColors.bg, Color(bitmap.getPixel(x, bottomPx - 40)))
+        // Above the bar is the parent's card colour, with no hairline in between.
+        val cardPx = (barTop.value * density).toInt() - 2
+        assertEquals("nothing separates the bar from the content", DarkThemeColors.card, Color(bitmap.getPixel(x, cardPx)))
         snapshot("bottom-nav-labels")
     }
 
@@ -190,17 +201,47 @@ class FlatRowSnapshotTest {
     fun top_tabs_phone() {
         compose.setContent {
             ELFTraceTheme {
-                Surface(color = DarkThemeColors.bg) {
-                    ELFTraceTopTabBar(
-                        selectedTabIndex = 0,
-                        tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
-                        onTabSelected = {}
-                    )
+                // The parent is a different colour so "the strip paints bg" and
+                // "no hairline closes it" are checked against something real.
+                Surface(color = DarkThemeColors.card) {
+                    Column(Modifier.fillMaxWidth()) {
+                        ELFTraceTopTabBar(
+                            selectedTabIndex = 0,
+                            tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
+                            onTabSelected = {}
+                        )
+                        Spacer(Modifier.fillMaxWidth().height(24.dp))
+                    }
                 }
             }
         }
         val bar = compose.onNodeWithText("Disasm").getUnclippedBoundsInRoot()
         assertEquals("tab strip height", 44f, (bar.bottom - bar.top).value, 0.5f)
+
+        val density = compose.density.density
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        // 8 dp in from the left: inside the selected "Disasm" tab, left of its
+        // glyphs, so an indicator bar under it would land right here.
+        val x = (8f * density).toInt()
+        val barBottomPx = (bar.bottom.value * density).toInt()
+        assertEquals("strip paints the page background", DarkThemeColors.bg, Color(bitmap.getPixel(x, barBottomPx - 3)))
+        // No 1 dp border row where the hairline used to sit: the strip ends and
+        // the content background starts immediately.
+        (barBottomPx - 1..barBottomPx + 5).forEach { y ->
+            assertTrue(
+                "hairline at y=$y",
+                Color(bitmap.getPixel(x, y)) != DarkThemeColors.border
+            )
+        }
+        assertEquals("content resumes right under the strip", DarkThemeColors.card, Color(bitmap.getPixel(x, barBottomPx + 8)))
+        // The selected tab is marked by its colour alone: no accent bar under it.
+        val stripTopPx = maxOf(0, (bar.top.value * density).toInt() - 8)
+        (stripTopPx..barBottomPx).forEach { y ->
+            assertTrue(
+                "underline under the selected tab at y=$y",
+                Color(bitmap.getPixel(x, y)) != DarkThemeColors.primary
+            )
+        }
         snapshot("top-tabs-phone")
     }
 
