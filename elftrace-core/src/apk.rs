@@ -689,6 +689,11 @@ fn section_digest(section: &[(String, String)]) -> Option<(&'static str, &str)> 
 }
 
 /// The `subjectPublicKeyInfo` of a DER certificate, as it appears in the cert.
+///
+/// `TBSCertificate` is walked structurally: `Name` values are the only
+/// sequences whose content is a `SET`, `Validity` is the only one that starts
+/// with a `Time`, and the key is the next sequence after issuer, validity and
+/// subject have all been seen.
 fn public_key_from_certificate(certificate: &[u8]) -> Option<&[u8]> {
     let (tag, _, body, _) = der_at(certificate, 0)?;
     if tag != 0x30 {
@@ -700,13 +705,21 @@ fn public_key_from_certificate(certificate: &[u8]) -> Option<&[u8]> {
     }
     let (first, _, _, after_first) = der_at(tbs, 0)?;
     let mut at = if first == 0xa0 { after_first } else { 0 };
-    // serial, signature algorithm, issuer, validity, subject, then the key.
-    let mut seen = 0;
-    while let Some((_, encoded, _, next)) = der_at(tbs, at) {
+    let mut names = 0;
+    let mut validity = false;
+    while let Some((tag, encoded, content, next)) = der_at(tbs, at) {
         at = next;
-        seen += 1;
-        if seen == 6 {
-            return Some(encoded);
+        if tag != 0x30 {
+            continue;
+        }
+        let Some((first, _, _, _)) = der_at(content, 0) else {
+            continue;
+        };
+        match first {
+            0x31 => names += 1,
+            0x17 | 0x18 if names == 1 => validity = true,
+            _ if names == 2 && validity => return Some(encoded),
+            _ => {}
         }
     }
     None
