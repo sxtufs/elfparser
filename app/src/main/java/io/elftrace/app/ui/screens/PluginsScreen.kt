@@ -77,7 +77,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                MetaChip(plural(plugins.size, "plugin").uppercase(), tone = MetaTone.Muted)
                 MetaChip(
                     plural(totalFindings, "finding").uppercase(),
                     tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
@@ -424,7 +423,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
 }
 
 @Composable
-private fun PluginCard(
+internal fun PluginCard(
     plugin: LoadedPlugin,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -470,57 +469,62 @@ private fun PluginCard(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    FlowRow(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (!plugin.manifest.script.isNullOrBlank()) {
-                            MetaChip("RHAI", tone = MetaTone.Action)
-                        }
-                        if (!plugin.isBuiltIn) {
-                            MetaChip("CUSTOM", tone = MetaTone.Muted)
-                        }
-                        if (plugin.manifest.rules.isNotEmpty()) {
-                            MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
-                        }
-                        if (report != null) {
-                            if (report.error != null) {
-                                MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
-                            } else {
-                                MetaChip(
-                                    plural(report.total_findings, "match", "matches").uppercase(),
-                                    tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
-                                )
-                            }
-                            if (report.truncated) {
-                                MetaChip("CAPPED")
-                            }
-                        }
-                    }
-
-                    if (patchable > 0) {
                         FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.End
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (!plugin.manifest.script.isNullOrBlank()) {
+                                MetaChip("RHAI", tone = MetaTone.Action)
+                            }
+                            if (!plugin.isBuiltIn) {
+                                MetaChip("CUSTOM", tone = MetaTone.Muted)
+                            }
+                            if (plugin.manifest.rules.isNotEmpty()) {
+                                MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
+                            }
+                            if (report != null) {
+                                if (report.error != null) {
+                                    MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
+                                } else {
+                                    MetaChip(
+                                        plural(report.total_findings, "match", "matches").uppercase(),
+                                        tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
+                                    )
+                                }
+                                if (report.truncated) {
+                                    MetaChip("CAPPED")
+                                }
+                            }
+                        }
+                        if (patchable > 0) {
+                            Spacer(Modifier.width(8.dp))
                             Surface(
                                 color = colors.annotation,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
+                                    .height(30.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onPatchAll() }
                             ) {
-                                Text(
-                                    "Patch All",
-                                    color = colors.card,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    letterSpacing = 0.2.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Patch All",
+                                        color = colors.card,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        letterSpacing = 0.2.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }

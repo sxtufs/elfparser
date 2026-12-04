@@ -43,6 +43,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
@@ -551,7 +552,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$archName · $depCount · $symCount",
+                        text = "$archName   $depCount   $symCount",
                         fontFamily = FontFamily.Monospace,
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
@@ -716,11 +717,14 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(2.dp))
+                            // Fixed gap, not a dot: the column keeps its width when
+                            // the THUMB chip appears, so the sizes stay in line.
                             Text(
-                                text = "0x${"%08X".format(sym.value)}  ·  ${sym.size} B",
+                                text = "0x${"%08X".format(sym.value)}   ${sym.size} B",
                                 color = colors.textSecondary,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp
+                                fontSize = 10.sp,
+                                maxLines = 1
                             )
                         }
                         if (info.e_machine == 40 && sym.thumb) {
@@ -987,14 +991,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ) {
                                     when (binaryTab) {
                                         0 -> {
-                                            MetadataRow(
-                                                "ARCHITECTURE",
-                                                archLabel(info.e_machine) +
-                                                    "  ·  " + if (info.is_64) "64-bit" else "32-bit"
+                                            val meta = listOf(
+                                                "ARCHITECTURE" to (archLabel(info.e_machine) +
+                                                    "    " + if (info.is_64) "64-bit" else "32-bit"),
+                                                "ENTRYPOINT" to "0x" + "%08X".format(info.entry),
+                                                "SONAME" to info.soname.ifEmpty { "—" },
+                                                "INTERPRETER" to (info.interpreter ?: "none (no PT_INTERP)")
                                             )
-                                            MetadataRow("ENTRYPOINT", "0x" + "%08X".format(info.entry))
-                                            MetadataRow("SONAME", info.soname.ifEmpty { "—" })
-                                            MetadataRow("INTERPRETER", info.interpreter ?: "none (no PT_INTERP)")
+                                            meta.forEach { (label, value) ->
+                                                MetadataRow(label, value)
+                                                RowDivider()
+                                            }
                                             if (info.libraries.isEmpty()) {
                                                 Text(
                                                     "Statically linked — no shared dependencies.",
@@ -1003,24 +1010,29 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     modifier = Modifier.padding(vertical = 12.dp)
                                                 )
                                             } else {
-                                                Spacer(Modifier.height(4.dp))
-                                                info.libraries.forEach { lib ->
-                                                    Text(
-                                                        text = lib,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 18.sp,
-                                                        color = colors.textPrimary,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
+                                                info.libraries.forEachIndexed { index, lib ->
+                                                    Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .padding(vertical = 5.dp)
-                                                    )
+                                                            .heightIn(min = 40.dp)
+                                                            .padding(vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = lib,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 12.sp,
+                                                            color = colors.textPrimary,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    if (index < info.libraries.lastIndex) RowDivider()
                                                 }
                                             }
                                         }
-                                        1 -> info.segments.forEach { seg ->
+                                        1 -> info.segments.forEachIndexed { index, seg ->
                                             val isExec = seg.flags.contains("X")
                                             val target = when {
                                                 seg.vaddr > 0L -> seg.vaddr
@@ -1029,9 +1041,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             }
                                             LayoutRow(
                                                 name = seg.p_type,
-                                                detail = "0x${seg.vaddr.toString(16)}  ·  0x${seg.filesz.toString(16)} B",
+                                                offset = "0x" + seg.vaddr.toString(16),
+                                                size = "0x" + seg.filesz.toString(16) + " B",
                                                 flags = seg.flags,
                                                 isExec = isExec,
+                                                showDivider = index < info.segments.lastIndex,
                                                 onClickLabel = if (isExec) "Open segment code" else "Open segment bytes",
                                                 onClick = if (target > 0L) {
                                                     {
@@ -1042,16 +1056,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     }
                                                 } else null
                                             )
-                                            Spacer(Modifier.height(4.dp))
                                         }
-                                        else -> info.sections.forEach { sec ->
+                                        else -> info.sections.forEachIndexed { index, sec ->
                                             val isExec = sec.flags.contains("X")
                                             val vaddr = sec.vaddr
                                             LayoutRow(
                                                 name = sec.name.ifEmpty { "<unnamed>" },
-                                                detail = "0x${vaddr.toString(16)}  ·  0x${sec.size.toString(16)} B",
+                                                offset = "0x" + vaddr.toString(16),
+                                                size = "0x" + sec.size.toString(16) + " B",
                                                 flags = sec.flags,
                                                 isExec = isExec,
+                                                showDivider = index < info.sections.lastIndex,
                                                 onClickLabel = "Open section",
                                                 onClick = if (vaddr > 0L) {
                                                     {
@@ -1062,7 +1077,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     }
                                                 } else null
                                             )
-                                            Spacer(Modifier.height(4.dp))
                                         }
                                     }
                                 }
@@ -1148,63 +1162,89 @@ private fun BinaryTabRow(
     }
 }
 
-/** One segment or section: name and address on the left, permission flags on the right. */
+/** The 1 px hairline that separates flat rows; the same weight as the sheet's border. */
 @Composable
-private fun LayoutRow(
+internal fun RowDivider() {
+    val colors = LocalELFTraceColors.current
+    HorizontalDivider(thickness = 1.dp, color = colors.border)
+}
+
+/**
+ * One segment or section as a flat list row: name and offset on the left, the
+ * size right-aligned, permission flags in a narrow right column. Rows are
+ * divided by a hairline instead of being boxed, so the sheet reads as one list.
+ */
+@Composable
+internal fun LayoutRow(
     name: String,
-    detail: String,
+    offset: String,
+    size: String,
     flags: String,
     isExec: Boolean,
+    showDivider: Boolean,
     onClickLabel: String,
     onClick: (() -> Unit)?
 ) {
     val colors = LocalELFTraceColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
-            .then(
-                if (onClick != null) Modifier.clickable(
-                    role = Role.Button,
-                    onClickLabel = onClickLabel,
-                    onClick = onClick
-                ) else Modifier
-            )
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null) Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = onClickLabel,
+                        onClick = onClick
+                    ) else Modifier
+                )
+                .heightIn(min = 44.dp)
+                .padding(vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(1.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = offset,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = size,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.End,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
             Text(
-                text = name,
+                text = flags.ifEmpty { "—" },
                 fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isExec) colors.annotation else colors.address,
+                textAlign = TextAlign.End,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(1.dp))
-            Text(
-                text = detail,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.width(34.dp)
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = flags.ifEmpty { "—" },
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (isExec) colors.annotation else colors.address,
-            maxLines = 1
-        )
+        if (showDivider) RowDivider()
     }
 }
 
@@ -1213,7 +1253,7 @@ private fun LayoutRow(
  * values line up down the card instead of drifting with label length.
  */
 @Composable
-private fun MetadataRow(
+internal fun MetadataRow(
     label: String,
     value: String,
     trailing: String? = null,
@@ -1231,7 +1271,8 @@ private fun MetadataRow(
                     onClick = onClick
                 ) else Modifier
             )
-            .padding(vertical = 4.dp),
+            .heightIn(min = 40.dp)
+            .padding(vertical = 9.dp),
         verticalAlignment = Alignment.Top
     ) {
         Text(
@@ -1414,7 +1455,7 @@ private fun extractSoFromFile(apkPath: String, entryName: String, outFile: File)
 
 /** The gear's menu: a dropdown below the header card, clear of the toolbar buttons. */
 @Composable
-private fun SettingsMenu(
+internal fun SettingsMenu(
     expanded: Boolean,
     isDark: Boolean,
     mcpRunning: Boolean,
@@ -1423,14 +1464,20 @@ private fun SettingsMenu(
     onOpenMcp: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
+    // A floating popup: its own elevated surface plus a hairline and a real
+    // shadow, so it reads as a layer above the page in both themes instead of
+    // as another card in the column.
+    val itemPadding = PaddingValues(start = 14.dp, end = 20.dp, top = 2.dp, bottom = 2.dp)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         offset = DpOffset(0.dp, 6.dp),
-        containerColor = colors.card,
+        containerColor = colors.elevated,
         shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-        modifier = Modifier.widthIn(min = 152.dp)
+        tonalElevation = 0.dp,
+        shadowElevation = 10.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder),
+        modifier = Modifier.widthIn(min = 168.dp)
     ) {
         DropdownMenuItem(
             text = {
@@ -1446,12 +1493,8 @@ private fun SettingsMenu(
                     tint = if (isDark) Color(0xFFFFD54F) else colors.textSecondary
                 )
             },
+            contentPadding = itemPadding,
             onClick = onToggleTheme
-        )
-        HorizontalDivider(
-            color = colors.border,
-            thickness = 1.dp,
-            modifier = Modifier.padding(horizontal = 12.dp)
         )
         DropdownMenuItem(
             text = {
@@ -1460,6 +1503,7 @@ private fun SettingsMenu(
             leadingIcon = {
                 McpServerIcon(if (mcpRunning) colors.address else colors.textSecondary)
             },
+            contentPadding = itemPadding,
             onClick = onOpenMcp
         )
     }
