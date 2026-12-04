@@ -1,6 +1,7 @@
 package io.elftrace.app.ui
 
 import androidx.compose.ui.graphics.Color
+import io.elftrace.app.topTabLabelColor
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.LightThemeColors
 import org.junit.Assert.assertFalse
@@ -50,6 +51,28 @@ class WindowLayoutTest {
             assertTrue("annotation on chip, isDark=${colors.isDark}: $onChip", onChip >= 4.5)
             val onCard = contrast(colors.annotation, colors.card)
             assertTrue("annotation on card, isDark=${colors.isDark}: $onCard", onCard >= 4.5)
+        }
+    }
+
+    /**
+     * The tab strip used to paint every label teal, so the selected view was
+     * only distinguishable by a 2 dp underline. Only the current tab may carry
+     * the accent; the rest are muted — and both still clear 4.5:1 at 11.5sp.
+     */
+    @Test
+    fun onlyTheSelectedTopTabUsesTheAccent() {
+        for (colors in listOf(DarkThemeColors, LightThemeColors)) {
+            val selected = topTabLabelColor(selected = true, colors = colors)
+            val unselected = topTabLabelColor(selected = false, colors = colors)
+            assertTrue("inactive tab is not muted, isDark=${colors.isDark}", unselected != selected)
+            assertTrue(
+                "inactive tab uses the accent, isDark=${colors.isDark}",
+                unselected != colors.primary
+            )
+            for ((name, color) in listOf("selected" to selected, "unselected" to unselected)) {
+                val ratio = contrast(color, colors.bg)
+                assertTrue("$name tab label, isDark=${colors.isDark}: $ratio", ratio >= 4.5)
+            }
         }
     }
 

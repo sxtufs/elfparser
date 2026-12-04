@@ -9,15 +9,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,11 +199,13 @@ internal fun BottomNavBar(
     // honouring it would leave a dead band between the bar and the keyboard.
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // Flat and edge to edge, closed by the same hairline as the top tab strip:
-    // no card, no side margins, nothing floating over the list.
+    // no card, no side margins, nothing floating over the list. The tint is
+    // painted before the inset padding, so it runs under the system bar while
+    // the labels always sit above it.
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.bg)
+            .background(colors.surface)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(
                     if (imeVisible) WindowInsetsSides.Horizontal
@@ -207,29 +214,70 @@ internal fun BottomNavBar(
             )
     ) {
         HorizontalDivider(color = colors.border, thickness = 1.dp)
-        NavigationBar(
-            containerColor = colors.bg,
-            windowInsets = WindowInsets(0, 0, 0, 0),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(BottomBarContentHeight),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             navDestinations.forEach { destination ->
-                NavigationBarItem(
+                BottomNavItem(
+                    destination = destination,
                     selected = currentScreen == destination.screen,
                     onClick = { onNavigate(destination.screen) },
-                    icon = { Icon(destination.icon, contentDescription = destination.label) },
-                    label = { Text(destination.label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = colors.primary,
-                        selectedTextColor = colors.primary,
-                        unselectedIconColor = colors.textSecondary,
-                        unselectedTextColor = colors.textSecondary,
-                        indicatorColor = colors.primary.copy(alpha = 0.18f)
-                    )
+                    colors = colors
                 )
             }
         }
+    }
+}
+
+/** Content height, excluding the system navigation inset below it. */
+private val BottomBarContentHeight = 60.dp
+
+@Composable
+private fun RowScope.BottomNavItem(
+    destination: NavDestination,
+    selected: Boolean,
+    onClick: () -> Unit,
+    colors: ELFTraceColors
+) {
+    val tint = if (selected) colors.primary else colors.textSecondary
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        // A 40 x 24 capsule instead of the Material pill: it hugs the icon, so
+        // the selected tab reads as a highlight rather than a button.
+        Box(
+            modifier = Modifier
+                .size(width = 40.dp, height = 24.dp)
+                .background(
+                    color = if (selected) colors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = destination.icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = destination.label,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -254,7 +302,6 @@ fun ELFTraceTopTabBar(
         TabRow(
             selectedTabIndex = selectedTabIndex,
             containerColor = colors.bg,
-            contentColor = colors.primary,
             indicator = { tabPositions ->
                 if (selectedTabIndex < tabPositions.size) {
                     TabRowDefaults.SecondaryIndicator(
@@ -267,14 +314,17 @@ fun ELFTraceTopTabBar(
             divider = {}
         ) {
             tabs.forEachIndexed { index, title ->
+                val selected = selectedTabIndex == index
                 Tab(
-                    selected = selectedTabIndex == index,
+                    selected = selected,
                     onClick = { onTabSelected(index) },
-                    modifier = Modifier.height(48.dp),
+                    modifier = Modifier.height(TopTabHeight),
+                    selectedContentColor = topTabLabelColor(true, colors),
+                    unselectedContentColor = topTabLabelColor(false, colors),
                     text = {
                         Text(
                             text = title,
-                            fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.5.sp,
                             letterSpacing = 0.3.sp,
                             maxLines = 1,
@@ -287,3 +337,18 @@ fun ELFTraceTopTabBar(
         HorizontalDivider(color = colors.border, thickness = 1.dp)
     }
 }
+
+/** Slim enough to hand the pixels back to the code, tall enough for a thumb. */
+private val TopTabHeight = 44.dp
+
+/**
+ * Only the current tab carries the accent; the rest are quiet metadata so the
+ * selected view is obvious at a glance. Both stay at or above 4.5:1 on the page
+ * background — light theme takes the charcoal rather than teal, which is 3.9:1.
+ */
+internal fun topTabLabelColor(selected: Boolean, colors: ELFTraceColors): Color =
+    when {
+        !selected -> colors.textSecondary
+        colors.isDark -> colors.primary
+        else -> colors.textPrimary
+    }
