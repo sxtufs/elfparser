@@ -463,15 +463,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpImportDir0(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpSharedAccess0(
-    _env: JNIEnv,
-    _class: JClass,
-    enabled: jboolean,
-) {
-    crate::mcp::set_shared_access(enabled != 0);
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setBackendDirs0(
     mut env: JNIEnv,
     _class: JClass,

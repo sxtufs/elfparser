@@ -809,27 +809,14 @@ fn optional_string(args: &Value, key: &str) -> Option<String> {
 /// lets an agent work on "the binary on screen" without knowing where it lives.
 fn file_arg(args: &Value) -> Result<String, String> {
     if let Some(path) = optional_string(args, "path").filter(|path| !path.trim().is_empty()) {
-        if is_shared_storage_path(&path) {
-            if !shared_access() {
-                return Err(format!(
-                    "Android scoped storage denies this app every path under /storage ({}). \
-                     Grant all-files access in the MCP settings and set a home folder, open \
-                     the file in ELFTrace (Files > Open) so it becomes the current file, copy \
-                     it into the inbox folder reported by list_imports, or call the tool \
-                     without 'path'.",
-                    path
-                ));
-            }
-            let home = import_dir().ok_or_else(|| {
-                "all-files access is on but the app has not registered a home folder".to_string()
-            })?;
-            if !path_within(&path, &home) {
-                return Err(format!(
-                    "{} is outside the MCP home folder ({home}); move the file there or open it \
-                     in ELFTrace (Files > Open).",
-                    path
-                ));
-            }
+        if is_shared_storage_path(&path) && !in_inbox(&path) {
+            return Err(format!(
+                "Android scoped storage denies this app every path under /storage ({}). \
+                 Open the file in ELFTrace (Files > Open) so it becomes the current file, \
+                 copy it into the inbox reported by list_imports and pass that path, or call \
+                 the tool without 'path'.",
+                path
+            ));
         }
         return Ok(path);
     }
@@ -845,36 +832,30 @@ fn dir_arg(args: &Value, key: &str) -> Result<String, String> {
     if path.trim().is_empty() {
         return Err(format!("'{key}' is empty"));
     }
-    if is_shared_storage_path(&path) {
-        if !shared_access() {
-            return Err(format!(
-                "Android scoped storage denies this app every path under /storage ({}). \
-                 Grant all-files access in the MCP settings and set a home folder.",
-                path
-            ));
-        }
-        let home = import_dir().ok_or_else(|| {
-            "all-files access is on but the app has not registered a home folder".to_string()
-        })?;
-        if !path_within(&path, &home) {
-            return Err(format!(
-                "{} is outside the MCP home folder ({home}); move the samples there.",
-                path
-            ));
-        }
+    if is_shared_storage_path(&path) && !in_inbox(&path) {
+        return Err(format!(
+            "Android scoped storage denies this app every path under /storage ({}). \
+             Copy the samples into the inbox reported by list_imports and pass that folder.",
+            path
+        ));
     }
     Ok(path)
 }
 
-/// Shared-storage locations. On API 33+ Android blocks them from app-private
-/// code unless the user granted all-files access, so they are refused unless
-/// the app registered that grant and the path is inside its home folder.
+/// Shared-storage locations. The app holds no all-files grant, so Android
+/// refuses every one of them except its own tree; the inbox `list_imports`
+/// reports is the only part of /storage the server may touch.
 fn is_shared_storage_path(path: &str) -> bool {
     let lowered = path.to_ascii_lowercase();
     lowered.starts_with("/storage/emulated")
         || lowered.starts_with("/sdcard")
         || lowered.starts_with("/mnt/media")
         || lowered.starts_with("/mnt/sdcard")
+}
+
+/// True when `path` lies inside the inbox the app registered.
+fn in_inbox(path: &str) -> bool {
+    import_dir().is_some_and(|dir| path_within(path, &dir))
 }
 
 fn optional_bool(args: &Value, key: &str, default: bool) -> bool {
@@ -2919,22 +2900,10 @@ fn name_for_open(path: &str, open: Option<&str>, name: Option<&str>) -> Option<S
         .map(str::to_string)
 }
 
-/// Directory where the user's "Import a file" picks land. It is also the MCP
-/// home folder: the only shared-storage tree the server may touch, and only
-/// while the user's all-files grant is registered.
+/// Directory where the user's "Import a file" picks land. It is also the one
+/// part of shared storage the server may touch, because it sits inside the
+/// app's own external files dir and needs no grant.
 static IMPORT_DIR: Mutex<Option<String>> = Mutex::new(None);
-
-/// True once the app registered Android's all-files grant (`MANAGE_EXTERNAL_STORAGE`).
-static SHARED_ACCESS: AtomicBool = AtomicBool::new(false);
-
-/// Record (or clear) the user's all-files grant.
-pub fn set_shared_access(enabled: bool) {
-    SHARED_ACCESS.store(enabled, Ordering::Relaxed);
-}
-
-fn shared_access() -> bool {
-    SHARED_ACCESS.load(Ordering::Relaxed)
-}
 
 /// Whether `path` is `dir` or lies below it, compared lexically so `..` cannot
 /// climb out and no filesystem access is needed.

@@ -7,16 +7,14 @@ optional `path` argument: with no `path`, the tool works on the file the app has
 open (reported by `current_file`). The ELF is parsed once per path and cached,
 so repeated calls on the same file are cheap.
 
-Android note: shared-storage paths under `/storage/emulated/0` need the all-files
-grant (`MANAGE_EXTERNAL_STORAGE`), which the app's MCP Settings panel offers
-under Home folder; without it they are refused with instructions. With the
-grant, only paths inside the home folder (default
-`/storage/emulated/0/ELFTrace`) are accepted, `..` included. The private inbox
-stays available either way: `list_imports` reports that file under the name the
-user sees (the app stores every pick as `input_target.so`, so the path alone says
-nothing) and lists the folder `dir` it is using — the home folder when the grant
-is on, otherwise `Android/data/io.elftrace.app/files/mcp`. Opening the binary in
-the app (Files > Open) also works: it becomes the current file, so tools can be
+Android note: the app holds no storage grant, so Android refuses it every path
+under `/storage` except its own tree; those paths are refused with instructions
+rather than a bare EACCES. The private inbox is reachable: `list_imports`
+reports that file under the name the user sees (the app stores every pick as
+`input_target.so`, so the path alone says nothing) and lists the folder `dir`
+it is using — `Android/data/io.elftrace.app/files/mcp` — and a `path` inside
+that folder is accepted, `..` included. Opening the binary in the app
+(Files > Open) also works: it becomes the current file, so tools can be
 called with no `path`. `save` always writes to public `Download/`, never to
 app-private storage.
 

@@ -771,8 +771,8 @@ fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
         "expected the open-file hint: {empty}"
     );
 
-    // A shared-storage path is refused with instructions instead of a bare
-    // EACCES while the all-files grant is unregistered.
+    // A shared-storage path outside the inbox is refused with instructions
+    // instead of a bare EACCES: the app holds no all-files grant.
     let (denied, is_error) = call_tool(
         &mut host,
         "elf_info",
@@ -783,42 +783,42 @@ fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
         "shared-storage paths must be refused with a message"
     );
     assert!(
-        denied.contains("Grant all-files access"),
+        denied.contains("Files > Open"),
         "the refusal must name the way out: {denied}"
     );
     let (_, is_error) = call_tool(&mut host, "elf_info", json!({"path": "/sdcard/lib.so"}));
     assert!(is_error, "/sdcard paths must be refused too");
 
-    // With the grant registered only the home folder is reachable, and `..`
-    // cannot climb out of it.
-    mcp::set_import_dir(Some("/storage/emulated/0/ELFTrace".to_string()));
-    mcp::set_shared_access(true);
+    // The inbox the app registers is reachable, everything else under /storage
+    // is not, and `..` cannot climb out of the inbox.
+    mcp::set_import_dir(Some(
+        "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp".to_string(),
+    ));
+    let (inside, _) = call_tool(
+        &mut host,
+        "elf_info",
+        json!({"path": "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp/lib.so"}),
+    );
+    assert!(
+        !inside.contains("scoped storage"),
+        "a path inside the inbox must reach the file layer: {inside}"
+    );
     let (outside, is_error) = call_tool(
         &mut host,
         "elf_info",
         json!({"path": "/storage/emulated/0/DCIM/lib.so"}),
     );
-    assert!(is_error, "paths outside the home folder must be refused");
+    assert!(is_error, "paths outside the inbox must be refused");
     assert!(
-        outside.contains("outside the MCP home folder"),
+        outside.contains("scoped storage"),
         "unexpected refusal: {outside}"
     );
     let (climb, is_error) = call_tool(
         &mut host,
         "elf_info",
-        json!({"path": "/storage/emulated/0/ELFTrace/../DCIM/lib.so"}),
+        json!({"path": "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp/../../../DCIM/lib.so"}),
     );
-    assert!(is_error, "'..' must not leave the home folder: {climb}");
-    let (missing, _) = call_tool(
-        &mut host,
-        "elf_info",
-        json!({"path": "/storage/emulated/0/ELFTrace/missing.so"}),
-    );
-    assert!(
-        !missing.contains("home folder") && !missing.contains("scoped storage"),
-        "a path inside the home folder must reach the file layer: {missing}"
-    );
-    mcp::set_shared_access(false);
+    assert!(is_error, "'..' must not leave the inbox: {climb}");
     mcp::set_import_dir(None);
     let _ = std::fs::remove_dir_all(&dir);
 }
