@@ -273,6 +273,7 @@ const TOOL_NAMES: &[&str] = &[
     "apk_native_links",
     "apk_resources",
     "apk_strings",
+    "apk_components",
     "dex_info",
     "dex_classes",
     "dex_methods",
@@ -570,6 +571,17 @@ fn tool_definitions() -> Value {
                 "type": string_prop("Keep one resource type, e.g. string, drawable, layout"),
                 "id": string_prop("One resource id to resolve, e.g. 0x7f010000"),
                 "limit": int_prop("Maximum resources to return (default 200, max 2000)")
+            }), &["path"])
+        },
+        {
+            "name": "apk_components",
+            "description": "The APK's declared components (activities, services, receivers, providers) with who can reach them: 'exported' is what the manifest declares and 'effective_exported' what Android will treat it as (a component with an intent filter and no android:exported counts as exported), plus permission, process, provider authorities, intent filters, the deep links they accept, and 'concerns' — plain-language review leads such as exported without a permission or reachable from a link. 'surface' lists app-level flags (debuggable, allowBackup, cleartext). Concerns are leads, not proof of a vulnerability.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "kind": string_prop("One component kind: activity, activity-alias, service, receiver, provider"),
+                "filter": string_prop("Case-insensitive substring of the name, a deep link or an authority"),
+                "exported_only": bool_prop("Only components reachable from outside the app (default false)"),
+                "limit": int_prop("Maximum components to return (default 200, max 1000)")
             }), &["path"])
         },
         {
@@ -935,6 +947,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_native_links" => tool_apk_native_links(host, args),
         "apk_resources" => tool_apk_resources(host, args),
         "apk_strings" => tool_apk_strings(host, args),
+        "apk_components" => tool_apk_components(host, args),
         "dex_info" => tool_dex_info(host, args),
         "dex_classes" => tool_dex_classes(host, args),
         "dex_methods" => tool_dex_methods(host, args),
@@ -2252,6 +2265,60 @@ fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> 
         "returned": rows.len(),
         "resources": rows,
         "error": error,
+    });
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// Declared components with the attributes that decide who can reach them.
+/// `concerns` only lists review leads, never a proven vulnerability.
+fn tool_apk_components(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let facts = crate::apk::manifest(&package, &bytes)?;
+    let kind = optional_string(args, "kind").map(|k| k.trim().to_ascii_lowercase());
+    let search = optional_string(args, "filter").map(|f| f.to_ascii_lowercase());
+    let exported_only = optional_bool(args, "exported_only", false);
+    let limit = optional_usize(args, "limit", 200)?.min(1000);
+
+    let mut matched: Vec<&crate::manifest::Component> = facts
+        .components
+        .iter()
+        .filter(|component| match &kind {
+            Some(kind) => component.kind == *kind,
+            None => true,
+        })
+        .filter(|component| match &search {
+            Some(text) => {
+                component.name.to_ascii_lowercase().contains(text)
+                    || component
+                        .deep_links
+                        .iter()
+                        .any(|link| link.to_ascii_lowercase().contains(text))
+                    || component
+                        .authorities
+                        .iter()
+                        .any(|a| a.to_ascii_lowercase().contains(text))
+            }
+            None => true,
+        })
+        .filter(|component| !exported_only || component.effective_exported)
+        .collect();
+
+    let total = matched.len();
+    matched.truncate(limit);
+    let rows: Vec<serde_json::Value> = matched
+        .iter()
+        .map(|component| serde_json::to_value(component).unwrap_or(serde_json::Value::Null))
+        .collect();
+
+    let value = serde_json::json!({
+        "path": path,
+        "package": facts.package,
+        "total": total,
+        "returned": rows.len(),
+        "truncated": rows.len() < total,
+        "surface": facts.surface,
+        "components": rows,
     });
     serde_json::to_string(&value).map_err(|e| e.to_string())
 }

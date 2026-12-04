@@ -65,6 +65,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.elftrace.app.core.models.DexClassInfo
 import io.elftrace.app.core.models.DexMethodInfo
 import io.elftrace.app.core.models.NativeLinks
+import io.elftrace.app.core.models.PackageComponent
+import io.elftrace.app.core.models.PackageComponentQuery
 import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageResourceQuery
 import io.elftrace.app.core.models.PackageResourceRow
@@ -97,6 +99,8 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
     val links by viewModel.packageLinks.collectAsStateWithLifecycle()
     val resources by viewModel.packageResources.collectAsStateWithLifecycle()
     val resourcesError by viewModel.packageResourcesError.collectAsStateWithLifecycle()
+    val components by viewModel.packageComponents.collectAsStateWithLifecycle()
+    val componentsError by viewModel.packageComponentsError.collectAsStateWithLifecycle()
     val sharedStrings by viewModel.packageStrings.collectAsStateWithLifecycle()
     val stringsLoading by viewModel.packageStringsLoading.collectAsStateWithLifecycle()
     val stringsError by viewModel.packageStringsError.collectAsStateWithLifecycle()
@@ -201,6 +205,8 @@ fun PackageScreen(viewModel: ELFTraceViewModel) {
                 links = links,
                 resources = resources,
                 resourcesError = resourcesError,
+                components = components,
+                componentsError = componentsError,
                 resourceFilter = resourceFilter,
                 onResourceFilter = { query ->
                     resourceFilter = query
@@ -295,6 +301,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     onOpenDex: (String) -> Unit,
     onOpenLibrary: (String) -> Unit,
     links: NativeLinks? = null,
+    components: PackageComponentQuery? = null,
+    componentsError: String? = null,
     resources: PackageResourceQuery? = null,
     resourcesError: String? = null,
     resourceFilter: String = "",
@@ -306,6 +314,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
 ) {
     item(key = "identity") { IdentityCard(summary, error) }
     item(key = "signing") { SigningCard(summary) }
+    item(key = "components") { ComponentsCard(query = components, error = componentsError) }
     links?.let { item(key = "links") { NativeLinksCard(it) } }
     summary.resources?.let { counts ->
         item(key = "resources") {
@@ -376,6 +385,155 @@ private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
     }
     items(summary.libraries, key = { "lib-${it.abi}-${it.name}" }) { library ->
         LibraryRow(library, onOpenLibrary)
+    }
+}
+
+@Composable
+private fun ComponentsCard(query: PackageComponentQuery?, error: String?) {
+    val colors = LocalELFTraceColors.current
+    var kind by rememberSaveable { mutableStateOf("") }
+    var reachableOnly by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "Reachability",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                when {
+                    error != null -> "Could not read components"
+                    query == null -> "Reading declared components…"
+                    else -> "${query.total} declared components"
+                },
+                fontSize = 11.sp,
+                color = colors.textSecondary
+            )
+            if (error != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(error, fontSize = 12.sp, color = colors.textSecondary)
+                return@Column
+            }
+            val data = query ?: return@Column
+
+            if (data.surface.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                data.surface.forEach { line ->
+                    Text("• $line", fontSize = 12.sp, lineHeight = 18.sp, color = colors.annotation)
+                }
+            }
+
+            val kinds = listOf("" to "All", "activity" to "Activity", "service" to "Service", "receiver" to "Receiver", "provider" to "Provider")
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                kinds.forEach { (value, label) ->
+                    ComponentsPill(
+                        label = label,
+                        selected = kind == value,
+                        onClick = { kind = value }
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            ComponentsPill(
+                label = "Reachable only",
+                selected = reachableOnly,
+                onClick = { reachableOnly = !reachableOnly }
+            )
+
+            val rows = data.components
+                .filter { kind.isEmpty() || it.kind == kind }
+                .filter { !reachableOnly || it.effective_exported }
+            if (rows.isEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "No declared component matches this filter",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                )
+            }
+            rows.take(60).forEach { component ->
+                Spacer(Modifier.height(10.dp))
+                ComponentRow(component)
+            }
+            if (rows.size > 60) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Showing 60 of ${rows.size}",
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComponentsPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) colors.surface else colors.card,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.border),
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            fontSize = 11.sp,
+            color = if (selected) colors.textPrimary else colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun ComponentRow(component: PackageComponent) {
+    val colors = LocalELFTraceColors.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MetaChip(component.kind)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                component.name,
+                modifier = Modifier.weight(1f),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (component.launcher) MetaChip("launcher")
+            if (component.effective_exported) {
+                Spacer(Modifier.width(6.dp))
+                MetaChip("exported")
+            }
+        }
+        if (component.permission != null) {
+            Text("permission: ${component.permission}", fontSize = 11.sp, color = colors.textSecondary)
+        }
+        if (component.authorities.isNotEmpty()) {
+            Text(
+                "authority: ${component.authorities.joinToString(", ")}",
+                fontSize = 11.sp,
+                color = colors.textSecondary
+            )
+        }
+        component.deep_links.take(3).forEach { link ->
+            Text(link, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = colors.textSecondary)
+        }
+        component.concerns.forEach { concern ->
+            Text("• $concern", fontSize = 11.sp, lineHeight = 16.sp, color = colors.annotation)
+        }
     }
 }
 

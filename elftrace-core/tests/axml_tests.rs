@@ -221,6 +221,166 @@ fn reads_the_manifest_facts() {
 }
 
 #[test]
+fn components_report_who_can_reach_them() {
+    let mut builder = Builder::new();
+    let package = builder.text("com.example.app");
+    let root_attrs = vec![builder.attr("package", STR, package)];
+    let mut body = builder.start("manifest", root_attrs);
+
+    let app_attrs = vec![builder.attr("debuggable", BOOL, 1)];
+    body.extend(builder.start("application", app_attrs));
+
+    // A launcher activity nothing outside the app can start.
+    let main = builder.text(".MainActivity");
+    let main_attrs = vec![
+        builder.attr("name", STR, main),
+        builder.attr("exported", BOOL, 0),
+    ];
+    body.extend(builder.start("activity", main_attrs));
+    body.extend(builder.start("intent-filter", Vec::new()));
+    let action = builder.text("android.intent.action.MAIN");
+    let action_attrs = vec![builder.attr("name", STR, action)];
+    body.extend(builder.start("action", action_attrs));
+    body.extend(builder.end("action"));
+    let launcher = builder.text("android.intent.category.LAUNCHER");
+    let launcher_attrs = vec![builder.attr("name", STR, launcher)];
+    body.extend(builder.start("category", launcher_attrs));
+    body.extend(builder.end("category"));
+    body.extend(builder.end("intent-filter"));
+    body.extend(builder.end("activity"));
+
+    // A deep-linked activity with no android:exported at all: Android treats
+    // a component with an intent filter as exported.
+    let open = builder.text(".OpenActivity");
+    let open_attrs = vec![builder.attr("name", STR, open)];
+    body.extend(builder.start("activity", open_attrs));
+    body.extend(builder.start("intent-filter", Vec::new()));
+    let view = builder.text("android.intent.action.VIEW");
+    let view_attrs = vec![builder.attr("name", STR, view)];
+    body.extend(builder.start("action", view_attrs));
+    body.extend(builder.end("action"));
+    let browsable = builder.text("android.intent.category.BROWSABLE");
+    let browsable_attrs = vec![builder.attr("name", STR, browsable)];
+    body.extend(builder.start("category", browsable_attrs));
+    body.extend(builder.end("category"));
+    let scheme = builder.text("https");
+    let scheme_attrs = vec![builder.attr("scheme", STR, scheme)];
+    body.extend(builder.start("data", scheme_attrs));
+    body.extend(builder.end("data"));
+    let host = builder.text("example.com");
+    let host_attrs = vec![builder.attr("host", STR, host)];
+    body.extend(builder.start("data", host_attrs));
+    body.extend(builder.end("data"));
+    body.extend(builder.end("intent-filter"));
+    body.extend(builder.end("activity"));
+
+    // An exported service behind a permission: exported, but guarded.
+    let service = builder.text(".SyncService");
+    let permission = builder.text("com.example.permission.SYNC");
+    let service_attrs = vec![
+        builder.attr("name", STR, service),
+        builder.attr("exported", BOOL, 1),
+        builder.attr("permission", STR, permission),
+    ];
+    body.extend(builder.start("service", service_attrs));
+    body.extend(builder.end("service"));
+
+    // An exported provider with no permission: the classic leak.
+    let provider = builder.text(".DataProvider");
+    let authorities = builder.text("com.example.app.data");
+    let provider_attrs = vec![
+        builder.attr("name", STR, provider),
+        builder.attr("exported", BOOL, 1),
+        builder.attr("authorities", STR, authorities),
+    ];
+    body.extend(builder.start("provider", provider_attrs));
+    body.extend(builder.end("provider"));
+
+    body.extend(builder.end("application"));
+    body.extend(builder.end("manifest"));
+    let facts = manifest::parse(&builder.finish(body)).expect("manifest parses");
+
+    assert_eq!(facts.components.len(), 4);
+    assert_eq!(facts.component_count, 4);
+    assert_eq!(
+        facts.surface,
+        vec!["debuggable: any process with adb access can attach, read memory and patch code"]
+    );
+
+    let main_activity = &facts.components[0];
+    assert_eq!(main_activity.name, "com.example.app.MainActivity");
+    assert!(main_activity.launcher);
+    assert!(!main_activity.effective_exported);
+    assert!(main_activity.concerns.is_empty());
+
+    let open_activity = &facts.components[1];
+    assert_eq!(open_activity.exported, None);
+    assert!(
+        open_activity.effective_exported,
+        "an intent filter makes an undeclared component exported"
+    );
+    assert_eq!(open_activity.deep_links, vec!["https://example.com"]);
+    assert_eq!(
+        open_activity.intent_filters[0].actions,
+        vec!["android.intent.action.VIEW"]
+    );
+    assert_eq!(
+        open_activity.intent_filters[0].data,
+        vec!["https://example.com"]
+    );
+    assert!(open_activity
+        .concerns
+        .iter()
+        .any(|concern| concern.starts_with("reachable from a link: https://example.com")));
+    assert!(open_activity
+        .concerns
+        .iter()
+        .any(|concern| concern.contains("android:exported is not declared")));
+
+    let guarded = &facts.components[2];
+    assert_eq!(guarded.kind, "service");
+    assert!(guarded.effective_exported);
+    assert!(
+        guarded.concerns.is_empty(),
+        "a permission guards the service"
+    );
+
+    let provider = &facts.components[3];
+    assert_eq!(provider.kind, "provider");
+    assert_eq!(provider.authorities, vec!["com.example.app.data"]);
+    assert!(provider
+        .concerns
+        .iter()
+        .any(|concern| concern.starts_with("exported provider with no permission")));
+}
+
+#[test]
+fn an_application_permission_guards_its_components() {
+    let mut builder = Builder::new();
+    let package = builder.text("com.example.guarded");
+    let root_attrs = vec![builder.attr("package", STR, package)];
+    let mut body = builder.start("manifest", root_attrs);
+    let app_permission = builder.text("com.example.permission.INTERNAL");
+    let app_attrs = vec![builder.attr("permission", STR, app_permission)];
+    body.extend(builder.start("application", app_attrs));
+    let service = builder.text("com.example.guarded.Service");
+    let service_attrs = vec![
+        builder.attr("name", STR, service),
+        builder.attr("exported", BOOL, 1),
+    ];
+    body.extend(builder.start("service", service_attrs));
+    body.extend(builder.end("service"));
+    body.extend(builder.end("application"));
+    body.extend(builder.end("manifest"));
+    let facts = manifest::parse(&builder.finish(body)).expect("manifest parses");
+    assert!(facts.components[0].effective_exported);
+    assert!(
+        facts.components[0].concerns.is_empty(),
+        "the application-level permission applies to its components"
+    );
+}
+
+#[test]
 fn reads_a_utf16_string_pool() {
     let mut builder = Builder::new();
     builder.utf16 = true;

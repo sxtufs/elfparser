@@ -1412,3 +1412,61 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkNativeLinks0(
         jstring_or_null(env, package_json(result))
     })
 }
+
+/// Declared components with who can reach them, for the Package screen.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkComponents0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    kind: JString,
+    filter: JString,
+    exported_only: jboolean,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let path = path_arg(env, &path)?;
+            let kind = path_arg(env, &kind)?;
+            let filter = path_arg(env, &filter)?;
+            let bytes = read_bytes(&path)?;
+            let package = crate::apk::open(&path, &bytes)?;
+            let facts = crate::apk::manifest(&package, &bytes)?;
+            let kind = (!kind.is_empty()).then(|| kind.to_ascii_lowercase());
+            let filter = (!filter.is_empty()).then(|| filter.to_ascii_lowercase());
+            let mut matched: Vec<&crate::manifest::Component> = facts
+                .components
+                .iter()
+                .filter(|component| match &kind {
+                    Some(kind) => component.kind == *kind,
+                    None => true,
+                })
+                .filter(|component| match &filter {
+                    Some(text) => {
+                        component.name.to_ascii_lowercase().contains(text)
+                            || component
+                                .deep_links
+                                .iter()
+                                .any(|link| link.to_ascii_lowercase().contains(text))
+                    }
+                    None => true,
+                })
+                .filter(|component| exported_only == 0 || component.effective_exported)
+                .collect();
+            let total = matched.len();
+            matched.truncate(limit.clamp(1, 1000) as usize);
+            let rows: Vec<serde_json::Value> = matched
+                .iter()
+                .map(|component| serde_json::to_value(component).unwrap_or(serde_json::Value::Null))
+                .collect();
+            Ok(serde_json::json!({
+                "total": total,
+                "returned": rows.len(),
+                "truncated": rows.len() < total,
+                "surface": facts.surface,
+                "components": rows,
+            }))
+        })();
+        jstring_or_null(env, package_json(result))
+    })
+}

@@ -81,6 +81,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun apkNativeLinks0(path: String): String
         @JvmStatic private external fun apkResources0(path: String, filter: String, type: String, limit: Int): String
         @JvmStatic private external fun apkStrings0(path: String, limit: Int): String
+        @JvmStatic private external fun apkComponents0(
+            path: String,
+            kind: String,
+            filter: String,
+            exportedOnly: Boolean,
+            limit: Int
+        ): String
         @JvmStatic private external fun dexInfo0(path: String): String
         @JvmStatic private external fun dexClasses0(path: String, filter: String, limit: Int): String
         @JvmStatic private external fun dexMethods0(path: String, descriptor: String): String
@@ -91,6 +98,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun apkResources(path: String, filter: String = "", type: String = "", limit: Int = 200): String =
             apkResources0(path, filter, type, limit)
         fun apkStrings(path: String, limit: Int = 200): String = apkStrings0(path, limit)
+        fun apkComponents(
+            path: String,
+            kind: String = "",
+            filter: String = "",
+            exportedOnly: Boolean = false,
+            limit: Int = 300
+        ): String = apkComponents0(path, kind, filter, exportedOnly, limit)
         fun dexInfo(path: String): String = dexInfo0(path)
         fun dexClasses(path: String, filter: String, limit: Int): String =
             dexClasses0(path, filter, limit)

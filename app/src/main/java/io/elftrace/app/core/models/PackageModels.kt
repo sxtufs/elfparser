@@ -109,6 +109,41 @@ data class PackageResourceQuery(
     val resources: List<PackageResourceRow> = emptyList()
 )
 
+/** One `<intent-filter>` as the Package screen shows it. */
+data class PackageIntentFilter(
+    val actions: List<String> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val data: List<String> = emptyList(),
+    val priority: Long? = null
+)
+
+/**
+ * One declared component with who can reach it. [exported] is what the
+ * manifest declares; [effective_exported] is what Android will treat it as.
+ */
+data class PackageComponent(
+    val kind: String = "",
+    val name: String = "",
+    val exported: Boolean? = null,
+    val effective_exported: Boolean = false,
+    val permission: String? = null,
+    val process: String? = null,
+    val authorities: List<String> = emptyList(),
+    val intent_filters: List<PackageIntentFilter> = emptyList(),
+    val deep_links: List<String> = emptyList(),
+    val launcher: Boolean = false,
+    val concerns: List<String> = emptyList()
+)
+
+/** The answer to one component query: app-level surface plus matching rows. */
+data class PackageComponentQuery(
+    val total: Int = 0,
+    val returned: Int = 0,
+    val truncated: Boolean = false,
+    val surface: List<String> = emptyList(),
+    val components: List<PackageComponent> = emptyList()
+)
+
 /** One DEX literal and the native libraries that also carry it. */
 data class SharedString(
     val text: String = "",

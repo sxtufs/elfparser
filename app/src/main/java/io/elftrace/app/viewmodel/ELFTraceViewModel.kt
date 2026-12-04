@@ -280,6 +280,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val packageResources: StateFlow<PackageResourceQuery?> = _packageResources.asStateFlow()
     private val _packageResourcesError = MutableStateFlow<String?>(null)
     val packageResourcesError: StateFlow<String?> = _packageResourcesError.asStateFlow()
+    private val _packageComponents = MutableStateFlow<PackageComponentQuery?>(null)
+    val packageComponents: StateFlow<PackageComponentQuery?> = _packageComponents.asStateFlow()
+    private val _packageComponentsError = MutableStateFlow<String?>(null)
+    val packageComponentsError: StateFlow<String?> = _packageComponentsError.asStateFlow()
     private val _packageStrings = MutableStateFlow<StringCrossReference?>(null)
     val packageStrings: StateFlow<StringCrossReference?> = _packageStrings.asStateFlow()
     private val _packageStringsLoading = MutableStateFlow(false)
@@ -319,6 +323,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _packageLinks.value = null
             _packageResources.value = null
             _packageResourcesError.value = null
+            _packageComponents.value = null
+            _packageComponentsError.value = null
             _packageStrings.value = null
             _packageStringsError.value = null
             closePackageDex()
@@ -330,6 +336,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _packageError.value = error
                 } else {
                     _packageSummary.value = packageGson.fromJson(json, PackageSummary::class.java)
+                    loadPackageComponents(path)
                     _packageLinks.value = runCatching {
                         packageGson.fromJson(
                             JNIBridge.apkNativeLinks(path),
@@ -369,6 +376,25 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 if (request == resourceRequest) {
                     _packageResourcesError.value = t.message ?: "Could not read resources"
                 }
+            }
+        }
+    }
+
+    /** Declared components with who can reach them. */
+    fun loadPackageComponents(path: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            try {
+                val json = JNIBridge.apkComponents(path)
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageComponentsError.value = error
+                } else {
+                    _packageComponentsError.value = null
+                    _packageComponents.value =
+                        packageGson.fromJson(json, PackageComponentQuery::class.java)
+                }
+            } catch (t: Throwable) {
+                _packageComponentsError.value = t.message ?: "Could not read components"
             }
         }
     }
