@@ -13,7 +13,9 @@ import io.elftrace.app.core.models.*
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -224,6 +226,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
         const val PACKAGE_CLASS_LIMIT = 500
+        const val RESOURCE_FILTER_DELAY_MS = 220L
     }
 
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
@@ -261,6 +264,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val packageGson = com.google.gson.Gson()
     private val dexCache = mutableMapOf<String, String>()
     private var packageRequest = 0
+    private var resourceRequest = 0
+    private var resourceJob: Job? = null
 
     private val _packageSummary = MutableStateFlow<PackageSummary?>(null)
     val packageSummary: StateFlow<PackageSummary?> = _packageSummary.asStateFlow()
@@ -342,9 +347,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Queries the loaded package's `resources.arsc` by name or type. */
     fun loadPackageResources(path: String, filter: String = "", type: String = "") {
-        viewModelScope.launch(nativeDispatcher) {
+        // A keystroke in the filter box replaced this: drop the pending parse
+        // rather than re-reading the whole table per character.
+        resourceJob?.cancel()
+        val request = ++resourceRequest
+        resourceJob = viewModelScope.launch(nativeDispatcher) {
             try {
+                // Debounced so a burst of keystrokes triggers one parse.
+                delay(RESOURCE_FILTER_DELAY_MS)
                 val json = JNIBridge.apkResources(path, filter, type, PACKAGE_CLASS_LIMIT)
+                if (request != resourceRequest) return@launch
                 val error = packageErrorOf(json)
                 if (error != null) {
                     _packageResourcesError.value = error
@@ -354,7 +366,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         packageGson.fromJson(json, PackageResourceQuery::class.java)
                 }
             } catch (t: Throwable) {
-                _packageResourcesError.value = t.message ?: "Could not read resources"
+                if (request == resourceRequest) {
+                    _packageResourcesError.value = t.message ?: "Could not read resources"
+                }
             }
         }
     }
