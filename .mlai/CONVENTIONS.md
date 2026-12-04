@@ -27,3 +27,14 @@
 - `droidsaw-dex` 2.0.0 (BSD-3-Clause) is the DEX engine; `src/dex.rs` wraps it. Before any DEX rewrite, `dex::summarize` must report `roundtrip_identical: true`. Preservation mode means `preserve_map_list_order`, `preserve_encoded_value_width`, `preserve_data_section_layout`, `preserve_input_checksums`; a DEX that cannot round-trip exactly is read-only.
 - Fixture: `tests/fixtures/sample.dex` (6.6 KB, DEX 037, 3 classes / 37 methods / 124 strings). `tests/dex_tests.rs` pins the counts, the descriptor filter and the corrupted-input error.
 - Measured on 14 real DEX files (our APK plus Amaze): exact class/method/string parity with androguard, 14/14 byte-identical round trips, 0 panics in 1,200 mutated inputs, +699 KB stripped arm64 with the decompiler (+211 KB parse-only). Decompiling averages ~21 ms/class, so never decompile a whole DEX inline; do it per class in the background.
+
+## Resource table (`resources.arsc`)
+- `src/resources.rs` resolves `android:label`/`android:icon`: `apk::manifest` keeps the raw ids in `label_ref`/`icon_ref` and replaces the text only when the table parses; without a table the raw `@0x…` text stays, so a package with no resources behaves as before.
+- Lookup: the all-zero configuration wins over localized ones, a reference follows at most 8 hops (a self-reference returns `Ref`), complex entries (styles, bags) are skipped, and every offset, count and length is taken from the file and bounds-checked — truncating a good table at any byte must not panic.
+- Type chunks appear with 32-bit offsets, `FLAG_OFFSET16` (u16, 0xFFFF absent) or `FLAG_SPARSE` (index/offset pairs ended by 0xFFFF). String pools come as UTF-16 (default) or UTF-8 (flag bit 8), both with one- or two-byte length prefixes.
+- Tests build the table byte by byte in `tests/resources_tests.rs`; no `.arsc` fixture is committed (same reason as `.apk`).
+
+## Annotation colour is warm sand, not loud amber
+`ELFTraceColors.annotation` = `#D4A72C` dark / `#92702A` light, the only annotation colour:
+- Annotation text (in-line comments, sheet comment, XREF kind labels, JNI callee names) uses it at `FontWeight.Normal` — never bold, never `AmberAccent` (`#FFA000`), which only marks status (THUMB, exec segment, severity, findings).
+- In the sheet `Patch All` and `Frida Hook` are the only warm actions; `Undo` takes a red-tinted border and `Export .so` closes the sheet last. Chip rows group by grey `SectionLabel`s (PATCH, NAVIGATE, EDIT, GLOBAL) at 10sp, letterSpacing 1.2.
