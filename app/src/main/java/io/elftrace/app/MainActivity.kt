@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity() {
                             when (currentScreen) {
                                 Screen.Files -> HomeScreen(viewModel)
 
+                                Screen.Package -> PackageScreen(viewModel)
+
                                 Screen.Code -> {
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         ELFTraceTopTabBar(
@@ -240,6 +242,7 @@ private data class NavDestination(val screen: Screen, val icon: ImageVector, val
 
 private val navDestinations = listOf(
     NavDestination(Screen.Files, Icons.Default.Folder, "Files"),
+    NavDestination(Screen.Package, Icons.Default.Inventory2, "Package"),
     NavDestination(Screen.Code, Icons.Default.Code, "Code"),
     NavDestination(Screen.Analysis, Icons.Default.Search, "Analysis"),
     NavDestination(Screen.Plugins, Icons.Default.Extension, "Plugins")

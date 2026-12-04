@@ -1213,3 +1213,114 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_mcpStatus0(
     };
     jstring_or_null(&mut env, payload)
 }
+
+// Package (APK/DEX) inspection for the in-app Package screen. Each handler
+// reads a file and returns JSON; failures come back as `{"error":"..."}` so a
+// malformed package never aborts the process.
+
+fn package_json<T: serde::Serialize>(result: Result<T, String>) -> String {
+    match result {
+        Ok(value) => serde_json::to_string(&value)
+            .unwrap_or_else(|error| serde_json::json!({ "error": error.to_string() }).to_string()),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|error| format!("cannot read '{path}': {error}"))
+}
+
+unsafe fn path_arg(env: &mut JNIEnv, path: &JString) -> Result<String, String> {
+    env.get_string(path)
+        .map(Into::into)
+        .map_err(|_| "path is not a UTF-8 string".to_string())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkInfo0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let bytes = read_bytes(&path)?;
+            crate::apk::summarize(&path, &bytes)
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexInfo0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path)
+            .and_then(|path| read_bytes(&path))
+            .and_then(|bytes| crate::dex::summarize(&bytes));
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClasses0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    filter: JString,
+    limit: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let filter = path_arg(env, &filter).unwrap_or_default();
+            let needle = if filter.is_empty() {
+                None
+            } else {
+                Some(filter.as_str())
+            };
+            let limit = (limit.clamp(1, 2000)) as usize;
+            crate::dex::classes(&read_bytes(&path)?, needle, limit)
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexMethods0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    descriptor: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let descriptor = path_arg(env, &descriptor)?;
+            crate::dex::methods(&read_bytes(&path)?, &descriptor)
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// `{"source":"..."}` so a decompile result is distinguishable from an error.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexDecompile0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    descriptor: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &path).and_then(|path| {
+            let descriptor = path_arg(env, &descriptor)?;
+            crate::dex::decompile(&read_bytes(&path)?, &descriptor)
+        });
+        let payload = match result {
+            Ok(source) => serde_json::json!({ "source": source }).to_string(),
+            Err(error) => serde_json::json!({ "error": error }).to_string(),
+        };
+        jstring_or_null(env, payload)
+    })
+}

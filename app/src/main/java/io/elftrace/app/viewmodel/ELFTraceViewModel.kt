@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 
 sealed class Screen {
     object Files : Screen()
+    object Package : Screen()
     object Code : Screen()
     object Analysis : Screen()
     object Plugins : Screen()
@@ -222,6 +223,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
+        const val PACKAGE_CLASS_LIMIT = 500
     }
 
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
@@ -252,6 +254,226 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigateTo(screen: Screen) {
         _currentScreen.value = screen
+    }
+
+    // Package (APK/DEX) browser state. All parsing runs on the native
+    // dispatcher like every other JNI call.
+    private val packageGson = com.google.gson.Gson()
+    private val dexCache = mutableMapOf<String, String>()
+    private var packageRequest = 0
+
+    private val _packageSummary = MutableStateFlow<PackageSummary?>(null)
+    val packageSummary: StateFlow<PackageSummary?> = _packageSummary.asStateFlow()
+    private val _packageLoading = MutableStateFlow(false)
+    val packageLoading: StateFlow<Boolean> = _packageLoading.asStateFlow()
+    private val _packageError = MutableStateFlow<String?>(null)
+    val packageError: StateFlow<String?> = _packageError.asStateFlow()
+
+    private val _packageDexName = MutableStateFlow("")
+    val packageDexName: StateFlow<String> = _packageDexName.asStateFlow()
+    private val _packageDexSummary = MutableStateFlow<DexSummary?>(null)
+    val packageDexSummary: StateFlow<DexSummary?> = _packageDexSummary.asStateFlow()
+    private val _packageClasses = MutableStateFlow<List<DexClassInfo>>(emptyList())
+    val packageClasses: StateFlow<List<DexClassInfo>> = _packageClasses.asStateFlow()
+    private val _packageClassesLoading = MutableStateFlow(false)
+    val packageClassesLoading: StateFlow<Boolean> = _packageClassesLoading.asStateFlow()
+    private val _packageClassesError = MutableStateFlow<String?>(null)
+    val packageClassesError: StateFlow<String?> = _packageClassesError.asStateFlow()
+
+    private val _packageClassName = MutableStateFlow("")
+    val packageClassName: StateFlow<String> = _packageClassName.asStateFlow()
+    private val _packageMethods = MutableStateFlow<List<DexMethodInfo>>(emptyList())
+    val packageMethods: StateFlow<List<DexMethodInfo>> = _packageMethods.asStateFlow()
+    private val _packageSource = MutableStateFlow("")
+    val packageSource: StateFlow<String> = _packageSource.asStateFlow()
+    private val _packageClassLoading = MutableStateFlow(false)
+    val packageClassLoading: StateFlow<Boolean> = _packageClassLoading.asStateFlow()
+    private val _packageClassError = MutableStateFlow<String?>(null)
+    val packageClassError: StateFlow<String?> = _packageClassError.asStateFlow()
+
+    /** Reads an APK as a package: manifest, signing, DEX headers, libraries. */
+    fun loadPackage(path: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            packageRequest++
+            _packageLoading.value = true
+            _packageError.value = null
+            _packageSummary.value = null
+            closePackageDex()
+            dexCache.clear()
+            try {
+                val json = JNIBridge.apkInfo(path)
+                val error = packageErrorOf(json)
+                if (error != null) {
+                    _packageError.value = error
+                } else {
+                    _packageSummary.value = packageGson.fromJson(json, PackageSummary::class.java)
+                }
+            } catch (t: Throwable) {
+                _packageError.value = t.message ?: "Could not read the package"
+            } finally {
+                _packageLoading.value = false
+            }
+        }
+    }
+
+    /** Opens one `classes*.dex` of the loaded package for class browsing. */
+    fun loadPackageDex(apkPath: String, dexName: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            val request = ++packageRequest
+            _packageDexName.value = dexName
+            _packageDexSummary.value = null
+            _packageClasses.value = emptyList()
+            _packageClassesError.value = null
+            _packageClassesLoading.value = true
+            try {
+                val dexPath = extractMember(apkPath, dexName)
+                val infoJson = JNIBridge.dexInfo(dexPath)
+                val infoError = packageErrorOf(infoJson)
+                if (infoError != null) {
+                    _packageClassesError.value = infoError
+                    return@launch
+                }
+                _packageDexSummary.value = packageGson.fromJson(infoJson, DexSummary::class.java)
+                val classesJson = JNIBridge.dexClasses(dexPath, "", PACKAGE_CLASS_LIMIT)
+                val classesError = packageErrorOf(classesJson)
+                if (classesError != null) {
+                    _packageClassesError.value = classesError
+                    return@launch
+                }
+                if (request == packageRequest) {
+                    _packageClasses.value = parseList(classesJson, Array<DexClassInfo>::class.java)
+                }
+            } catch (t: Throwable) {
+                _packageClassesError.value = t.message ?: "Could not read $dexName"
+            } finally {
+                if (request == packageRequest) _packageClassesLoading.value = false
+            }
+        }
+    }
+
+    /** Refilters the open DEX by descriptor or source file; empty lists all. */
+    fun filterPackageClasses(apkPath: String, dexName: String, filter: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            val request = ++packageRequest
+            _packageClassesLoading.value = true
+            try {
+                val dexPath = extractMember(apkPath, dexName)
+                val json = JNIBridge.dexClasses(dexPath, filter, PACKAGE_CLASS_LIMIT)
+                val error = packageErrorOf(json)
+                if (request == packageRequest) {
+                    if (error != null) {
+                        _packageClassesError.value = error
+                    } else {
+                        _packageClassesError.value = null
+                        _packageClasses.value = parseList(json, Array<DexClassInfo>::class.java)
+                    }
+                }
+            } catch (t: Throwable) {
+                if (request == packageRequest) {
+                    _packageClassesError.value = t.message ?: "Could not filter the classes"
+                }
+            } finally {
+                if (request == packageRequest) _packageClassesLoading.value = false
+            }
+        }
+    }
+
+    /** Loads one class: its methods, then its Java/Kotlin rendering. */
+    fun loadPackageClass(apkPath: String, dexName: String, descriptor: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            _packageClassName.value = descriptor
+            _packageMethods.value = emptyList()
+            _packageSource.value = ""
+            _packageClassError.value = null
+            _packageClassLoading.value = true
+            try {
+                val dexPath = extractMember(apkPath, dexName)
+                val methodsJson = JNIBridge.dexMethods(dexPath, descriptor)
+                val methodsError = packageErrorOf(methodsJson)
+                if (methodsError != null) {
+                    _packageClassError.value = methodsError
+                    return@launch
+                }
+                _packageMethods.value = parseList(methodsJson, Array<DexMethodInfo>::class.java)
+                val sourceJson = JNIBridge.dexDecompile(dexPath, descriptor)
+                val sourceError = packageErrorOf(sourceJson)
+                if (sourceError != null) {
+                    _packageClassError.value = sourceError
+                } else {
+                    _packageSource.value =
+                        packageGson.fromJson(sourceJson, DexSource::class.java)?.source.orEmpty()
+                }
+            } catch (t: Throwable) {
+                _packageClassError.value = t.message ?: "Could not decompile the class"
+            } finally {
+                _packageClassLoading.value = false
+            }
+        }
+    }
+
+    fun closePackageDex() {
+        _packageDexName.value = ""
+        _packageDexSummary.value = null
+        _packageClasses.value = emptyList()
+        _packageClassesError.value = null
+        closePackageClass()
+    }
+
+    fun closePackageClass() {
+        _packageClassName.value = ""
+        _packageMethods.value = emptyList()
+        _packageSource.value = ""
+        _packageClassError.value = null
+    }
+
+    /**
+     * Extracts a native library and opens it in the ELF analyzer, so the APK
+     * browser is a doorway into the binary side instead of a dead end.
+     */
+    fun openPackageLibrary(apkPath: String, entry: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            try {
+                val file = extractMember(apkPath, entry)
+                loadElf(file, File(entry).name)
+                navigateTo(Screen.Code)
+            } catch (t: Throwable) {
+                openError.value = t.message ?: "Could not extract $entry"
+            }
+        }
+    }
+
+    private fun packageErrorOf(json: String): String? = try {
+        val root = com.google.gson.JsonParser.parseString(json)
+        if (root.isJsonObject && root.asJsonObject.has("error")) {
+            root.asJsonObject.get("error").asString
+        } else {
+            null
+        }
+    } catch (t: Throwable) {
+        t.message ?: "Unreadable reply from the native layer"
+    }
+
+    private fun <T> parseList(json: String, clazz: Class<Array<T>>): List<T> =
+        packageGson.fromJson(json, clazz)?.toList() ?: emptyList()
+
+    /** Cached extraction of one zip member; APKs are read member by member. */
+    private fun extractMember(apkPath: String, entry: String): String {
+        val key = "$apkPath!$entry"
+        dexCache[key]?.let { cached ->
+            if (File(cached).exists()) return cached
+        }
+        val dir = File(appContext.cacheDir, "package").apply { mkdirs() }
+        val safe = entry.replace(Regex("[^A-Za-z0-9]+"), "_")
+        val out = File(dir, safe)
+        java.util.zip.ZipFile(apkPath).use { zip ->
+            val member = zip.getEntry(entry)
+                ?: throw IllegalStateException("'$entry' is not in the archive")
+            zip.getInputStream(member).use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        dexCache[key] = out.path
+        return out.path
     }
 
     override fun onCleared() {

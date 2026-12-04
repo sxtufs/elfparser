@@ -1,0 +1,770 @@
+package io.elftrace.app.ui.screens
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.elftrace.app.core.models.DexClassInfo
+import io.elftrace.app.core.models.DexMethodInfo
+import io.elftrace.app.core.models.PackageLibrary
+import io.elftrace.app.core.models.PackageSummary
+import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.viewmodel.ELFTraceViewModel
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * An APK read as a package: identity and signing, its `classes*.dex` files and
+ * the native libraries inside. A DEX opens into a class browser, and a library
+ * extracts into the ELF analyzer.
+ */
+@Composable
+fun PackageScreen(viewModel: ELFTraceViewModel) {
+    val colors = LocalELFTraceColors.current
+    val summary by viewModel.packageSummary.collectAsStateWithLifecycle()
+    val loading by viewModel.packageLoading.collectAsStateWithLifecycle()
+    val error by viewModel.packageError.collectAsStateWithLifecycle()
+
+    val dexName by viewModel.packageDexName.collectAsStateWithLifecycle()
+    val dexSummary by viewModel.packageDexSummary.collectAsStateWithLifecycle()
+    val classes by viewModel.packageClasses.collectAsStateWithLifecycle()
+    val classesLoading by viewModel.packageClassesLoading.collectAsStateWithLifecycle()
+    val classesError by viewModel.packageClassesError.collectAsStateWithLifecycle()
+
+    val className by viewModel.packageClassName.collectAsStateWithLifecycle()
+    val methods by viewModel.packageMethods.collectAsStateWithLifecycle()
+    val source by viewModel.packageSource.collectAsStateWithLifecycle()
+    val classLoading by viewModel.packageClassLoading.collectAsStateWithLifecycle()
+    val classError by viewModel.packageClassError.collectAsStateWithLifecycle()
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apkPath by rememberSaveable { mutableStateOf("") }
+    var apkName by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("") }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val copy = withContext(Dispatchers.IO) { copyPackageToCache(context, uri) }
+            if (copy == null) {
+                Toast.makeText(context, "Could not read the selected APK", Toast.LENGTH_SHORT).show()
+            } else {
+                apkPath = copy.absolutePath
+                apkName = copy.name
+                filter = ""
+                viewModel.loadPackage(copy.absolutePath)
+            }
+        }
+    }
+
+    fun openDex(name: String) {
+        filter = ""
+        viewModel.loadPackageDex(apkPath, name)
+    }
+
+    BackHandler(enabled = dexName.isNotEmpty()) {
+        if (className.isNotEmpty()) viewModel.closePackageClass() else viewModel.closePackageDex()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "header") {
+            PackageHeader(
+                title = apkName.ifEmpty { "Package analysis" },
+                onPick = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "application/octet-stream")) }
+            )
+        }
+
+        when {
+            loading -> item(key = "loading") { StatusCard("Reading package…", withSpinner = true) }
+
+            summary == null && error != null -> item(key = "error") {
+                StatusCard("Could not read the package", detail = error, isError = true)
+            }
+
+            summary == null -> item(key = "empty") { EmptyPackageCard(colors) }
+
+            dexName.isNotEmpty() -> dexBranch(
+                apkPath = apkPath,
+                dexName = dexName,
+                dexSummary = dexSummary,
+                classes = classes,
+                classesLoading = classesLoading,
+                classesError = classesError,
+                className = className,
+                methods = methods,
+                source = source,
+                classLoading = classLoading,
+                classError = classError,
+                filter = filter,
+                onFilter = { filter = it },
+                onFilterCommit = { viewModel.filterPackageClasses(apkPath, dexName, it) },
+                onOpenClass = { descriptor -> viewModel.loadPackageClass(apkPath, dexName, descriptor) },
+                onBack = {
+                    if (className.isNotEmpty()) viewModel.closePackageClass()
+                    else viewModel.closePackageDex()
+                }
+            )
+
+            else -> packageBranch(
+                summary = summary!!,
+                error = error,
+                onOpenDex = ::openDex,
+                onOpenLibrary = { entry -> viewModel.openPackageLibrary(apkPath, entry) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PackageHeader(title: String, onPick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Column {
+        Text(
+            "ELF TRACE — PACKAGE",
+            fontSize = 10.sp,
+            letterSpacing = 1.6.sp,
+            color = colors.textSecondary,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            title,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onPick),
+            shape = RoundedCornerShape(12.dp),
+            color = colors.card,
+            border = BorderStroke(1.dp, colors.border)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.FileOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Open APK", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                    Text("Manifest, signing, DEX and native libraries", fontSize = 12.sp, color = colors.textSecondary)
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPackageCard(colors: io.elftrace.app.ui.theme.ELFTraceColors) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Text(
+                "Read an APK the way it ships",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Identity and SDK range from the binary manifest, every DEX file with its class counts, " +
+                    "the signing certificate digest and the .so files per ABI. Open a library to carry on in the ELF analyzer.",
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = colors.textSecondary
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.packageBranch(
+    summary: PackageSummary,
+    error: String?,
+    onOpenDex: (String) -> Unit,
+    onOpenLibrary: (String) -> Unit
+) {
+    item(key = "identity") { IdentityCard(summary, error) }
+    item(key = "signing") { SigningCard(summary) }
+    item(key = "dex-title") { SectionHeading("DEX files", "${summary.dex.size} in this package") }
+    if (summary.dex.isEmpty()) {
+        item(key = "dex-empty") { StatusCard("No classes.dex found in this archive") }
+    }
+    items(summary.dex, key = { "dex-${it.name}" }) { dex ->
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable { onOpenDex(dex.name) },
+            shape = RoundedCornerShape(12.dp),
+            color = LocalELFTraceColors.current.card,
+            border = BorderStroke(1.dp, LocalELFTraceColors.current.border)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(dex.name, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = LocalELFTraceColors.current.textPrimary)
+                    Text(
+                        buildString {
+                            append(formatCount(dex.classes))
+                            append(" classes · ")
+                            append(formatCount(dex.methods))
+                            append(" methods · ")
+                            append(formatSize(dex.size))
+                        },
+                        fontSize = 11.sp,
+                        color = LocalELFTraceColors.current.textSecondary
+                    )
+                }
+                dex.version?.let { MetaChip("v$it") }
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.ChevronRight, contentDescription = "Open ${dex.name}", tint = LocalELFTraceColors.current.textSecondary, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+
+    item(key = "libs-title") { SectionHeading("Native libraries", "${summary.libraries.size} across ${summary.abis.size} ABIs") }
+    if (summary.libraries.isEmpty()) {
+        item(key = "libs-empty") { StatusCard("This package ships no native libraries") }
+    }
+    items(summary.libraries, key = { "lib-${it.abi}-${it.name}" }) { library ->
+        LibraryRow(library, onOpenLibrary)
+    }
+}
+
+@Composable
+private fun IdentityCard(summary: PackageSummary, error: String?) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                summary.packageName ?: "Unknown package",
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            KeyValue("Version", summary.version_name?.let { "$it (${summary.version_code ?: "?"})" } ?: "—")
+            KeyValue("SDK", "min ${summary.min_sdk ?: "?"} · target ${summary.target_sdk ?: "?"}")
+            KeyValue("ABIs", summary.abis.joinToString(", ").ifEmpty { "none" })
+            KeyValue("DEX", "${summary.dex_files.size} files")
+            summary.manifest?.let { manifest ->
+                KeyValue("Debug build", if (manifest.debuggable == true) "yes" else "no")
+                KeyValue("Cleartext traffic", if (manifest.uses_cleartext_traffic == true) "allowed" else "blocked")
+                if (manifest.permissions.isNotEmpty()) {
+                    KeyValue("Permissions", "${manifest.permissions.size}")
+                }
+            }
+            (error ?: summary.manifest_error)?.let {
+                Text(it, fontSize = 11.sp, color = colors.annotation)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SigningCard(summary: PackageSummary) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Signing", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+            val schemes = summary.signing.schemes
+            Text(
+                if (schemes.isEmpty()) "Unsigned or unrecognised signature block" else schemes.joinToString(" · ") { it.uppercase() },
+                fontSize = 13.sp,
+                color = if (schemes.isEmpty()) colors.annotation else colors.textSecondary
+            )
+            summary.signing.signer_sha256?.let { digest ->
+                SelectionContainer {
+                    Text(
+                        "SHA-256  $digest",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary
+                    )
+                }
+            }
+            summary.signing.error?.let { Text(it, fontSize = 11.sp, color = colors.annotation) }
+        }
+    }
+}
+
+@Composable
+private fun LibraryRow(library: PackageLibrary, onOpen: (String) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable { onOpen(library.name) },
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(library.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${library.abi} · ${formatSize(library.size)}", fontSize = 11.sp, color = colors.textSecondary)
+            }
+            Text("Analyze", fontSize = 12.sp, color = colors.textPrimary)
+            Icon(Icons.Default.ChevronRight, contentDescription = "Analyze ${library.name}", tint = colors.primary, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun KeyValue(label: String, value: String) {
+    val colors = LocalELFTraceColors.current
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, fontSize = 12.sp, color = colors.textSecondary, modifier = Modifier.width(120.dp))
+        Text(value, fontSize = 12.sp, color = colors.textPrimary, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+    val colors = LocalELFTraceColors.current
+    Column(Modifier.padding(top = 4.dp)) {
+        Text(
+            title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            modifier = Modifier.semantics { heading() }
+        )
+        Text(subtitle, fontSize = 11.sp, color = colors.textSecondary)
+    }
+}
+
+@Composable
+private fun StatusCard(text: String, detail: String? = null, isError: Boolean = false, withSpinner: Boolean = false) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(16.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (withSpinner) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
+                Spacer(Modifier.width(12.dp))
+            }
+            Column {
+                Text(
+                    text,
+                    fontSize = 13.sp,
+                    color = if (isError) colors.annotation else colors.textPrimary
+                )
+                detail?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, fontSize = 11.sp, color = colors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.dexBranch(
+    apkPath: String,
+    dexName: String,
+    dexSummary: io.elftrace.app.core.models.DexSummary?,
+    classes: List<DexClassInfo>,
+    classesLoading: Boolean,
+    classesError: String?,
+    className: String,
+    methods: List<DexMethodInfo>,
+    source: String,
+    classLoading: Boolean,
+    classError: String?,
+    filter: String,
+    onFilter: (String) -> Unit,
+    onFilterCommit: (String) -> Unit,
+    onOpenClass: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    item(key = "dex-header") {
+        DexHeader(dexName, dexSummary, onBack)
+    }
+    when {
+        className.isNotEmpty() -> classDetail(
+            className = className,
+            methods = methods,
+            source = source,
+            loading = classLoading,
+            error = classError,
+            onBack = onBack
+        )
+
+        else -> {
+            item(key = "dex-filter") {
+                ClassFilter(filter, onFilter, onFilterCommit, classesLoading)
+            }
+            classesError?.let { message -> item(key = "dex-error") { StatusCard("Could not list classes", message, isError = true) } }
+            if (classesLoading && classes.isEmpty()) {
+                item(key = "dex-loading") { StatusCard("Indexing classes…", withSpinner = true) }
+            }
+            if (!classesLoading && classes.isEmpty() && classesError == null) {
+                item(key = "dex-none") { StatusCard("No class matches '$filter'") }
+            }
+            items(classes, key = { "class-${it.descriptor}" }) { info ->
+                ClassRow(info, onOpenClass)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DexHeader(name: String, dexSummary: io.elftrace.app.core.models.DexSummary?, onBack: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Column {
+        TextButton(
+            onClick = onBack,
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 44.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("All DEX files", fontSize = 13.sp, color = colors.textPrimary)
+        }
+        Text(name, fontSize = 18.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+        dexSummary?.let { info ->
+            Spacer(Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "${formatCount(info.classes)} classes · ${formatCount(info.methods)} methods",
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+                MetaChip(if (info.roundtrip_identical) "lossless emit verified" else "read-only, emit not lossless")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClassFilter(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onQuery: (String) -> Unit,
+    loading: Boolean
+) {
+    val colors = LocalELFTraceColors.current
+    var lastQuery by remember { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        if (value == lastQuery) return@LaunchedEffect
+        delay(300)
+        lastQuery = value
+        onQuery(value)
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        singleLine = true,
+        label = { Text("Filter classes", fontSize = 12.sp) },
+        placeholder = { Text("Landroidx/… or source file", fontSize = 12.sp, color = colors.textSecondary) },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp)) },
+        trailingIcon = {
+            if (loading) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
+        },
+        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = colors.border,
+            focusedLabelColor = colors.primary,
+            unfocusedLabelColor = colors.textSecondary,
+            cursorColor = colors.primary,
+            focusedContainerColor = colors.card,
+            unfocusedContainerColor = colors.card
+        )
+    )
+}
+
+@Composable
+private fun ClassRow(info: DexClassInfo, onOpen: (String) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable { onOpen(info.descriptor) },
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    info.descriptor,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append("${info.methods} methods")
+                        info.source_file?.let { append(" · $it") }
+                    },
+                    fontSize = 11.sp,
+                    color = colors.textSecondary
+                )
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Open ${info.descriptor}", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.classDetail(
+    className: String,
+    methods: List<DexMethodInfo>,
+    source: String,
+    loading: Boolean,
+    error: String?,
+    onBack: () -> Unit
+) {
+    item(key = "class-title") { ClassTitle(className, methods.size, onBack) }
+    if (loading) item(key = "class-loading") { StatusCard("Decompiling…", withSpinner = true) }
+    error?.let { item(key = "class-error") { StatusCard("Could not decompile this class", it, isError = true) } }
+    if (methods.isNotEmpty()) {
+        item(key = "methods-title") { SectionHeading("Methods", "${methods.size} declared") }
+        items(methods, key = { "m-${it.name}-${it.return_type}-${it.parameters.joinToString()}" }) { method ->
+            MethodRow(method)
+        }
+    }
+    if (source.isNotBlank()) {
+        item(key = "source-title") { SectionHeading("Source", "droidsaw rendering") }
+        item(key = "source") { SourceCard(source) }
+    }
+}
+
+@Composable
+private fun ClassTitle(descriptor: String, methodCount: Int, onBack: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Column {
+        TextButton(
+            onClick = onBack,
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 44.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("All classes", fontSize = 13.sp, color = colors.textPrimary)
+        }
+        Text(descriptor, fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+        if (methodCount > 0) {
+            Text("$methodCount methods", fontSize = 11.sp, color = colors.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun MethodRow(method: DexMethodInfo) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                "${method.name}(${method.parameters.joinToString(", ")})",
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.textPrimary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(method.return_type, fontSize = 10.sp, color = colors.textSecondary)
+                if (method.has_code) MetaChip("code") else MetaChip("abstract")
+                accessLabels(method.access_flags).forEach { MetaChip(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceCard(source: String) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Box(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(12.dp)
+        ) {
+            SelectionContainer {
+                Text(source, fontSize = 11.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetaChip(text: String) {
+    val colors = LocalELFTraceColors.current
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            fontSize = 10.sp,
+            color = colors.textSecondary
+        )
+    }
+}
+
+private fun accessLabels(flags: Long): List<String> {
+    val labels = mutableListOf<String>()
+    if (flags and 0x1L != 0L) labels += "public"
+    if (flags and 0x2L != 0L) labels += "private"
+    if (flags and 0x4L != 0L) labels += "protected"
+    if (flags and 0x8L != 0L) labels += "static"
+    if (flags and 0x100L != 0L) labels += "native"
+    if (flags and 0x400L != 0L) labels += "abstract"
+    return labels
+}
+
+private fun formatCount(value: Long): String = when {
+    value >= 1_000_000 -> String.format("%.1fM", value / 1_000_000.0)
+    value >= 10_000 -> String.format("%.1fk", value / 1_000.0)
+    else -> value.toString()
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1_048_576 -> String.format("%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1024 -> String.format("%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+/** Copies the picked APK into the app cache so a revoked content URI cannot break the screen. */
+private fun copyPackageToCache(context: Context, uri: Uri): File? {
+    return try {
+        val dir = File(context.cacheDir, "package").apply { mkdirs() }
+        val raw = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index != -1 && cursor.moveToFirst()) cursor.getString(index) else null
+        }
+        val base = (raw ?: "opened.apk").substringAfterLast('/').substringAfterLast('\\').trim()
+        val target = File(dir, base.ifEmpty { "opened.apk" })
+        val input = context.contentResolver.openInputStream(uri) ?: return null
+        input.use { source ->
+            FileOutputStream(target).use { output -> source.copyTo(output) }
+        }
+        target
+    } catch (_: Exception) {
+        null
+    }
+}

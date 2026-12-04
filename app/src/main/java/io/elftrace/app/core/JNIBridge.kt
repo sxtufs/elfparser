@@ -75,6 +75,22 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun setBackendDirs(sleighHome: String?, cacheDir: String?) =
             setBackendDirs0(sleighHome, cacheDir)
 
+        // Package (APK/DEX) inspection. These read a file by path and have no
+        // handle; every call returns JSON, with `{"error":"..."}` on failure.
+        @JvmStatic private external fun apkInfo0(path: String): String
+        @JvmStatic private external fun dexInfo0(path: String): String
+        @JvmStatic private external fun dexClasses0(path: String, filter: String, limit: Int): String
+        @JvmStatic private external fun dexMethods0(path: String, descriptor: String): String
+        @JvmStatic private external fun dexDecompile0(path: String, descriptor: String): String
+
+        fun apkInfo(path: String): String = apkInfo0(path)
+        fun dexInfo(path: String): String = dexInfo0(path)
+        fun dexClasses(path: String, filter: String, limit: Int): String =
+            dexClasses0(path, filter, limit)
+        fun dexMethods(path: String, descriptor: String): String = dexMethods0(path, descriptor)
+        fun dexDecompile(path: String, descriptor: String): String =
+            dexDecompile0(path, descriptor)
+
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String

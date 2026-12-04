@@ -1,0 +1,89 @@
+package io.elftrace.app.core.models
+
+/** Header facts about one `classes*.dex` inside a package. */
+data class PackageDexInfo(
+    val name: String = "",
+    val size: Long = 0,
+    val version: String? = null,
+    val classes: Long = 0,
+    val methods: Long = 0,
+    val strings: Long = 0
+)
+
+data class PackageLibrary(
+    val name: String = "",
+    val abi: String = "",
+    val size: Long = 0
+)
+
+data class PackageSigning(
+    val schemes: List<String> = emptyList(),
+    val signer_sha256: String? = null,
+    val error: String? = null
+)
+
+data class PackageManifest(
+    @com.google.gson.annotations.SerializedName("package") val packageName: String? = null,
+    val version_name: String? = null,
+    val version_code: Long? = null,
+    val min_sdk: Long? = null,
+    val target_sdk: Long? = null,
+    val compile_sdk: Long? = null,
+    val label: String? = null,
+    val debuggable: Boolean? = null,
+    val allow_backup: Boolean? = null,
+    val extract_native_libs: Boolean? = null,
+    val uses_cleartext_traffic: Boolean? = null,
+    val permissions: List<String> = emptyList(),
+    val features: List<String> = emptyList(),
+    val activities: List<String> = emptyList(),
+    val services: List<String> = emptyList(),
+    val receivers: List<String> = emptyList(),
+    val providers: List<String> = emptyList(),
+    val launcher: String? = null,
+    val shared_libraries: List<String> = emptyList()
+)
+
+/** The APK read as a package: identity, signing, DEX files and native libraries. */
+data class PackageSummary(
+    val path: String = "",
+    @com.google.gson.annotations.SerializedName("package") val packageName: String? = null,
+    val version_name: String? = null,
+    val version_code: Long? = null,
+    val min_sdk: Long? = null,
+    val target_sdk: Long? = null,
+    val abis: List<String> = emptyList(),
+    val dex_files: List<String> = emptyList(),
+    val dex: List<PackageDexInfo> = emptyList(),
+    val libraries: List<PackageLibrary> = emptyList(),
+    val signing: PackageSigning = PackageSigning(),
+    val manifest: PackageManifest? = null,
+    val manifest_error: String? = null
+)
+
+/** One DEX parsed by droidsaw: counts plus the lossless-emit gate. */
+data class DexSummary(
+    val version: String? = null,
+    val classes: Long = 0,
+    val methods: Long = 0,
+    val strings: Long = 0,
+    val roundtrip_identical: Boolean = false,
+    val emit_error: String? = null
+)
+
+data class DexClassInfo(
+    val descriptor: String = "",
+    val source_file: String? = null,
+    val methods: Int = 0
+)
+
+data class DexMethodInfo(
+    val name: String = "",
+    val return_type: String = "",
+    val parameters: List<String> = emptyList(),
+    val access_flags: Long = 0,
+    val is_direct: Boolean = false,
+    val has_code: Boolean = false
+)
+
+data class DexSource(val source: String = "")
