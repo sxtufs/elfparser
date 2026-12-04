@@ -7,6 +7,8 @@ data class ELFTraceColors(
     val bg: Color,
     val surface: Color,
     val card: Color,
+    val elevated: Color,
+    val elevatedBorder: Color,
     val border: Color,
     val primary: Color,
     val textPrimary: Color,
@@ -28,6 +30,8 @@ val DarkThemeColors = ELFTraceColors(
     bg = Color(0xFF181A1F),
     surface = Color(0xFF21252B),
     card = Color(0xFF282C34),
+    elevated = Color(0xFF2E333C),
+    elevatedBorder = Color(0xFF474E5B),
     border = Color(0xFF3E4451),
     primary = Color(0xFF00ACC1),     // Calm teal-cyan.
     textPrimary = Color(0xFFECEFF1),
@@ -49,6 +53,8 @@ val LightThemeColors = ELFTraceColors(
     bg = Color(0xFFF8F9FA),          // Off-white paper.
     surface = Color(0xFFFFFFFF),
     card = Color(0xFFFFFFFF),
+    elevated = Color(0xFFFFFFFF),    // White over off-white paper; shadow and border carry the lift.
+    elevatedBorder = Color(0xFFCBD5E1),
     border = Color(0xFFE2E8F0),
     primary = Color(0xFF0284C7),     // Sky blue.
     textPrimary = Color(0xFF1E293B), // Charcoal text.
