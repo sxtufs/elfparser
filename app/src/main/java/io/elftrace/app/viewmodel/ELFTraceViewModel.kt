@@ -418,12 +418,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 if (error != null) {
                     _hermesError.value = error
                 } else {
-                    val type = object : TypeToken<List<PackageHermesFunction>>() {}.type
-                    _hermesFunctions.value = packageGson.fromJson(json, type)
-                    if (_hermesFunctions.value.isEmpty()) {
-                        _hermesError.value =
-                            if (filter.isBlank()) "No functions in this bundle" else "No function name contains \"$filter\""
+                    val parsed = runCatching {
+                        val type = object : TypeToken<List<PackageHermesFunction>>() {}.type
+                        packageGson.fromJson<List<PackageHermesFunction>>(json, type)
                     }
+                    parsed.onSuccess { functions ->
+                        _hermesFunctions.value = functions
+                        if (functions.isEmpty()) {
+                            _hermesError.value =
+                                if (filter.isBlank()) "No functions in this bundle" else "No function name contains \"$filter\""
+                        }
+                    }.onFailure { _hermesError.value = "unreadable reply: ${it.message ?: "not JSON"}" }
                 }
             }.onFailure { _hermesError.value = it.message ?: "decompile failed" }
             _hermesLoading.value = false

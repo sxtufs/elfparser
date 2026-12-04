@@ -1288,7 +1288,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkBatch0(
                 Some(filter.as_str()).filter(|text| !text.is_empty()),
                 limit.max(1) as usize,
             )?;
-            serde_json::to_string(&batch).map_err(|error| error.to_string())
+            Ok(batch)
         });
         jstring_or_null(env, package_json(result))
     })
@@ -1324,7 +1324,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkHermesDecompile0
                 limit.max(1) as usize,
                 true,
             )?;
-            serde_json::to_string(&functions).map_err(|error| error.to_string())
+            Ok(functions)
         });
         jstring_or_null(env, package_json(result))
     })
@@ -1361,7 +1361,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkXref0(
                 &mode,
                 limit.max(1) as usize,
             )?;
-            serde_json::to_string(&report).map_err(|error| error.to_string())
+            Ok(report)
         });
         jstring_or_null(env, package_json(result))
     })
@@ -1507,7 +1507,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkStrings0(
             let native = crate::cross::native_sets(&package, &bytes);
             let report =
                 crate::cross::compare(&dex, &native, None, None, limit.clamp(1, 2000) as usize);
-            serde_json::to_string(&report).map_err(|error| error.to_string())
+            Ok(report)
         });
         jstring_or_null(env, package_json(result))
     })
