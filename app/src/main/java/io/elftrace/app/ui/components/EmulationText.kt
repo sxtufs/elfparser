@@ -24,6 +24,26 @@ internal fun prettyStopReason(reason: String): String {
 }
 
 /**
+ * True when the engine's stop reason is a fault rather than a clean finish.
+ * The panel tints these so "Stopped reading unmapped memory" cannot be mistaken
+ * for "Returned normally" at a glance.
+ */
+internal fun isFaultStop(reason: String): Boolean {
+    val raw = reason.trim()
+    if (raw.startsWith("error:", ignoreCase = true)) return true
+    return raw.removePrefix("error: ").trim().uppercase() in FAULT_STOP_REASONS
+}
+
+private val FAULT_STOP_REASONS = setOf(
+    "UNMAPPED_ACCESS",
+    "READ_UNMAPPED",
+    "WRITE_UNMAPPED",
+    "BAD_BRANCH",
+    "INSN_INVALID",
+    "EXCEPTION"
+)
+
+/**
  * One engine note as the panel shows it: no leading glyph, and only the first
  * sentence, because the rest repeats what the rows above already said.
  */

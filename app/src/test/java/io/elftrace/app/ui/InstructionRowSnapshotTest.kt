@@ -25,11 +25,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.Instruction
+import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.screens.InstructionPatchBar
 import io.elftrace.app.ui.screens.InstructionRow
 import io.elftrace.app.ui.screens.isReturnInstruction
@@ -39,6 +42,7 @@ import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
 import io.elftrace.app.ui.theme.SheetActionTile
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -177,6 +181,50 @@ class InstructionRowSnapshotTest {
         val lastTile = compose.onNodeWithText("Propagate").getUnclippedBoundsInRoot()
         assertTrue("tile labels must stay inside 360 dp, right=${lastTile.right}", lastTile.right <= 344.dp)
         snapshot("instruction-sheet-phone")
+    }
+
+    /**
+     * The sheet's Run dialog shares the emulation panel: `Run` must stay a
+     * compact semi-box rather than a banner, and once a result lands it drops
+     * the `symbol · address` line the disassembly back-bar already shows.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun emulationRunIsCompactAndResultDropsTheContextLine() {
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    EmulationPanel(
+                        address = 0x1234,
+                        name = "target",
+                        emulate = { _, _, done ->
+                            done(EmulationReport(function = 0x1234, stop_reason = "error: READ_UNMAPPED"))
+                        },
+                        showContext = false,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        }
+        val run = compose.onNodeWithText("Run").getUnclippedBoundsInRoot()
+        val runWidth = run.right - run.left
+        assertTrue("Run stays a compact button, width=$runWidth", runWidth <= 200.dp)
+        snapshot("emulation-form-phone")
+
+        compose.onNodeWithText("Run").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Emulation Result").assertIsDisplayed()
+        assertEquals(
+            "the result does not repeat the back-bar's name and address",
+            0,
+            compose.onAllNodesWithText("target  ·  0x00001234").fetchSemanticsNodes().size
+        )
+        val again = compose.onNodeWithText("Run again").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Run again shares the compact shape, height=${again.bottom - again.top}",
+            again.bottom - again.top <= 44.dp
+        )
+        snapshot("emulation-panel-phone")
     }
 
     private fun snapshot(name: String) {

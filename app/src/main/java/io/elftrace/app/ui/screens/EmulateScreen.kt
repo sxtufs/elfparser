@@ -262,7 +262,8 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     name = target.displayName,
                     arch = info?.emuArch ?: EmuArch.UNKNOWN,
                     constructorName = info?.constructorFor(target.value)?.displayName,
-                    emulate = viewModel::emulateFunction
+                    emulate = viewModel::emulateFunction,
+                    showContext = false
                 )
             }
             }

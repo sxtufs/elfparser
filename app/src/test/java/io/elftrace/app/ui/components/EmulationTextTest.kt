@@ -2,6 +2,8 @@ package io.elftrace.app.ui.components
 
 import io.elftrace.app.ui.screens.plural
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmulationTextTest {
@@ -34,6 +36,21 @@ class EmulationTextTest {
     fun anUnknownReasonIsStillReadable() {
         assertEquals("some new reason", prettyStopReason("SOME_NEW_REASON"))
         assertEquals("plain text", prettyStopReason("plain text"))
+    }
+
+    @Test
+    fun onlyFaultsReadAsFaults() {
+        assertTrue(isFaultStop("error: READ_UNMAPPED"))
+        assertTrue(isFaultStop("error: WRITE_UNMAPPED"))
+        assertTrue(isFaultStop("error: INSN_INVALID"))
+        assertTrue(isFaultStop("EXCEPTION"))
+        assertTrue(isFaultStop("unmapped_access"))
+        assertTrue(isFaultStop("bad_branch"))
+        assertFalse(isFaultStop("returned"))
+        assertFalse(isFaultStop("instruction_limit"))
+        assertFalse(isFaultStop("timeout"))
+        assertFalse(isFaultStop("aborted"))
+        assertFalse(isFaultStop("jni_unsupported"))
     }
 
     @Test
