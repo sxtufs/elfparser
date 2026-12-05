@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -160,42 +161,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     ) {
                         // Column header, aligned with the row layout below.
                         item(key = "hex_header") {
-                            HexRowLayout(
-                                modifier = Modifier.padding(bottom = 4.dp),
-                                addressContent = {
-                                    Text(
-                                        text = "OFFSET",
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                hexContent = {
-                                    Text(
-                                        text = "00 01 02 03  04 05 06 07",
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                asciiContent = {
-                                    Text(
-                                        text = "ASCII",
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
+                            HexColumnHeader(modifier = Modifier.padding(bottom = 4.dp))
                         }
 
                         itemsIndexed(
@@ -650,8 +616,18 @@ private fun evalHexExpr(input: String): Long? {
     return total
 }
 
+/**
+ * Column shares of a hex row: the address, the bytes and the ASCII gutter.
+ * The byte column carries 24 monospace characters (`XX XX XX XX  XX XX XX XX`),
+ * so at the capped 1.15x font scale it needs the widest share, which the old
+ * 0.52 did not give it.
+ */
+internal const val HEX_ADDRESS_WEIGHT = 0.19f
+internal const val HEX_BYTES_WEIGHT = 0.57f
+internal const val HEX_ASCII_WEIGHT = 0.24f
+
 @Composable
-private fun HexRowLayout(
+internal fun HexRowLayout(
     modifier: Modifier = Modifier,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
@@ -664,7 +640,7 @@ private fun HexRowLayout(
     ) {
         // Address / offset
         Box(
-            modifier = Modifier.weight(0.24f),
+            modifier = Modifier.weight(HEX_ADDRESS_WEIGHT),
             contentAlignment = Alignment.CenterStart
         ) {
             addressContent()
@@ -672,7 +648,7 @@ private fun HexRowLayout(
 
         // Hex bytes
         Box(
-            modifier = Modifier.weight(0.52f),
+            modifier = Modifier.weight(HEX_BYTES_WEIGHT),
             contentAlignment = Alignment.Center
         ) {
             hexContent()
@@ -680,12 +656,33 @@ private fun HexRowLayout(
 
         // ASCII rendering
         Box(
-            modifier = Modifier.weight(0.24f),
+            modifier = Modifier.weight(HEX_ASCII_WEIGHT),
             contentAlignment = Alignment.CenterEnd
         ) {
             asciiContent()
         }
     }
+}
+
+/**
+ * The hex column header shared by the ELF and Hermes panes, so both read
+ * `OFFSET  00 01 02 03  04 05 06 07  ASCII` over the same three columns as the rows.
+ */
+@Composable
+internal fun HexColumnHeader(modifier: Modifier = Modifier) {
+    val colors = LocalELFTraceColors.current
+    val style = TextStyle(
+        color = colors.textSecondary,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold
+    )
+    HexRowLayout(
+        modifier = modifier,
+        addressContent = { Text("OFFSET", style = style, maxLines = 1, softWrap = false) },
+        hexContent = { Text("00 01 02 03  04 05 06 07", style = style, maxLines = 1, softWrap = false) },
+        asciiContent = { Text("ASCII", style = style, maxLines = 1, softWrap = false) }
+    )
 }
 
 private data class HexRow(
