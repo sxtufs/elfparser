@@ -306,10 +306,17 @@ data class EmuJniDispatch(
     val refused: String? = null
 )
 
+/** Where a faulting run touched memory it was not allowed to. */
+data class EmuFault(
+    val access: String = "",
+    val address: Long = 0
+)
+
 data class EmulationReport(
     val function: Long = 0,
     val returned: Boolean = false,
     val stop_reason: String = "",
+    val fault: EmuFault? = null,
     val return_value: Long = 0,
     val arg_registers: List<Long> = emptyList(),
     val imports_called: List<EmuImportCall> = emptyList(),

@@ -24,6 +24,17 @@ internal fun prettyStopReason(reason: String): String {
 }
 
 /**
+ * The stop line the result panel prints: the stop reason, plus where a faulting
+ * run touched memory. The engine reports that address separately from the
+ * reason, and the warning that used to repeat it is gone.
+ */
+internal fun stopLine(reason: String, faultAddress: Long?): String {
+    val text = prettyStopReason(reason)
+    if (faultAddress == null || !isFaultStop(reason)) return text
+    return "$text at 0x${faultAddress.toString(16).uppercase()}"
+}
+
+/**
  * True when the engine's stop reason is a fault rather than a clean finish.
  * The panel tints these so "Stopped reading unmapped memory" cannot be mistaken
  * for "Returned normally" at a glance.

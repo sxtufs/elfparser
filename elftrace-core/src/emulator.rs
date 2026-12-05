@@ -316,7 +316,8 @@ impl Emulation {
 
     /// Explains the common fault where a member function or JNI entry point
     /// was run with no arguments, so this/self (or the JavaVM) is null. Names
-    /// the argument register the image's architecture actually uses.
+    /// the register the image's architecture uses; the panel's stop line owns
+    /// the fault address, so the hint stays one line.
     pub fn null_argument_hint(&self, args_given: bool) -> Option<String> {
         let fault = self.fault.as_ref()?;
         if args_given || self.jni.is_some() || fault.address >= PAGE {
@@ -328,18 +329,9 @@ impl Emulation {
             ArchKind::X86_64 => "rdi",
             ArchKind::X86_32 => "the first stack slot",
         };
-        let past = if fault.address == 0 {
-            format!("the {} at 0 hit a null this/self ({})", fault.access, this)
-        } else {
-            format!(
-                "the {} at {:#x} went past a null this/self ({})",
-                fault.access, fault.address, this
-            )
-        };
         Some(format!(
-            "{past}: no arguments were given, so the pointer is 0. \
-             C++ methods need the object as the first argument and a free function that takes a \
-             struct or a buffer needs one too; a pointer from a live process is the only way past this"
+            "Null pointer in this/self ({}): no arguments passed.",
+            this
         ))
     }
 }
