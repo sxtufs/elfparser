@@ -26,6 +26,7 @@ import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
 import io.elftrace.app.ui.screens.HermesCompactFilter
+import io.elftrace.app.ui.screens.HermesCompactValueField
 import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.screens.chunkCode
@@ -242,6 +243,86 @@ class HermesDecompileSnapshotTest {
         File(dir, "hermes-hasm-editor.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    /**
+     * The patch value field now shares the filter's one-line shape. It used to
+     * be an OutlinedTextField with a floating label (~64 dp), which pushed the
+     * string rows off screen once the keyboard opened.
+     */
+    @Test
+    fun string_value_field_is_one_compact_line() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        HermesCompactValueField(
+                            label = "New value · #12",
+                            value = "hello",
+                            isError = false,
+                            onValueChange = {}
+                        )
+                    }
+                }
+            }
+        }
+        val field = compose.onNodeWithContentDescription("New value · #12").assertIsDisplayed()
+        val expectedPx = with(compose.density) { 44.dp.toPx() }
+        assertEquals(expectedPx.toDouble(), field.fetchSemanticsNode().size.height.toDouble(), 1.0)
+        compose.onNodeWithText("New value · #12", useUnmergedTree = true).assertIsDisplayed()
+        snapshot("hermes-string-value-field")
+    }
+
+    /**
+     * The header keeps a single primary action: Cancel is muted, and the old
+     * always-on helper sentence is gone so the editor starts right under the bar.
+     */
+    @Test
+    fun hasm_editor_top_bar_keeps_only_apply_patch_as_primary() {
+        compose.setContent {
+            ELFTraceTheme {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(
+                        id = 4,
+                        name = "global",
+                        hasm = "LoadConstUInt8 r0, 1\nRet r0"
+                    ),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("HASM is assembled and re-parsed before it is kept.")
+            .assertDoesNotExist()
+    }
+
+    /**
+     * A failed assemble is the only thing that puts a banner under the top bar.
+     */
+    @Test
+    fun hasm_editor_shows_an_error_banner_only_after_a_failed_apply() {
+        compose.setContent {
+            ELFTraceTheme {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(
+                        id = 4,
+                        name = "global",
+                        hasm = "LoadConstUInt8 r0, 1\nRet r0"
+                    ),
+                    busy = false,
+                    onApply = { _, onError -> onError("unexpected token at line 2") },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("unexpected token at line 2").assertDoesNotExist()
+        compose.onNodeWithText("Apply patch").performClick()
+        compose.onNodeWithText("unexpected token at line 2").assertIsDisplayed()
     }
 
     private fun snapshot(name: String) {
