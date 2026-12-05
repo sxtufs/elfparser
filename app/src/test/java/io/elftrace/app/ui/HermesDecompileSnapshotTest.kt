@@ -1,12 +1,19 @@
 package io.elftrace.app.ui
 
 import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isDialog
@@ -17,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
@@ -32,16 +40,23 @@ import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
 import io.elftrace.app.ui.screens.lineOf
+import io.elftrace.app.ui.screens.dialogWindow
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Renders the Hermes decompile row on the JVM and taps it open, so the JS
@@ -323,6 +338,108 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("unexpected token at line 2").assertDoesNotExist()
         compose.onNodeWithText("Apply patch").performClick()
         compose.onNodeWithText("unexpected token at line 2").assertIsDisplayed()
+    }
+
+    /**
+     * `global` is a 50 KB function, ~10k HASM lines. The Compose text field laid
+     * every line out through the Compose text stack and the editor ANRed on
+     * open; the editor is a platform EditText now, one android.text.Layout that
+     * scrolls inside itself.
+     */
+    @Test
+    fun hasm_editor_opens_a_50k_function_in_one_edit_text() {
+        val hasm = (0 until 12_000).joinToString("\n") { "LoadConstUInt8 r${it % 8}, $it" }
+        compose.setContent {
+            ELFTraceTheme(darkTheme = false) {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(id = 4, name = "global", hasm = hasm),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+
+        val editor = requireNotNull(findView(dialogDecorView(), EditText::class.java)) { "HASM editor" }
+        assertEquals(hasm.length, editor.text.length)
+        assertEquals(Typeface.MONOSPACE, editor.typeface)
+        assertFalse(editor.isSingleLine)
+        assertTrue(editor.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+        assertTrue(editor.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+    }
+
+    /**
+     * The dialog has its own window, so the bar-icon appearance is applied to
+     * that window, and the view it is read from has to live inside the dialog.
+     * Read above the Dialog call, LocalView is the activity's own view and no
+     * dialog window is above it, so day mode kept white icons on a light bar.
+     */
+    @Test
+    fun hasm_editor_resolves_the_window_of_its_own_dialog() {
+        compose.setContent {
+            ELFTraceTheme(darkTheme = false) {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(
+                        id = 4,
+                        name = "global",
+                        hasm = "LoadConstUInt8 r0, 1\nRet r0"
+                    ),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+
+        val window = requireNotNull(requireNotNull(ShadowDialog.getLatestDialog()).window)
+        val content = requireNotNull(findView(window.decorView, AbstractComposeView::class.java))
+        assertSame(window, content.dialogWindow())
+
+        val activitySide = FrameLayout(RuntimeEnvironment.getApplication())
+        activitySide.addView(View(activitySide.context))
+        assertNull(activitySide.dialogWindow())
+        assertNull(activitySide.getChildAt(0).dialogWindow())
+    }
+
+    /** Day mode means dark bar icons, which the dialog window has to be told. */
+    @Test
+    fun hasm_editor_lightens_the_status_bar_icons_in_day_mode() {
+        compose.setContent {
+            ELFTraceTheme(darkTheme = false) {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(
+                        id = 4,
+                        name = "global",
+                        hasm = "LoadConstUInt8 r0, 1\nRet r0"
+                    ),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+
+        val window = requireNotNull(requireNotNull(ShadowDialog.getLatestDialog()).window)
+        assertTrue(WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars)
+    }
+
+    private fun dialogDecorView(): View =
+        requireNotNull(requireNotNull(ShadowDialog.getLatestDialog()).window).decorView
+
+    private fun <T : View> findView(root: View, type: Class<T>): T? {
+        if (type.isInstance(root)) return type.cast(root)
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                findView(root.getChildAt(index), type)?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun snapshot(name: String) {

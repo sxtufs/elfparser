@@ -1,5 +1,12 @@
 package io.elftrace.app.ui.screens
 
+import android.graphics.Typeface
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.widget.EditText
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,12 +15,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -28,8 +33,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -43,10 +50,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.core.widget.addTextChangedListener
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesHexPage
@@ -240,6 +249,27 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
 }
 
 /**
+ * The window of the dialog the current content is drawn in, or null outside a
+ * dialog. Must be called from inside the dialog's content: an activity view has
+ * no dialog above it, and resolving from there silently returns null.
+ */
+@Composable
+private fun rememberDialogWindow(): Window? {
+    val view = LocalView.current
+    return remember(view) { view.dialogWindow() }
+}
+
+/** Walk up from [this] view to the dialog that owns it, if any. */
+internal fun View.dialogWindow(): Window? {
+    var current: View? = this
+    while (current != null) {
+        if (current is DialogWindowProvider) return current.window
+        current = current.parent as? View
+    }
+    return null
+}
+
+/**
  * Edit the whole function's HASM full screen. The top bar keeps Cancel and
  * Apply patch above the keyboard, so both actions stay in reach while typing;
  * the editor fills the rest of the screen and shrinks with the IME. The native
@@ -259,20 +289,6 @@ internal fun HermesPatchEditor(
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
 
-    // The dialog is its own window, so the activity's bar-icon setting does not
-    // reach it: without this the status bar keeps white icons over the day-mode
-    // background and the clock disappears.
-    val dialogView = LocalView.current
-    val dialogWindow = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
-    SideEffect {
-        dialogWindow?.let { window ->
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !colors.isDark
-                isAppearanceLightNavigationBars = !colors.isDark
-            }
-        }
-    }
-
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(
@@ -281,6 +297,20 @@ internal fun HermesPatchEditor(
             decorFitsSystemWindows = false
         )
     ) {
+        // The dialog is its own window, so the activity's bar-icon setting does
+        // not reach it: without this the status bar keeps white icons over the
+        // day-mode background and the clock disappears. The view has to be read
+        // inside the content — read above the Dialog call, LocalView is the
+        // activity's own view and there is no dialog window above it at all.
+        val dialogWindow = rememberDialogWindow()
+        SideEffect {
+            dialogWindow?.let { window ->
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !colors.isDark
+                    isAppearanceLightNavigationBars = !colors.isDark
+                }
+            }
+        }
         Surface(modifier = Modifier.fillMaxSize(), color = colors.bg) {
             Column(
                 modifier = Modifier
@@ -375,24 +405,46 @@ internal fun HermesPatchEditor(
                             RoundedCornerShape(9.dp)
                         )
                 ) {
-                    BasicTextField(
-                        value = hasm,
-                        onValueChange = {
-                            hasm = it
-                            error = null
+                    // A platform EditText, not a Compose text field: BasicTextField
+                    // lays every line out through the Compose text stack, so the
+                    // 50 KB `global` function (~10k HASM lines) froze the main
+                    // thread long enough to ANR when the editor opened. EditText
+                    // builds one android.text.Layout and scrolls inside itself.
+                    val editorPad = with(LocalDensity.current) { 10.dp.roundToPx() }
+                    val textColor = colors.textPrimary.toArgb()
+                    AndroidView(
+                        factory = { ctx ->
+                            EditText(ctx).apply {
+                                background = null
+                                typeface = Typeface.MONOSPACE
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                                setTextColor(textColor)
+                                gravity = Gravity.TOP or Gravity.START
+                                inputType = InputType.TYPE_CLASS_TEXT or
+                                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                                isSingleLine = false
+                                // One instruction stays one line: long HASM rows
+                                // scroll sideways instead of wrapping.
+                                setHorizontallyScrolling(true)
+                                isHorizontalScrollBarEnabled = true
+                                scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+                                setPadding(editorPad, editorPad, editorPad, editorPad)
+                                setText(hasm)
+                                setSelection(0)
+                                post { scrollTo(0, 0) }
+                                addTextChangedListener(afterTextChanged = { edited ->
+                                    val next = edited?.toString().orEmpty()
+                                    if (next != hasm) {
+                                        hasm = next
+                                        error = null
+                                    }
+                                })
+                            }
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp)
-                            .semantics { contentDescription = "HASM source" },
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = colors.textPrimary
-                        ),
-                        cursorBrush = SolidColor(colors.primary)
+                            .semantics { contentDescription = "HASM source" }
                     )
                 }
             }
@@ -430,7 +482,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
         onDismissRequest = { if (!busy) onDismiss() },
         containerColor = colors.surface,
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(20.dp),
         sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
         dragHandle = null
     ) {
@@ -447,8 +499,6 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )
-            Spacer(Modifier.height(2.dp))
-            AnnotationText("Pick a string, edit it, and the bundle is re-parsed before the patch is kept.")
             Spacer(Modifier.height(10.dp))
 
             HermesCompactFilter(

@@ -1,5 +1,10 @@
 # Decisions
 
+## 2026-12-05 — HASM editor is a platform EditText; dialogs resolve their own window
+- `HermesPatchEditor`'s body is `AndroidView { EditText }` (monospace, multi-line, `NO_SUGGESTIONS`, `setHorizontallyScrolling(true)`), not a Compose `BasicTextField`: the field laid out all ~10k HASM lines of `global` through the Compose text stack and ANRed on open. Only the text watcher writes `hasm`, so there is no `update` block re-pushing 500 KB per keystroke.
+- A `Dialog` owns its window: `rememberDialogWindow()` must run **inside** the dialog content. Read above the `Dialog` call, `LocalView` is the activity's view and no `DialogWindowProvider` is above it, so the light-bar appearance silently went nowhere and day mode kept white icons.
+- `HermesDecompileSnapshotTest` pins the three cases: a 12,000-line document opens in one `EditText`, the content resolves the dialog's own window (an activity-side view resolves to none), and the day-mode dialog window reports `isAppearanceLightStatusBars`.
+
 ## 2026-12-05 — Code tab renders decompiled output lazily; HASM edits are full screen
 - A 50 KB Hermes function (`global`) decompiles to hundreds of KB, and laying that out as one `Text` ANRed the tab: `DecompileScreen` now splits the text into `CODE_CHUNK_LINES` (120) line blocks in a `LazyColumn` and highlights each block on its own. Pseudo-C cleaning, chunking and the search index run in `produceState` on `Dispatchers.Default`; a search hit maps offset → line → block index instead of a pixel offset.
 - `selectHermesFunction` clears `hermesDisasm`/`hermesJs` before the native work, so the previous (huge) document is never re-measured while the new one loads; every `HermesBridge` call stays on `nativeDispatcher` (`Dispatchers.IO.limitedParallelism(1)`).
