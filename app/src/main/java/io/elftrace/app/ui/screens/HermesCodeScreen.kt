@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -92,6 +93,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val busy by viewModel.hermesBusy.collectAsState()
     val calls by viewModel.hermesCalls.collectAsState()
     val callsBusy by viewModel.hermesCallsBusy.collectAsState()
+    val navHistory by viewModel.hermesNavHistory.collectAsState()
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<HermesRow?>(null) }
@@ -118,6 +120,20 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
         // document-level actions on their own row.
         Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (navHistory.isNotEmpty()) {
+                    IconButton(
+                        onClick = { viewModel.navigateBackHermes() },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to previous function",
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = fn?.name?.ifBlank { "fn_${fn.id}" } ?: "No function selected",
@@ -1524,13 +1540,13 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
     }
 }
 
-/** Render a hex window as 16-byte rows with an ASCII gutter. */
-private fun hexLines(page: HermesHexPage): List<String> {
+/** Render a hex window as 8-byte rows with an ASCII gutter. */
+internal fun hexLines(page: HermesHexPage): List<String> {
     val bytes = page.hex.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }
-    return bytes.chunked(16).mapIndexed { index, chunk ->
-        val address = page.offset + index * 16L
+    return bytes.chunked(HEX_BYTES_PER_ROW).mapIndexed { index, chunk ->
+        val address = page.offset + index.toLong() * HEX_BYTES_PER_ROW
         val hex = chunk.joinToString(" ") { "%02x".format(it) }
-        val padded = hex.padEnd(47)
+        val padded = hex.padEnd(HEX_COLUMN_WIDTH)
         val ascii = chunk.joinToString("") { b ->
             val c = b.toInt() and 0xff
             if (c in 32..126) c.toChar().toString() else "."
@@ -1538,6 +1554,16 @@ private fun hexLines(page: HermesHexPage): List<String> {
         "%08X  %s  %s".format(address, padded, ascii)
     }
 }
+
+/**
+ * Bytes on a hex row. Eight, not sixteen: an offset, sixteen hex bytes and a
+ * sixteen-character gutter do not fit a phone column at a 1.15x font scale, and
+ * the last bytes and the ASCII column were the part that got clipped.
+ */
+internal const val HEX_BYTES_PER_ROW = 8
+
+/** Width of eight "%02x " bytes minus the trailing space: 23 characters. */
+internal const val HEX_COLUMN_WIDTH = HEX_BYTES_PER_ROW * 3 - 1
 
 /**
  * The Code tab's document actions. A plain [Row] of three equally weighted

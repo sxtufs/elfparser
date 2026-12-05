@@ -11,14 +11,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
+import io.elftrace.app.ui.screens.hexLines
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import org.junit.Assert.assertEquals
@@ -120,5 +126,34 @@ class CodeRowFontScaleTest {
         compose.runOnUiThread { fontScale = 1.1f }
         compose.waitForIdle()
         compose.onNodeWithText("code=1.1").assertExists()
+    }
+
+    /**
+     * The Hermes hex row at the capped 1.15x font scale must fit a 360 dp phone
+     * minus the 12 dp page padding on each side. A sixteen-byte row did not: the
+     * last bytes and the ASCII gutter ran past the edge, which is why the row is
+     * eight bytes wide. Real glyph metrics, not Robolectric's 1 px legacy canvas.
+     */
+    @Test
+    fun hermes_hex_row_fits_a_phone_at_the_capped_font_scale() {
+        var eightByteWidth by mutableFloatStateOf(0f)
+        var sixteenByteWidth by mutableFloatStateOf(0f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
+                val measurer = rememberTextMeasurer()
+                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                val eight = hexLines(HermesHexPage(offset = 0, hex = "a5".repeat(32))).first()
+                // The row shape this test replaced: 16 bytes, 47-wide hex column.
+                val sixteen = "%08X  %-47s  %s".format(0L, "a5 ".repeat(16).trimEnd(), ".".repeat(16))
+                eightByteWidth = with(density) { measurer.measure(eight, style, softWrap = false).size.width.toDp().value }
+                sixteenByteWidth = with(density) { measurer.measure(sixteen, style, softWrap = false).size.width.toDp().value }
+            }
+        }
+        compose.waitForIdle()
+
+        val available = 360f - 24f
+        assertTrue("eight-byte row is ${eightByteWidth}dp, available ${available}dp", eightByteWidth <= available)
+        assertTrue("the old sixteen-byte row was ${sixteenByteWidth}dp", sixteenByteWidth > available)
     }
 }
