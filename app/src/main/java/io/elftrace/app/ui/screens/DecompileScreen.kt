@@ -102,6 +102,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
     val clipboardManager = LocalClipboardManager.current
     val decompileCode by viewModel.decompileText.collectAsState()
+    val hermesJs by viewModel.hermesJs.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
     var showSearch by remember { mutableStateOf(false) }
@@ -115,8 +116,11 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
 
-    val displayedText = remember(decompileCode) {
-        cleanPseudoC(decompileCode)
+    val displayedText = remember(decompileCode, hermesJs) {
+        // JavaScript passes through as decompiled; cleanPseudoC only fixes the
+        // casts in the native pseudo-C output.
+        val js = hermesJs?.js
+        if (!js.isNullOrBlank()) js else cleanPseudoC(decompileCode)
     }
 
     val highlightedCode = remember(displayedText, searchQuery, colors) {

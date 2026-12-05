@@ -92,18 +92,39 @@ class MainActivity : ComponentActivity() {
                                 Screen.Files -> HomeScreen(viewModel)
 
                                 Screen.Code -> {
+                                    val hermes by viewModel.hermesSummary.collectAsState()
+                                    val hermesActive = hermes != null
+                                    // A bundle has no control-flow graph, so the
+                                    // Flowchart tab is not offered while one is open.
+                                    val codeTabs = if (hermesActive) {
+                                        listOf("Disasm", "Decompile", "Hex")
+                                    } else {
+                                        listOf("Disasm", "Decompile", "Flowchart", "Hex")
+                                    }
+                                    // Index 2 means Hex in bundle mode and Flowchart
+                                    // otherwise; the view model keeps the 0..3 ids.
+                                    val selectedTab = if (hermesActive && codeTab == 3) 2 else codeTab
+                                    androidx.compose.runtime.LaunchedEffect(hermesActive) {
+                                        if (hermesActive && codeTab == 2) viewModel.codeSubTab.value = 0
+                                    }
+
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         ELFTraceTopTabBar(
-                                            selectedTabIndex = codeTab,
-                                            tabs = listOf("Disasm", "Decompile", "Flowchart", "Hex"),
-                                            onTabSelected = { viewModel.codeSubTab.value = it }
+                                            selectedTabIndex = selectedTab,
+                                            tabs = codeTabs,
+                                            onTabSelected = { index ->
+                                                viewModel.codeSubTab.value =
+                                                    if (hermesActive && index == 2) 3 else index
+                                            }
                                         )
 
-                                        when (codeTab) {
-                                            0 -> DisasmScreen(viewModel)
-                                            1 -> DecompileScreen(viewModel)
-                                            2 -> FlowchartScreen(viewModel)
-                                            3 -> HexScreen(viewModel)
+                                        when {
+                                            selectedTab == 0 && hermesActive -> HermesDisasmScreen(viewModel)
+                                            selectedTab == 0 -> DisasmScreen(viewModel)
+                                            selectedTab == 1 -> DecompileScreen(viewModel)
+                                            hermesActive && selectedTab == 2 -> HermesHexScreen(viewModel)
+                                            selectedTab == 2 -> FlowchartScreen(viewModel)
+                                            else -> HexScreen(viewModel)
                                         }
                                     }
                                 }

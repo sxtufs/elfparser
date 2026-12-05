@@ -384,10 +384,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
 
-                    // One grid replaces the Navigate / Edit / Global button
-                    // stacks: icon + label tiles scan in a glance and take
-                    // roughly half the height of three rows of bordered boxes.
-                    val sheetActions = buildList {
+                    val navigateActions = buildList {
                         if (branchTarget != null) {
                             add(
                                 SheetAction("Jump", Icons.Default.ArrowForward) {
@@ -407,66 +404,46 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 selectedInsn = null
                             }
                         )
-                        add(
-                            SheetAction("Assemble", Icons.Default.Build) {
-                                assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
-                                currentEditInsnAddr = ins.address
-                                showAssembleDialog = true
-                                selectedInsn = null
-                            }
-                        )
-                        add(
-                            SheetAction("Propagate", Icons.Default.CallSplit) {
-                                propagateInsnAddr = ins.address
-                                propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
-                                showPropagateDialog = true
-                                selectedInsn = null
-                            }
-                        )
-                        add(
-                            SheetAction("Rename", Icons.Default.Edit) {
-                                renameInput = symbolName
-                                showRenameDialog = true
-                                selectedInsn = null
-                            }
-                        )
-                        add(
-                            SheetAction("Frida", Icons.Default.Bolt, colors.annotation) {
-                                fridaCode = generateFridaHook(
-                                    moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
-                                    funcName = symbolName,
-                                    address = ins.address
-                                )
-                                showFridaDialog = true
-                                selectedInsn = null
-                            }
-                        )
                     }
+                    val editActions = listOf(
+                        SheetAction("Assemble", Icons.Default.Build) {
+                            assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
+                            currentEditInsnAddr = ins.address
+                            showAssembleDialog = true
+                            selectedInsn = null
+                        },
+                        SheetAction("Rename", Icons.Default.Edit) {
+                            renameInput = symbolName
+                            showRenameDialog = true
+                            selectedInsn = null
+                        }
+                    )
+                    val globalActions = listOf(
+                        SheetAction("Propagate", Icons.Default.CallSplit) {
+                            propagateInsnAddr = ins.address
+                            propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
+                            showPropagateDialog = true
+                            selectedInsn = null
+                        },
+                        SheetAction("Frida", Icons.Default.Bolt, colors.annotation) {
+                            fridaCode = generateFridaHook(
+                                moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
+                                funcName = symbolName,
+                                address = ins.address
+                            )
+                            showFridaDialog = true
+                            selectedInsn = null
+                        }
+                    )
 
-                    Spacer(Modifier.height(12.dp))
-                    Eyebrow("ACTIONS", Modifier.padding(horizontal = 18.dp))
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(10.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        sheetActions.chunked(3).forEach { rowActions ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                rowActions.forEach { action ->
-                                    SheetActionTile(
-                                        label = action.label,
-                                        icon = action.icon,
-                                        onClick = action.onClick,
-                                        modifier = Modifier.weight(1f),
-                                        tint = action.tint
-                                    )
-                                }
-                                repeat(3 - rowActions.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
+                        SheetActionGroup("NAVIGATE", navigateActions)
+                        SheetActionGroup("EDIT", editActions)
+                        SheetActionGroup("GLOBAL", globalActions)
                     }
 
                     // Footer: the two document-wide actions, docked under a
@@ -489,7 +466,20 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             },
                             enabled = undoDepth > 0,
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .then(
+                                    if (undoDepth > 0) {
+                                        Modifier.border(
+                                            1.dp,
+                                            RedAccent.copy(alpha = 0.5f),
+                                            RoundedCornerShape(9.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentPadding = PaddingValues(0.dp)
                         ) {
                             Text(
@@ -1074,6 +1064,29 @@ internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
     listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")
 
 /** One item in the instruction sheet's action grid. */
+/** A small grey group label over one row of equal-width action tiles. */
+@Composable
+private fun SheetActionGroup(label: String, actions: List<SheetAction>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Eyebrow(label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            actions.forEach { action ->
+                SheetActionTile(
+                    label = action.label,
+                    icon = action.icon,
+                    onClick = action.onClick,
+                    modifier = Modifier.weight(1f),
+                    tint = action.tint
+                )
+            }
+            repeat(3 - actions.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
 private class SheetAction(
     val label: String,
     val icon: ImageVector,

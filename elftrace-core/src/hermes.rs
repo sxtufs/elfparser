@@ -1,0 +1,425 @@
+//! Hermes bytecode (`.hbc`, `index.android.bundle`) session: read, disassemble,
+//! decompile and patch.
+//!
+//! Hermes is the JavaScript engine React Native ships, so an app's business
+//! logic sits in one of these files rather than in DEX. Parsing, HASM assembly
+//! and the write-back come from `hbc-decomp`; this module is the session around
+//! it: the bytes in memory, the parsed tables that mirror them, and the rule
+//! that a patched buffer is re-parsed before it is ever exported.
+//!
+//! Two things here are deliberate and cheap to get wrong:
+//!
+//! * `hbc-decomp` builds the global Rayon pool with 64 MB worker stacks. On a
+//!   phone that is the wrong default, so [`tune_workers`] builds the pool first
+//!   with a capped worker count; the dependency's own `build_global()` is then a
+//!   no-op. Every entry point that can recurse deeply runs on a thread with the
+//!   same sized stack, because the caller is a JVM thread with about 1 MB.
+//! * A patch rewrites tables and shifts function offsets inside the buffer, so
+//!   an offset captured before the patch is stale afterwards. Every mutation
+//!   re-parses through `reopen` and fails loudly if the result no longer
+//!   parses, instead of handing out a corrupt bundle.
+
+use std::sync::Once;
+
+use hbc_decomp::{
+    assemble_function_hasm, disassemble_function, patch_string_by_id, BytecodeFile, BytecodeFormat,
+    DecompileOptionsV2, Decompiler, DisasmOptions, FunctionHeader, PatchOptions,
+};
+
+/// Stack for the decode/decompile call itself, matching what `hbc-decomp` asks
+/// for: its own recursion overflows 2 MB on large bundles.
+const DESKTOP_STACK: usize = 64 * 1024 * 1024;
+/// Android warns above roughly 700 MB of native thread stacks in one process,
+/// so the workers share less there.
+const ANDROID_STACK: usize = 32 * 1024 * 1024;
+const DESKTOP_MAX_WORKERS: usize = 4;
+const ANDROID_MAX_WORKERS: usize = 2;
+
+fn stack_size() -> usize {
+    if cfg!(target_os = "android") {
+        ANDROID_STACK
+    } else {
+        DESKTOP_STACK
+    }
+}
+
+/// Build the global Rayon pool with phone-sized settings before `hbc-decomp`
+/// gets a chance to build it with 64 MB stacks and one worker per core.
+fn tune_workers() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
+        let cap = if cfg!(target_os = "android") {
+            ANDROID_MAX_WORKERS
+        } else {
+            DESKTOP_MAX_WORKERS
+        };
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(cores.min(cap).max(1))
+            .stack_size(stack_size())
+            .build_global();
+    });
+}
+
+/// Run `f` on a thread with the stack the decompiler needs. The JNI caller is a
+/// JVM thread, and a stack overflow there kills the process instead of failing.
+fn with_worker_stack<T, F>(f: F) -> T
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("hbc-worker".into())
+            .stack_size(stack_size())
+            .spawn_scoped(scope, f)
+            .expect("spawn hbc worker");
+        match handle.join() {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    })
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Summary {
+    pub file: String,
+    /// HBC format version from the header.
+    pub version: u32,
+    pub function_count: u32,
+    pub string_count: u32,
+    /// Bytes in the current buffer; patches can grow it.
+    pub size_bytes: usize,
+    /// Bytes as opened, so the app can show what the export gained.
+    pub opened_bytes: usize,
+    /// Patches applied in this session.
+    pub patches: u32,
+    /// SHA-1 of the source, as hex: identifies the Metro build.
+    pub source_hash: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FunctionInfo {
+    pub id: u32,
+    pub name: String,
+    pub param_count: u32,
+    /// Frame size: registers the function body can address.
+    pub registers: u32,
+    /// Bytecode offset of the body inside the file.
+    pub offset: u32,
+    pub size: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StringInfo {
+    pub id: u32,
+    pub value: String,
+    /// Stored as UTF-16 rather than ASCII in the string storage.
+    pub utf16: bool,
+    /// The string is also an identifier (a property name in the hash table).
+    pub identifier: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Row {
+    /// Bytecode offset of the instruction.
+    pub offset: u32,
+    pub size: u32,
+    pub mnemonic: String,
+    pub operands: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Disassembly {
+    pub id: u32,
+    pub name: String,
+    /// File offset of the function body; rows are numbered from this base.
+    pub base_offset: u32,
+    /// The whole function as HASM text: what an edit sheet starts from.
+    pub hasm: String,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Page<T> {
+    pub total: usize,
+    pub items: Vec<T>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PatchReport {
+    pub patches: u32,
+    pub size_bytes: usize,
+    pub opened_bytes: usize,
+}
+
+pub struct HermesBundle {
+    file: String,
+    /// The live buffer: what `export` hands back and what every patch rewrites.
+    bytes: Vec<u8>,
+    opened_bytes: usize,
+    parsed: BytecodeFile,
+    format: BytecodeFormat,
+    patches: u32,
+}
+
+impl HermesBundle {
+    /// Parse a bundle held in memory. The name is only for display.
+    pub fn open(bytes: Vec<u8>, file: &str) -> Result<Self, String> {
+        if bytes.len() < 12 {
+            return Err(format!(
+                "not a Hermes bundle: {} bytes is shorter than the header",
+                bytes.len()
+            ));
+        }
+        tune_workers();
+        let parsed = with_worker_stack(|| BytecodeFile::parse_auto(&bytes))
+            .map_err(|e| format!("not a Hermes bundle: {e}"))?;
+        let version = parsed.header.version;
+        let (format, used) = BytecodeFormat::for_version_or_latest(version)
+            .map_err(|e| format!("HBC v{version}: {e}"))?;
+        if used != version {
+            return Err(format!(
+                "HBC v{version} is not supported; the newest table known is v{used}"
+            ));
+        }
+        let opened_bytes = bytes.len();
+        Ok(Self {
+            file: file.to_string(),
+            bytes,
+            opened_bytes,
+            parsed,
+            format,
+            patches: 0,
+        })
+    }
+
+    pub fn summary(&self) -> Summary {
+        Summary {
+            file: self.file.clone(),
+            version: self.parsed.header.version,
+            function_count: self.parsed.header.function_count,
+            string_count: self.parsed.header.string_count,
+            size_bytes: self.bytes.len(),
+            opened_bytes: self.opened_bytes,
+            patches: self.patches,
+            source_hash: hex(&self.parsed.header.source_hash),
+        }
+    }
+
+    /// Functions in file order, filtered by a case-insensitive substring of the
+    /// name and cut to one page. `total` is the count before the page cut.
+    pub fn functions(&self, offset: usize, limit: usize, filter: &str) -> Page<FunctionInfo> {
+        let needle = filter.trim().to_lowercase();
+        let mut items: Vec<FunctionInfo> = Vec::new();
+        let mut total = 0;
+        for header in &self.parsed.function_headers {
+            let name = self.function_name(header);
+            if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            total += 1;
+            if items.len() >= limit || total <= offset {
+                continue;
+            }
+            items.push(FunctionInfo {
+                id: header.function_id(),
+                name,
+                param_count: header.param_count(),
+                registers: header.frame_size(),
+                offset: header.offset(),
+                size: header.bytecode_size_in_bytes(),
+            });
+        }
+        Page { total, items }
+    }
+
+    pub fn strings(&self, offset: usize, limit: usize, filter: &str) -> Page<StringInfo> {
+        let needle = filter.trim().to_lowercase();
+        let mut items = Vec::new();
+        let mut total = 0;
+        for (id, entry) in self.parsed.strings.iter().enumerate() {
+            if !needle.is_empty() && !entry.value.to_lowercase().contains(&needle) {
+                continue;
+            }
+            total += 1;
+            if items.len() >= limit || total <= offset {
+                continue;
+            }
+            items.push(StringInfo {
+                id: id as u32,
+                value: entry.value.clone(),
+                utf16: entry.is_utf16,
+                identifier: entry.is_identifier,
+            });
+        }
+        Page { total, items }
+    }
+
+    /// HASM for one function, as text plus one row per instruction for the list.
+    pub fn disasm(&self, id: u32) -> Result<Disassembly, String> {
+        let header = self
+            .parsed
+            .function_headers
+            .get(id as usize)
+            .ok_or_else(|| format!("no function {id} in this bundle"))?;
+        let options = DisasmOptions {
+            show_offsets: true,
+            // Labels would replace instruction lines and break the row mapping.
+            show_labels: false,
+            resolve_strings: true,
+            enable_color: false,
+        };
+        let name = self.function_name(header);
+        let base_offset = header.offset();
+        let body_size = header.bytecode_size_in_bytes();
+        let parsed = &self.parsed;
+        let format = &self.format;
+        let hasm = with_worker_stack(|| disassemble_function(parsed, format, id, &options))
+            .map_err(|e| format!("disassemble function {id}: {e}"))?;
+        let rows = parse_rows(&hasm, body_size);
+        Ok(Disassembly {
+            id,
+            name,
+            base_offset,
+            hasm,
+            rows,
+        })
+    }
+
+    /// Decompiled JavaScript for one function.
+    pub fn decompile(&self, id: u32) -> Result<String, String> {
+        if self.parsed.function_headers.get(id as usize).is_none() {
+            return Err(format!("no function {id} in this bundle"));
+        }
+        let options = DecompileOptionsV2 {
+            resolve_strings: true,
+            include_offsets: false,
+            propagate: true,
+            simplify: true,
+            recover_structures: true,
+            assembly_mode: false,
+            deep: false,
+            stable: false,
+            cascade: None,
+        };
+        let bytes = &self.bytes;
+        with_worker_stack(|| {
+            let decompiler = Decompiler::new(bytes).map_err(|e| format!("parse bundle: {e}"))?;
+            decompiler
+                .decompile_function(id, &options)
+                .map_err(|e| format!("decompile function {id}: {e}"))
+        })
+    }
+
+    /// Replace a function body from HASM text. The new buffer is re-parsed
+    /// before it becomes the session buffer.
+    pub fn patch_function(&mut self, id: u32, hasm: &str) -> Result<PatchReport, String> {
+        if self.parsed.function_headers.get(id as usize).is_none() {
+            return Err(format!("no function {id} in this bundle"));
+        }
+        let parsed = &mut self.parsed;
+        let format = &self.format;
+        let bytes = with_worker_stack(|| assemble_function_hasm(parsed, format, id, hasm))
+            .map_err(|e| format!("assemble function {id}: {e}"))?;
+        self.reopen(bytes)
+    }
+
+    /// Replace one string in the string table.
+    pub fn patch_string(&mut self, id: u32, text: &str) -> Result<PatchReport, String> {
+        if self.parsed.strings.get(id as usize).is_none() {
+            return Err(format!("no string {id} in this bundle"));
+        }
+        let parsed = &mut self.parsed;
+        let format = &self.format;
+        let options = PatchOptions::default();
+        let bytes = with_worker_stack(|| patch_string_by_id(parsed, format, id, text, &options))
+            .map_err(|e| format!("patch string {id}: {e}"))?;
+        self.reopen(bytes)
+    }
+
+    /// The patched bundle, ready to write out.
+    pub fn export(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    fn reopen(&mut self, bytes: Vec<u8>) -> Result<PatchReport, String> {
+        // The write path mutates `self.parsed` in place before handing back the
+        // new buffer, so a buffer that fails to re-parse must also roll the
+        // tables back to the bytes the session is still on.
+        match with_worker_stack(|| BytecodeFile::parse_auto(&bytes)) {
+            Ok(parsed) => {
+                self.bytes = bytes;
+                self.parsed = parsed;
+                self.patches += 1;
+                Ok(PatchReport {
+                    patches: self.patches,
+                    size_bytes: self.bytes.len(),
+                    opened_bytes: self.opened_bytes,
+                })
+            }
+            Err(error) => {
+                let current = &self.bytes;
+                if let Ok(parsed) = with_worker_stack(|| BytecodeFile::parse_auto(current)) {
+                    self.parsed = parsed;
+                }
+                Err(format!("patched bundle no longer parses: {error}"))
+            }
+        }
+    }
+
+    fn function_name(&self, header: &FunctionHeader) -> String {
+        let id = header.function_name();
+        match self.parsed.strings.get(id as usize) {
+            Some(entry) if !entry.value.is_empty() => entry.value.clone(),
+            _ => format!("func_{}", header.function_id()),
+        }
+    }
+}
+
+/// One row per instruction. The HASM text is the single source of truth, so a
+/// row can never disagree with what an edit sheet shows.
+fn parse_rows(hasm: &str, body_size: u32) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    for line in hasm.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        let Some((offset, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let Ok(offset) = u32::from_str_radix(offset, 16) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let (mnemonic, operands) = match rest.split_once(char::is_whitespace) {
+            Some((mnemonic, operands)) => (mnemonic, operands.trim()),
+            None => (rest, ""),
+        };
+        rows.push(Row {
+            offset,
+            size: 0,
+            mnemonic: mnemonic.to_string(),
+            operands: operands.to_string(),
+        });
+    }
+    for index in 0..rows.len() {
+        let end = rows
+            .get(index + 1)
+            .map(|row| row.offset)
+            .unwrap_or(body_size);
+        rows[index].size = end.saturating_sub(rows[index].offset);
+    }
+    rows
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}

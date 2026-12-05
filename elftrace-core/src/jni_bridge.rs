@@ -1,4 +1,4 @@
-use jni::objects::{GlobalRef, JClass, JString};
+use jni::objects::{GlobalRef, JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 
@@ -1404,4 +1404,344 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkComponents0(
         })();
         jstring_or_null(env, package_json(result))
     })
+}
+
+// ---- Hermes bytecode (.hbc / index.android.bundle) ----
+//
+// A bundle session is a second context type with its own handle: nothing here
+// touches `ElfContext`, so a native library and a React Native bundle can be
+// open at the same time.
+//
+// `hbcOpen0` returns 0 on failure, like `init0`; the reason is kept in
+// `LAST_OPEN_ERROR` so the app can say why ("HBC v101 is not supported")
+// instead of a generic toast. Patch entry points return `{"ok":true,...}` or
+// `{"error":"..."}`, the same shape as the APK tools.
+
+static LAST_OPEN_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_open_error(error: Option<String>) {
+    let mut stored = match LAST_OPEN_ERROR.lock() {
+        Ok(stored) => stored,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *stored = error;
+}
+
+unsafe fn hbc_handle(handle: jlong) -> Option<&'static mut crate::hermes::HermesBundle> {
+    if handle == 0 {
+        None
+    } else {
+        Some(&mut *(handle as *mut crate::hermes::HermesBundle))
+    }
+}
+
+unsafe fn hbc_open(env: &mut JNIEnv, bytes: JByteArray, name: JString) -> jlong {
+    if bytes.is_null() {
+        set_open_error(Some("no bytes: the file could not be read".to_string()));
+        return 0;
+    }
+    let name: String = match env.get_string(&name) {
+        Ok(name) => name.into(),
+        Err(_) => "bundle.hbc".to_string(),
+    };
+    let raw = match env.convert_byte_array(bytes) {
+        Ok(raw) => raw,
+        Err(_) => {
+            set_open_error(Some("could not read the bundle bytes".to_string()));
+            return 0;
+        }
+    };
+    match crate::hermes::HermesBundle::open(raw, &name) {
+        Ok(bundle) => {
+            set_open_error(None);
+            Box::into_raw(Box::new(bundle)) as jlong
+        }
+        Err(error) => {
+            set_open_error(Some(error));
+            0
+        }
+    }
+}
+
+/// JSON for a read-only call on a live bundle; `{}` for a bad handle.
+unsafe fn hbc_read<F>(env: &mut JNIEnv, handle: jlong, f: F) -> jstring
+where
+    F: FnOnce(&crate::hermes::HermesBundle) -> Result<serde_json::Value, String>,
+{
+    match hbc_handle(handle) {
+        Some(bundle) => {
+            let result = f(bundle);
+            jstring_or_null(env, package_json(result))
+        }
+        None => jstring_or_null(env, "{\"error\":\"no bundle is open\"}".to_string()),
+    }
+}
+
+/// JSON for a call that patches the live bundle.
+unsafe fn hbc_patch<F>(env: &mut JNIEnv, handle: jlong, f: F) -> jstring
+where
+    F: FnOnce(&mut crate::hermes::HermesBundle) -> Result<serde_json::Value, String>,
+{
+    match hbc_handle(handle) {
+        Some(bundle) => {
+            let result = f(bundle);
+            jstring_or_null(env, package_json(result))
+        }
+        None => jstring_or_null(env, "{\"error\":\"no bundle is open\"}".to_string()),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcOpen0(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: JByteArray,
+    name: JString,
+) -> jlong {
+    hbc_open(&mut env, bytes, name)
+}
+
+/// The reason the last `hbcOpen0` failed, or `""` when it succeeded.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcLastError0(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let message = match LAST_OPEN_ERROR.lock() {
+        Ok(stored) => stored.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    jstring_or_null(&mut env, message.unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcSummary0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(
+        &mut env,
+        r#"{"error":"panic while reading the bundle"}"#,
+        |env| {
+            hbc_read(env, handle, |bundle| {
+                Ok(serde_json::to_value(bundle.summary()).unwrap_or(serde_json::Value::Null))
+            })
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcFunctions0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    offset: jint,
+    limit: jint,
+    filter: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic listing functions"}"#, |env| {
+        let filter: String = match env.get_string(&filter) {
+            Ok(text) => text.into(),
+            Err(_) => String::new(),
+        };
+        hbc_read(env, handle, |bundle| {
+            let page = bundle.functions(
+                offset.max(0) as usize,
+                limit.clamp(1, 5000) as usize,
+                &filter,
+            );
+            Ok(serde_json::to_value(page).unwrap_or(serde_json::Value::Null))
+        })
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcStrings0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    offset: jint,
+    limit: jint,
+    filter: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic listing strings"}"#, |env| {
+        let filter: String = match env.get_string(&filter) {
+            Ok(text) => text.into(),
+            Err(_) => String::new(),
+        };
+        hbc_read(env, handle, |bundle| {
+            let page = bundle.strings(
+                offset.max(0) as usize,
+                limit.clamp(1, 5000) as usize,
+                &filter,
+            );
+            Ok(serde_json::to_value(page).unwrap_or(serde_json::Value::Null))
+        })
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDisasm0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    function_id: jint,
+) -> jstring {
+    guard_jstring(
+        &mut env,
+        r#"{"error":"panic while disassembling"}"#,
+        |env| {
+            hbc_read(env, handle, |bundle| {
+                let disasm = bundle.disasm(function_id.max(0) as u32)?;
+                Ok(serde_json::to_value(disasm).unwrap_or(serde_json::Value::Null))
+            })
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDecompile0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    function_id: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic while decompiling"}"#, |env| {
+        hbc_read(env, handle, |bundle| {
+            let js = bundle.decompile(function_id.max(0) as u32)?;
+            Ok(serde_json::json!({ "id": function_id, "js": js }))
+        })
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPatchFunction0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    function_id: jint,
+    hasm: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic while patching"}"#, |env| {
+        let text: String = match env.get_string(&hasm) {
+            Ok(text) => text.into(),
+            Err(_) => {
+                return jstring_or_null(env, r#"{"error":"unreadable HASM text"}"#.to_string())
+            }
+        };
+        hbc_patch(env, handle, |bundle| {
+            let report = bundle.patch_function(function_id.max(0) as u32, &text)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "patches": report.patches,
+                "size_bytes": report.size_bytes,
+                "opened_bytes": report.opened_bytes,
+            }))
+        })
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPatchString0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    string_id: jint,
+    text: JString,
+) -> jstring {
+    guard_jstring(
+        &mut env,
+        r#"{"error":"panic while patching a string"}"#,
+        |env| {
+            let value: String = match env.get_string(&text) {
+                Ok(value) => value.into(),
+                Err(_) => {
+                    return jstring_or_null(env, r#"{"error":"unreadable string"}"#.to_string())
+                }
+            };
+            hbc_patch(env, handle, |bundle| {
+                let report = bundle.patch_string(string_id.max(0) as u32, &value)?;
+                Ok(serde_json::json!({
+                    "ok": true,
+                    "patches": report.patches,
+                    "size_bytes": report.size_bytes,
+                    "opened_bytes": report.opened_bytes,
+                }))
+            })
+        },
+    )
+}
+
+/// The patched bundle, for the export flow. Empty on a bad handle.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcBytes0(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jbyteArray {
+    let Some(bundle) = hbc_handle(handle) else {
+        return empty_byte_array(&env);
+    };
+    let bytes = bundle.export();
+    if bytes.len() > i32::MAX as usize {
+        return std::ptr::null_mut();
+    }
+    let array = match env.new_byte_array(bytes.len() as i32) {
+        Ok(array) => array,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    if !bytes.is_empty() {
+        let signed: &[i8] = std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len());
+        if env.set_byte_array_region(&array, 0, signed).is_err() {
+            return empty_byte_array(&env);
+        }
+    }
+    array.as_raw()
+}
+
+/// A hex dump of `length` bytes at `offset` in the bundle buffer, capped at
+/// 4096 bytes per call. The Hex tab reads through this instead of pulling a
+/// whole (possibly 100 MB) bundle onto the JVM heap.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcHex0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    offset: jlong,
+    length: jlong,
+) -> jstring {
+    guard_jstring(
+        &mut env,
+        r#"{"error":"panic while reading bytes"}"#,
+        |env| {
+            hbc_read(env, handle, |bundle| {
+                let bytes = bundle.export();
+                let start = (offset.max(0) as usize).min(bytes.len());
+                let want = length.clamp(0, 4096) as usize;
+                let end = start.saturating_add(want).min(bytes.len());
+                let hex: String = bytes[start..end]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                Ok(serde_json::json!({
+                    "offset": start,
+                    "length": end - start,
+                    "total": bytes.len(),
+                    "hex": hex,
+                }))
+            })
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcClose0(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        drop(Box::from_raw(handle as *mut crate::hermes::HermesBundle));
+    }
 }
