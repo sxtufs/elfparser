@@ -614,6 +614,7 @@ class HermesDecompileSnapshotTest {
         )
         assertTrue("the editor is a filling ScrollView", pane.isFillViewport)
         assertTrue("nested scroll stays enabled", pane.isNestedScrollingEnabled)
+        assertFalse("the pane draws no scroll bar, like Decompile and Disasm", pane.isVerticalScrollBarEnabled)
         val field = pane.getChildAt(0) as EditText
         assertFalse("the field must not draw a scroll bar of its own", field.isVerticalScrollBarEnabled)
 

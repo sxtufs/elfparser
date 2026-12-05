@@ -375,6 +375,8 @@ internal fun hasmEditorPane(
     return ScrollView(context).apply {
         isFillViewport = true
         isNestedScrollingEnabled = true
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
         addView(field, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 }
@@ -1496,7 +1498,7 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
     }
 
     val page = hex
-    val lines = remember(page?.offset, page?.hex) { page?.let { hexLines(it) } ?: emptyList() }
+    val rows = remember(page?.offset, page?.hex) { page?.let { hexRows(it) } ?: emptyList() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (fn == null) {
@@ -1524,15 +1526,8 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                     flingBehavior = rememberMomentumFlingBehavior()
                 ) {
-                    items(lines) { line ->
-                        Text(
-                            text = line,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                    items(rows) { row ->
+                        HermesHexRowView(row)
                     }
                 }
             }
@@ -1540,18 +1535,70 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
     }
 }
 
+/** One hex row: the offset, its bytes and their ASCII gutter, as three cells. */
+internal data class HermesHexRow(val address: Long, val hex: String, val ascii: String)
+
 /** Render a hex window as 8-byte rows with an ASCII gutter. */
-internal fun hexLines(page: HermesHexPage): List<String> {
+internal fun hexRows(page: HermesHexPage): List<HermesHexRow> {
     val bytes = page.hex.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }
     return bytes.chunked(HEX_BYTES_PER_ROW).mapIndexed { index, chunk ->
         val address = page.offset + index.toLong() * HEX_BYTES_PER_ROW
         val hex = chunk.joinToString(" ") { "%02x".format(it) }
-        val padded = hex.padEnd(HEX_COLUMN_WIDTH)
         val ascii = chunk.joinToString("") { b ->
             val c = b.toInt() and 0xff
             if (c in 32..126) c.toChar().toString() else "."
         }
-        "%08X  %s  %s".format(address, padded, ascii)
+        HermesHexRow(address = address, hex = hex, ascii = ascii)
+    }
+}
+
+/** The same rows as one copyable line each, columns padded to a fixed width. */
+internal fun hexLines(page: HermesHexPage): List<String> =
+    hexRows(page).map { row ->
+        "%08X  %s  %s".format(row.address, row.hex.padEnd(HEX_COLUMN_WIDTH), row.ascii)
+    }
+
+/**
+ * One hex row, its three columns spread across the whole row.
+ *
+ * Eight bytes plus an offset and an ASCII gutter are narrower than a phone
+ * column, so a single left-aligned string left the right side of every row
+ * empty. SpaceBetween pins the offset to the left edge and the gutter to the
+ * right one, and the bytes sit in the middle; the gutter is padded to eight
+ * characters so a short last row keeps the byte column in place.
+ */
+@Composable
+internal fun HermesHexRowView(row: HermesHexRow) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "%08X".format(row.address),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.textPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = row.hex,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.textPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = row.ascii.padEnd(HEX_BYTES_PER_ROW),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.textPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
