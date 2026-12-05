@@ -30,7 +30,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -42,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesHexPage
@@ -254,6 +259,20 @@ internal fun HermesPatchEditor(
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
 
+    // The dialog is its own window, so the activity's bar-icon setting does not
+    // reach it: without this the status bar keeps white icons over the day-mode
+    // background and the clock disappears.
+    val dialogView = LocalView.current
+    val dialogWindow = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
+    SideEffect {
+        dialogWindow?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !colors.isDark
+                isAppearanceLightNavigationBars = !colors.isDark
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(
@@ -280,9 +299,13 @@ internal fun HermesPatchEditor(
                         onClick = { if (!busy) onDismiss() },
                         enabled = !busy,
                         modifier = Modifier.height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = colors.textSecondary,
+                            disabledContentColor = colors.textSecondary.copy(alpha = 0.5f)
+                        )
                     ) {
-                        Text("Cancel", fontSize = 12.sp)
+                        Text("Cancel", fontSize = 12.5.sp, fontWeight = FontWeight.Normal)
                     }
                     Text(
                         text = function.name.ifBlank { "fn_${function.id}" },
@@ -325,14 +348,19 @@ internal fun HermesPatchEditor(
                     }
                 }
 
-                Text(
-                    text = error ?: "HASM is assembled and re-parsed before it is kept.",
-                    color = if (error != null) colors.fault else colors.textSecondary,
-                    fontSize = 10.5.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
-                )
+                val errorText = error
+                if (errorText != null) {
+                    Text(
+                        text = errorText,
+                        color = colors.fault,
+                        fontSize = 10.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -480,30 +508,15 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
             )
 
             if (picked != null) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(8.dp))
+                HermesCompactValueField(
+                    label = "New value · #${picked!!.id}",
                     value = text,
+                    isError = error != null,
                     onValueChange = {
                         text = it
                         error = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = colors.textPrimary
-                    ),
-                    label = { Text("New value · #${picked!!.id}", fontSize = 11.sp) },
-                    isError = error != null,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedContainerColor = colors.card,
-                        unfocusedContainerColor = colors.card,
-                        cursorColor = colors.primary
-                    )
+                    }
                 )
             }
             if (error != null) {
@@ -631,6 +644,71 @@ internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit)
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+        }
+    )
+}
+
+/**
+ * The patch value editor, shaped like the filter above it: one 44 dp line with
+ * the string's label inline, so the string list keeps its rows above the
+ * keyboard instead of losing them to a tall outlined field.
+ */
+@Composable
+internal fun HermesCompactValueField(
+    label: String,
+    value: String,
+    isError: Boolean,
+    onValueChange: (String) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor = when {
+        isError -> colors.fault
+        focused -> colors.primary
+        else -> colors.border
+    }
+
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.5.sp,
+            color = colors.textPrimary
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = label },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.card)
+                    .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                    .padding(start = 10.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    color = colors.textSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 118.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    inner()
                 }
             }
         }
