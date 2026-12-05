@@ -275,7 +275,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Patch all in ${target.manifest.name}?",
+                        text = "Patch All in ${target.manifest.name}?",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
