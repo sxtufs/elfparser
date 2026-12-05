@@ -1,5 +1,6 @@
 package io.elftrace.app.ui.screens
 
+import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
 import android.util.TypedValue
@@ -10,6 +11,7 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -85,6 +87,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val busy by viewModel.hermesBusy.collectAsState()
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
+    var editingRow by remember { mutableStateOf<HermesRow?>(null) }
     var patchingString by remember { mutableStateOf(false) }
 
     val fn = selected
@@ -171,8 +174,9 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     items(items = dis.rows, key = { it.offset }, contentType = { "hasm" }) { row ->
-                        HermesInstructionRow(base = dis.baseOffset, row = row) { editing = true }
+                        HermesInstructionRow(base = dis.baseOffset, row = row) { editingRow = row }
                     }
+
                 }
             }
 
@@ -202,12 +206,24 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
         )
     }
 
+    val editRow = editingRow
+    if (editRow != null && fn != null && dis != null) {
+        HermesInstructionEditor(
+            function = fn,
+            disassembly = dis,
+            row = editRow,
+            busy = busy,
+            onApply = { hasm, onResult -> viewModel.patchHermesFunction(fn.id, hasm, onResult) },
+            onDismiss = { editingRow = null }
+        )
+    }
+
     if (patchingString) {
         HermesStringPatchSheet(viewModel = viewModel, onDismiss = { patchingString = false })
     }
 }
 
-/** One HASM instruction: offset, mnemonic, operands; tap opens the patch sheet. */
+/** One HASM instruction: offset, mnemonic, operands; tap edits that one line. */
 @Composable
 private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit) {
     val colors = LocalELFTraceColors.current
@@ -271,11 +287,104 @@ internal fun View.dialogWindow(): Window? {
 }
 
 /**
+ * The platform text field for HASM: monospace, multi-line, no suggestions.
+ *
+ * Soft-wrapped on purpose. HASM rows can be long, and a wrapped line keeps its
+ * offset visible at the start instead of forcing a sideways scroll to read an
+ * operand; the field is still one `android.text.Layout`, so wrapping does not
+ * reintroduce the per-line cost that made the Compose text field ANR.
+ */
+internal fun hasmEditorView(
+    context: Context,
+    textColor: Int,
+    paddingPx: Int,
+    initial: String,
+    onTextChanged: (String) -> Unit
+): EditText = EditText(context).apply {
+    background = null
+    typeface = Typeface.MONOSPACE
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+    setTextColor(textColor)
+    gravity = Gravity.TOP or Gravity.START
+    inputType = InputType.TYPE_CLASS_TEXT or
+        InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    isSingleLine = false
+    setHorizontallyScrolling(false)
+    isHorizontalScrollBarEnabled = false
+    setPadding(paddingPx, paddingPx, paddingPx, paddingPx)
+    setText(initial)
+    setSelection(0)
+    post { scrollTo(0, 0) }
+    addTextChangedListener(afterTextChanged = { edited -> onTextChanged(edited?.toString().orEmpty()) })
+}
+
+/**
+ * Whole-document editing is refused above these sizes. A ~50 KB function is
+ * roughly 10k HASM lines and costs an ANR-scale layout on the main thread, so
+ * the limit is set well below that and the per-instruction editor covers what
+ * is left. Both numbers are counted on the untouched disassembly text.
+ */
+internal const val HASM_MAX_BYTES = 64 * 1024
+internal const val HASM_MAX_LINES = 1_500
+
+internal fun hasmBytes(hasm: String): Int = hasm.toByteArray(Charsets.UTF_8).size
+
+/** Lines in [hasm]; a trailing newline does not start another line. */
+internal fun hasmLines(hasm: String): Int =
+    if (hasm.isEmpty()) 0 else hasm.count { it == '\n' } + if (hasm.endsWith('\n')) 0 else 1
+
+internal fun hasmTooLarge(hasm: String): Boolean =
+    hasmBytes(hasm) > HASM_MAX_BYTES || hasmLines(hasm) > HASM_MAX_LINES
+
+/**
+ * The offset token that opens a HASM line, or null for a comment or blank line.
+ * Mirrors the engine's row parser (`parse_rows` in `hermes.rs`): first
+ * whitespace-separated token, parsed as hex.
+ */
+private fun hasmLineOffset(line: String): Long? {
+    val trimmed = line.trim()
+    if (trimmed.isEmpty() || trimmed[0] == ';') return null
+    val end = trimmed.indexOfFirst { it.isWhitespace() }
+    if (end <= 0) return null
+    val token = trimmed.substring(0, end)
+    if (!token.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
+    return token.toLongOrNull(16)
+}
+
+/** The HASM line for [offset], if the disassembly has one. */
+internal fun hasmLineAt(hasm: String, offset: Long): String? =
+    hasm.split('\n').firstOrNull { hasmLineOffset(it) == offset }
+
+/**
+ * Replace the instruction at [offset] with [newLine], returning the whole
+ * document, or null when no line carries that offset. Every other line is kept
+ * byte for byte, so an edit of one instruction cannot disturb its neighbours.
+ */
+internal fun spliceHasmLine(hasm: String, offset: Long, newLine: String): String? {
+    val replacement = newLine.trim()
+    if (replacement.isEmpty()) return null
+    val lines = hasm.split('\n').toMutableList()
+    val index = lines.indexOfFirst { hasmLineOffset(it) == offset }
+    if (index < 0) return null
+    lines[index] = replacement
+    return lines.joinToString("\n")
+}
+
+/**
  * Edit the whole function's HASM full screen. The top bar keeps Cancel and
  * Apply patch above the keyboard, so both actions stay in reach while typing;
  * the editor fills the rest of the screen and shrinks with the IME. The native
  * side re-parses the patched bundle before keeping it, so a refused edit leaves
  * the bundle exactly as it was.
+ *
+ * A document over [HASM_MAX_BYTES] or [HASM_MAX_LINES] is not mounted at all:
+ * the platform `EditText` builds one `android.text.Layout`, but a ~10k line
+ * document still costs the span/measure pass on the main thread on a phone, so
+ * the huge case explains itself and points at the per-instruction editor
+ * ([HermesInstructionEditor]) instead. The decision is taken once per function,
+ * from the untouched [HermesDisassembly.hasm], so typing near the limit cannot
+ * make the editor disappear mid-edit.
  */
 @Composable
 internal fun HermesPatchEditor(
@@ -289,6 +398,7 @@ internal fun HermesPatchEditor(
     val context = LocalContext.current
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
+    val blocked = remember(function.id) { hasmTooLarge(disassembly.hasm) }
 
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -362,7 +472,7 @@ internal fun HermesPatchEditor(
                                 }
                             }
                         },
-                        enabled = !busy,
+                        enabled = !busy && !blocked,
                         shape = RoundedCornerShape(9.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         modifier = Modifier.height(36.dp)
@@ -406,51 +516,199 @@ internal fun HermesPatchEditor(
                             RoundedCornerShape(9.dp)
                         )
                 ) {
-                    // A platform EditText, not a Compose text field: BasicTextField
-                    // lays every line out through the Compose text stack, so the
-                    // 50 KB `global` function (~10k HASM lines) froze the main
-                    // thread long enough to ANR when the editor opened. EditText
-                    // builds one android.text.Layout and scrolls inside itself.
-                    val editorPad = with(LocalDensity.current) { 10.dp.roundToPx() }
-                    val textColor = colors.textPrimary.toArgb()
-                    AndroidView(
-                        factory = { ctx ->
-                            EditText(ctx).apply {
-                                background = null
-                                typeface = Typeface.MONOSPACE
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                                setTextColor(textColor)
-                                gravity = Gravity.TOP or Gravity.START
-                                inputType = InputType.TYPE_CLASS_TEXT or
-                                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                                isSingleLine = false
-                                // One instruction stays one line: long HASM rows
-                                // scroll sideways instead of wrapping.
-                                setHorizontallyScrolling(true)
-                                isHorizontalScrollBarEnabled = true
-                                scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-                                setPadding(editorPad, editorPad, editorPad, editorPad)
-                                setText(hasm)
-                                setSelection(0)
-                                post { scrollTo(0, 0) }
-                                addTextChangedListener(afterTextChanged = { edited ->
-                                    val next = edited?.toString().orEmpty()
+                    if (blocked) {
+                        // Never mount the editor for a document this size: the
+                        // point is to keep the main thread free, and one
+                        // instruction is what a decision point actually needs.
+                        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                            Eyebrow("HASM TOO LARGE")
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "${function.name.ifBlank { "fn_${function.id}" }} is " +
+                                    "${hasmBytes(disassembly.hasm) / 1024} KB across " +
+                                    "${"%,d".format(hasmLines(disassembly.hasm))} lines.",
+                                color = colors.textPrimary,
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Editing it as one document is disabled above " +
+                                    "${HASM_MAX_BYTES / 1024} KB or ${"%,d".format(HASM_MAX_LINES)} lines. " +
+                                    "Close this and tap the instruction you want to patch in Disasm.",
+                                color = colors.textSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    } else {
+                        // A platform EditText, not a Compose text field: BasicTextField
+                        // lays every line out through the Compose text stack. EditText
+                        // builds one android.text.Layout and wraps inside itself.
+                        val editorPad = with(LocalDensity.current) { 10.dp.roundToPx() }
+                        AndroidView(
+                            factory = { ctx ->
+                                hasmEditorView(
+                                    context = ctx,
+                                    textColor = colors.textPrimary.toArgb(),
+                                    paddingPx = editorPad,
+                                    initial = hasm
+                                ) { next ->
                                     if (next != hasm) {
                                         hasm = next
                                         error = null
                                     }
-                                })
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { contentDescription = "HASM source" }
-                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .semantics { contentDescription = "HASM source" }
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Edit exactly one instruction, reached by tapping it in Disasm.
+ *
+ * A decision point is one line, and a 50 KB function has ~10k of them, so this
+ * dialog is the answer to the whole-document editor's size guard: the edited
+ * line is spliced back into [HermesDisassembly.hasm] at its offset and the
+ * native side assembles and re-parses the whole function before keeping it, so
+ * every other line keeps its bytes and a refused edit changes nothing.
+ */
+@Composable
+internal fun HermesInstructionEditor(
+    function: HermesFunction,
+    disassembly: HermesDisassembly,
+    row: HermesRow,
+    busy: Boolean,
+    onApply: (hasm: String, onResult: (String?) -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    val original = remember(disassembly.hasm, row.offset) { hasmLineAt(disassembly.hasm, row.offset) }
+    var line by remember(row.offset) {
+        mutableStateOf(original?.trim() ?: "${row.mnemonic} ${row.operands}".trim())
+    }
+    var error by remember(row.offset) { mutableStateOf<String?>(null) }
+    val address = "0x%08X".format(disassembly.baseOffset + row.offset)
+
+    Dialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !busy,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            ) {
+                Text("Edit instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "$address · ${function.name.ifBlank { "fn_${function.id}" }}",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                HermesInstructionField(
+                    value = line,
+                    isError = error != null,
+                    onChange = {
+                        line = it
+                        error = null
+                    }
+                )
+                val errorText = error
+                if (errorText != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(text = errorText, color = colors.fault, fontSize = 12.sp)
+                }
+                DialogFooter {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                    ) {
+                        Text("Close", fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val patched = spliceHasmLine(disassembly.hasm, row.offset, line)
+                            if (patched == null) {
+                                error = "No HASM line carries $address"
+                            } else {
+                                onApply(patched) { reason ->
+                                    if (reason == null) {
+                                        onDismiss()
+                                    } else {
+                                        error = reason
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !busy && line.isNotBlank(),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Apply patch", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One HASM instruction line: monospace, single line, no suggestions. */
+@Composable
+internal fun HermesInstructionField(
+    value: String,
+    isError: Boolean,
+    onChange: (String) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.card)
+            .border(
+                1.dp,
+                if (isError) colors.fault else colors.border,
+                RoundedCornerShape(9.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 12.dp)
+            .semantics { contentDescription = "Instruction line" }
+    )
 }
 
 /**
@@ -459,7 +717,6 @@ internal fun HermesPatchEditor(
  * body. The native side re-parses the patched buffer before keeping it, the
  * same guard the HASM sheet relies on.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
@@ -479,143 +736,167 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
         viewModel.loadHermesStrings(query)
     }
 
-    ModalBottomSheet(
+    // A centered card, not a bottom sheet: the keyboard lifts a dialog instead
+    // of covering it, so all four 20 dp corners stay visible and the action row
+    // never sits under the IME.
+    Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        containerColor = colors.surface,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(20.dp),
-        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
-        dragHandle = null
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !busy,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(top = 12.dp, bottom = 12.dp)
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "String table",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary
-            )
-            Spacer(Modifier.height(10.dp))
-
-            HermesCompactFilter(
-                query = query,
-                onQueryChange = {
-                    query = it
-                    error = null
-                }
-            )
-            Spacer(Modifier.height(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(196.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.card)
-                    .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+            // Everything but the list is 250 dp (title, filter, count, value
+            // field, action row). The list takes what the keyboard leaves, so
+            // the card shrinks rather than sliding its footer behind the IME.
+            val listHeight = (maxHeight - 250.dp).coerceIn(88.dp, 196.dp)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (rows.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = when {
-                                busy -> "Reading the string table…"
-                                query.isNotBlank() -> "No strings match \"$query\""
-                                else -> "This bundle has no strings"
-                            },
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
-                        flingBehavior = rememberMomentumFlingBehavior()
-                    ) {
-                        items(items = rows, key = { it.id }, contentType = { "hbc-string" }) { s ->
-                            HermesStringRow(
-                                string = s,
-                                selected = picked?.id == s.id,
-                                onClick = {
-                                    picked = s
-                                    text = s.value
-                                    error = null
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (total > rows.size) "${rows.size} of $total strings" else "$total strings",
-                color = colors.textSecondary,
-                fontSize = 10.5.sp,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-
-            if (picked != null) {
-                Spacer(Modifier.height(8.dp))
-                HermesCompactValueField(
-                    label = "New value · #${picked!!.id}",
-                    value = text,
-                    isError = error != null,
-                    onValueChange = {
-                        text = it
-                        error = null
-                    }
-                )
-                XrefLink(
-                    label = "XREFs · #${picked!!.id}",
-                    onClick = { viewModel.loadHermesStringXrefs(picked!!) }
-                )
-            }
-            if (error != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(text = error!!, color = colors.fault, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !busy,
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 14.dp, bottom = 12.dp)
                 ) {
-                    Text("Close", fontSize = 12.sp)
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val target = picked ?: return@Button
-                        viewModel.patchHermesString(target.id, text) { reason ->
-                            if (reason == null) {
-                                picked = target.copy(value = text)
-                                Toast.makeText(context, "Patched string #${target.id}", Toast.LENGTH_SHORT).show()
-                                viewModel.loadHermesStrings(query)
-                            } else {
-                                error = reason
+                    Text(
+                        text = "String table",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    HermesCompactFilter(
+                        query = query,
+                        onQueryChange = {
+                            query = it
+                            error = null
+                        }
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(listHeight)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.card)
+                            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                    ) {
+                        if (rows.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = when {
+                                        busy -> "Reading the string table…"
+                                        query.isNotBlank() -> "No strings match \"$query\""
+                                        else -> "This bundle has no strings"
+                                    },
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
+                                flingBehavior = rememberMomentumFlingBehavior()
+                            ) {
+                                items(items = rows, key = { it.id }, contentType = { "hbc-string" }) { s ->
+                                    HermesStringRow(
+                                        string = s,
+                                        selected = picked?.id == s.id,
+                                        onClick = {
+                                            picked = s
+                                            text = s.value
+                                            error = null
+                                        }
+                                    )
+                                }
                             }
                         }
-                    },
-                    enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.bg)
-                    } else {
-                        Text("Patch string", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (total > rows.size) "${rows.size} of $total strings" else "$total strings",
+                        color = colors.textSecondary,
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+
+                    if (picked != null) {
+                        Spacer(Modifier.height(8.dp))
+                        HermesCompactValueField(
+                            label = "New value · #${picked!!.id}",
+                            value = text,
+                            isError = error != null,
+                            onValueChange = {
+                                text = it
+                                error = null
+                            }
+                        )
+                    }
+                    if (error != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(text = error!!, color = colors.fault, fontSize = 12.sp)
+                    }
+
+                    // XREFs anchors the left so the two dismiss/patch actions
+                    // stay together on the right, where the thumb expects them.
+                    DialogFooter(horizontalArrangement = Arrangement.SpaceBetween) {
+                        OutlinedButton(
+                            onClick = { picked?.let { viewModel.loadHermesStringXrefs(it) } },
+                            enabled = !busy && picked != null,
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("XREFs", fontSize = 12.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                enabled = !busy,
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                            ) {
+                                Text("Close", fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    val target = picked ?: return@Button
+                                    viewModel.patchHermesString(target.id, text) { reason ->
+                                        if (reason == null) {
+                                            picked = target.copy(value = text)
+                                            Toast.makeText(context, "Patched string #${target.id}", Toast.LENGTH_SHORT).show()
+                                            viewModel.loadHermesStrings(query)
+                                        } else {
+                                            error = reason
+                                        }
+                                    }
+                                },
+                                enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                            ) {
+                                if (busy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.bg)
+                                } else {
+                                    Text("Patch string", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -635,28 +916,6 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
             }
         )
     }
-}
-
-/**
- * The affordance that opens a string's xrefs: a small teal label under the row
- * it belongs to, so it never competes with the patch button.
- */
-@Composable
-internal fun XrefLink(label: String, onClick: () -> Unit) {
-    val colors = LocalELFTraceColors.current
-    Text(
-        text = label,
-        color = colors.primary,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .padding(start = 2.dp, top = 6.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .semantics { contentDescription = "Show cross-references" }
-    )
 }
 
 /**
@@ -686,7 +945,7 @@ internal fun HermesStringXrefDialog(
 
     AlertDialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             color = colors.surface,
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
             modifier = Modifier
@@ -744,45 +1003,14 @@ internal fun HermesStringXrefDialog(
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                         flingBehavior = rememberMomentumFlingBehavior(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         items(
                             items = xrefs,
                             key = { "${it.functionId}:${it.offset}" },
                             contentType = { "hbc-xref" }
                         ) { ref ->
-                            Surface(
-                                color = colors.card,
-                                shape = RoundedCornerShape(8.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        onClickLabel = "Open ${ref.name}",
-                                        onClick = { onJump(ref) }
-                                    )
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                    Text(
-                                        ref.name,
-                                        color = colors.primary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "${ref.opcode}  ·  0x${"%08X".format(ref.offset)}",
-                                        color = colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            HermesXrefRow(ref = ref, onClick = { onJump(ref) })
                         }
                     }
                 }
@@ -791,6 +1019,47 @@ internal fun HermesStringXrefDialog(
                     DialogCloseButton(onClick = onDismiss)
                 }
             }
+        }
+    }
+}
+
+/**
+ * One function that loads a string, as a flat row: name and offset on the first
+ * line, the opcode that loads it on the second. No card border, no "·" between
+ * opcode and offset — the right-aligned hex is the separator.
+ */
+@Composable
+internal fun HermesXrefRow(ref: HermesStringXref, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    FlatRow(onClick = onClick, onClickLabel = "Open ${ref.name}") {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    ref.name,
+                    color = colors.primary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "0x${"%08X".format(ref.offset)}",
+                    color = colors.address,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+            }
+            Text(
+                ref.opcode,
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
