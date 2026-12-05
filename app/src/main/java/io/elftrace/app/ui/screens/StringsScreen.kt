@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.StringItem
 import io.elftrace.app.core.models.XRefItem
+import kotlinx.coroutines.delay
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
@@ -32,6 +33,13 @@ import io.elftrace.app.viewmodel.Screen
 @Composable
 fun StringsScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
+    // A bundle's strings are addressed by string id, not by virtual address, so
+    // the whole pane switches rather than mixing the two tables.
+    val bundle by viewModel.hermesSummary.collectAsState()
+    if (bundle != null) {
+        HermesStringsPane(viewModel)
+        return
+    }
     val stringsList by viewModel.stringsList.collectAsState()
     var search by remember { mutableStateOf("") }
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
@@ -246,4 +254,105 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 }
+}
+
+/** One-line summary of a page cut, e.g. "500 of 4812 strings". */
+internal fun stringCountLabel(shown: Int, total: Int): String = when {
+    total > shown -> "$shown of $total strings"
+    total == 1 -> "1 string"
+    else -> "$total strings"
+}
+
+/**
+ * Analysis > Strings for a Hermes bundle: the bundle's global string table with
+ * the native-side filter, and a tap that opens the functions loading the string.
+ */
+@Composable
+private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
+    val colors = LocalELFTraceColors.current
+    val rows by viewModel.hermesStrings.collectAsState()
+    val total by viewModel.hermesStringTotal.collectAsState()
+    val xrefTarget by viewModel.hermesXrefString.collectAsState()
+    var query by remember { mutableStateOf("") }
+
+    // The filter runs over the whole table natively; the debounce keeps typing
+    // smooth on a bundle with tens of thousands of strings.
+    LaunchedEffect(query) {
+        delay(180)
+        viewModel.loadHermesStrings(query)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        HermesCompactFilter(query = query, onQueryChange = { query = it })
+        Spacer(Modifier.height(4.dp))
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (rows.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (query.isBlank()) {
+                            "This bundle has no strings"
+                        } else {
+                            "No strings match \"$query\""
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    flingBehavior = rememberMomentumFlingBehavior(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(
+                        items = rows,
+                        key = { it.id },
+                        contentType = { "hbc-string" }
+                    ) { item ->
+                        FlatRow(
+                            onClick = { viewModel.loadHermesStringXrefs(item) },
+                            onClickLabel = "Show cross-references for string #${item.id}"
+                        ) {
+                            Text(
+                                text = "#${item.id}",
+                                color = colors.address,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                modifier = Modifier.width(64.dp)
+                            )
+                            Text(
+                                text = item.value,
+                                color = colors.textPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringCountLabel(rows.size, total),
+            color = colors.textSecondary,
+            fontSize = 10.5.sp,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+    }
+
+    if (xrefTarget != null) {
+        HermesStringXrefDialog(
+            viewModel = viewModel,
+            onDismiss = { viewModel.clearHermesStringXrefs() },
+            onJump = { viewModel.openHermesXref(it) }
+        )
+    }
 }

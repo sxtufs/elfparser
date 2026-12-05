@@ -7,6 +7,7 @@ import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesJs
 import io.elftrace.app.core.models.HermesPatchReport
 import io.elftrace.app.core.models.HermesStringPage
+import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.core.models.HermesSummary
 import java.io.Closeable
 
@@ -71,6 +72,16 @@ class HermesBridge private constructor(
         JNIBridge.hbcStrings(handle, offset, limit, filter),
         HermesStringPage(error = "Cannot read the string table")
     )
+
+    /** Functions whose bytecode loads [stringId]; empty when nothing does. */
+    fun stringXrefs(stringId: Int): List<HermesStringXref> = try {
+        gson.fromJson(
+            JNIBridge.hbcStringXrefs(handle, stringId),
+            Array<HermesStringXref>::class.java
+        )?.toList() ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
 
     fun disassembly(functionId: Int): HermesDisassembly = parse(
         JNIBridge.hbcDisasm(handle, functionId),

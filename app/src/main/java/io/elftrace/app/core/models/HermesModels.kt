@@ -68,6 +68,15 @@ data class HermesJs(
     val error: String? = null
 )
 
+/** One function that loads a string, at the instruction that loads it. */
+data class HermesStringXref(
+    @SerializedName("function_id") val functionId: Int = 0,
+    val name: String = "",
+    val offset: Long = 0,
+    @SerializedName("function_offset") val functionOffset: Long = 0,
+    val opcode: String = ""
+)
+
 /** A hex window into the bundle buffer; [hex] is lowercase, two chars per byte. */
 data class HermesHexPage(
     val offset: Long = 0,

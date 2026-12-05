@@ -19,11 +19,13 @@
 //!   re-parses through `reopen` and fails loudly if the result no longer
 //!   parses, instead of handing out a corrupt bundle.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::sync::Once;
 
 use hbc_decomp::{
     assemble_function_hasm, disassemble_function, patch_string_by_id, BytecodeFile, BytecodeFormat,
-    DecompileOptionsV2, Decompiler, DisasmOptions, FunctionHeader, PatchOptions,
+    DecompileOptionsV2, Decompiler, DisasmOptions, FunctionHeader, OperandType, PatchOptions,
 };
 
 /// Stack for the decode/decompile call itself, matching what `hbc-decomp` asks
@@ -123,6 +125,18 @@ pub struct StringInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct StringXref {
+    pub function_id: u32,
+    /// Display name of the referencing function (`func_4` when unnamed).
+    pub name: String,
+    /// Bytecode offset of the instruction that loads the string.
+    pub offset: u32,
+    /// Offset of the referencing function in the bundle, for a jump to it.
+    pub function_offset: u32,
+    pub opcode: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Row {
     /// Bytecode offset of the instruction.
     pub offset: u32,
@@ -163,6 +177,9 @@ pub struct HermesBundle {
     parsed: BytecodeFile,
     format: BytecodeFormat,
     patches: u32,
+    /// Built on the first string xref question and reused: the scan decodes
+    /// every function, which is too expensive to repeat per tapped string.
+    string_xrefs: OnceCell<HashMap<u32, Vec<StringXref>>>,
 }
 
 impl HermesBundle {
@@ -193,6 +210,7 @@ impl HermesBundle {
             parsed,
             format,
             patches: 0,
+            string_xrefs: OnceCell::new(),
         })
     }
 
@@ -340,6 +358,78 @@ impl HermesBundle {
         self.reopen(bytes)
     }
 
+    /// Every function whose bytecode loads string `id`, in file order. One row
+    /// per instruction, so a function that loads the same string twice appears
+    /// twice at its two offsets.
+    pub fn string_xrefs(&self, id: u32) -> Vec<StringXref> {
+        if self.parsed.strings.get(id as usize).is_none() {
+            return Vec::new();
+        }
+        let index = self
+            .string_xrefs
+            .get_or_init(|| self.build_string_xrefs());
+        index.get(&id).cloned().unwrap_or_default()
+    }
+
+    fn build_string_xrefs(&self) -> HashMap<u32, Vec<StringXref>> {
+        // The string operand types are the ones `hbc-decomp` itself uses for
+        // `LoadConstString` and friends: a signed width the string table holds.
+        let parsed = &self.parsed;
+        let format = &self.format;
+        let found: Vec<(u32, u32, u32, String)> = with_worker_stack(|| {
+            let mut out: Vec<(u32, u32, u32, String)> = Vec::new();
+            for (function_id, _) in parsed.function_headers.iter().enumerate() {
+                let Ok(instructions) =
+                    parsed.decode_function_instructions(format, function_id as u32)
+                else {
+                    continue;
+                };
+                for instruction in &instructions {
+                    let Some(string_id) = instruction.operands.iter().find_map(|operand| {
+                        if matches!(
+                            operand.ty,
+                            OperandType::UInt8S | OperandType::UInt16S | OperandType::UInt32S
+                        ) {
+                            operand.value.as_u32()
+                        } else {
+                            None
+                        }
+                    }) else {
+                        continue;
+                    };
+                    // A string operand that points outside the table is a
+                    // different operand overload, not a reference.
+                    if parsed.strings.get(string_id as usize).is_none() {
+                        continue;
+                    }
+                    let opcode = format
+                        .definitions
+                        .get(instruction.opcode as usize)
+                        .map(|definition| definition.name.clone())
+                        .unwrap_or_else(|| format!("op{}", instruction.opcode));
+                    out.push((string_id, function_id as u32, instruction.offset, opcode));
+                }
+            }
+            out
+        });
+
+        let mut index: HashMap<u32, Vec<StringXref>> = HashMap::new();
+        for (string_id, function_id, offset, opcode) in found {
+            let header = self.parsed.function_headers.get(function_id as usize);
+            let name = header
+                .map(|header| self.function_name(header))
+                .unwrap_or_else(|| format!("func_{function_id}"));
+            index.entry(string_id).or_default().push(StringXref {
+                function_id,
+                name,
+                offset,
+                function_offset: header.map(|header| header.offset()).unwrap_or(0),
+                opcode,
+            });
+        }
+        index
+    }
+
     /// The patched bundle, ready to write out.
     pub fn export(&self) -> &[u8] {
         &self.bytes
@@ -354,6 +444,9 @@ impl HermesBundle {
                 self.bytes = bytes;
                 self.parsed = parsed;
                 self.patches += 1;
+                // Offsets and the string table both move under a patch, so the
+                // cached scan describes code that no longer exists.
+                self.string_xrefs = OnceCell::new();
                 Ok(PatchReport {
                     patches: self.patches,
                     size_bytes: self.bytes.len(),
