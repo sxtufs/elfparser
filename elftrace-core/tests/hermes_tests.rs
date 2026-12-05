@@ -309,7 +309,11 @@ fn string_xrefs_point_at_the_functions_that_load_a_string() {
         .iter()
         .find(|row| row.offset == xref.offset)
         .unwrap_or_else(|| panic!("string {id}: no instruction at {:#x}", xref.offset));
-    assert_eq!(row.mnemonic, xref.opcode, "string {id} at {:#x}", xref.offset);
+    assert_eq!(
+        row.mnemonic, xref.opcode,
+        "string {id} at {:#x}",
+        xref.offset
+    );
 
     // The row also carries the function's own entry point, which is what a jump
     // to the function needs; the instruction offset alone cannot address it.

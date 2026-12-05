@@ -365,9 +365,7 @@ impl HermesBundle {
         if self.parsed.strings.get(id as usize).is_none() {
             return Vec::new();
         }
-        let index = self
-            .string_xrefs
-            .get_or_init(|| self.build_string_xrefs());
+        let index = self.string_xrefs.get_or_init(|| self.build_string_xrefs());
         index.get(&id).cloned().unwrap_or_default()
     }
 
