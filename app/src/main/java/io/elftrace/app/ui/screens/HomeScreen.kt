@@ -1072,7 +1072,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                             ) {
                                 Text(
-                                    text = "Binary layout",
+                                    text = "Binary Layout",
                                     color = colors.primary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold

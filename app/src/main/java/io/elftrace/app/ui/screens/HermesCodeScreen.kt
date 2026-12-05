@@ -617,7 +617,7 @@ internal fun HermesInstructionEditor(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             ) {
-                Text("Edit instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Edit Instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "$address · ${function.name.ifBlank { "fn_${function.id}" }}",
@@ -771,7 +771,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                         .padding(top = 14.dp, bottom = 12.dp)
                 ) {
                     Text(
-                        text = "String table",
+                        text = "String Table",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
