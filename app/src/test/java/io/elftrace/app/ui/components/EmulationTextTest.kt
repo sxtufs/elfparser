@@ -54,6 +54,21 @@ class EmulationTextTest {
     }
 
     @Test
+    fun theStopLineCarriesTheFaultAddress() {
+        assertEquals(
+            "Stopped reading unmapped memory at 0x28",
+            stopLine("error: READ_UNMAPPED", 0x28)
+        )
+        assertEquals("Stopped on unmapped memory at 0x0", stopLine("unmapped_access", 0))
+        assertEquals(
+            "a clean finish has no fault to place",
+            "Returned normally",
+            stopLine("returned", 0x28)
+        )
+        assertEquals("Stopped reading unmapped memory", stopLine("error: READ_UNMAPPED", null))
+    }
+
+    @Test
     fun aNoteKeepsOnlyItsFirstSentence() {
         assertEquals(
             "The read at 0x28 is a null pointer: no arguments were given, so this/self (x0) is 0, 0x28 past it.",

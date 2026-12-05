@@ -669,12 +669,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         "stopped at the instruction budget; the result is partial"
                     ));
                 }
-                if let Some(fault) = &run.fault {
-                    warnings.push(serde_json::json!(format!(
-                        "the function {} unmapped memory at {:#x}",
-                        fault.access, fault.address
-                    )));
-                }
                 if let Some(hint) = run
                     .null_argument_hint(!options.args.is_empty() || options.stack_string.is_some())
                 {
@@ -699,6 +693,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                     "function": run.function,
                     "returned": run.returned,
                     "stop_reason": run.stop_reason,
+                    "fault": run.fault.as_ref().map(|fault| serde_json::json!({
+                        "access": fault.access,
+                        "address": fault.address,
+                    })),
                     "return_value": run.return_value,
                     "arg_registers": run.arg_registers,
                     "imports_called": run

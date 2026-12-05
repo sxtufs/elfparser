@@ -164,22 +164,21 @@ fun EmulationPanel(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onClose != null) {
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                        modifier = Modifier.height(40.dp),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
                     ) {
                         Text("Cancel", color = colors.textSecondary, fontSize = 13.sp)
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
                 }
                 EmuActionButton(
                     label = if (running) "Running…" else "Run",
@@ -209,7 +208,7 @@ fun EmulationPanel(
                     fontSize = 11.sp
                 )
             } else {
-                EmuStopLine(current.stop_reason, colors)
+                EmuStopLine(current.stop_reason, current.fault?.address, colors)
                 Spacer(Modifier.height(4.dp))
                 EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
                 current.constructed?.let {
@@ -294,8 +293,8 @@ fun EmulationPanel(
 }
 
 /**
- * The panel's one action shape: a compact 9 dp semi-box with a 140 dp floor, so
- * `Run` and `Run again` read as the same control and never become a banner.
+ * The panel's one action shape: a compact 9 dp semi-box that sizes to its label,
+ * so `Run` and `Run again` read as the same control and never become a banner.
  */
 @Composable
 private fun EmuActionButton(
@@ -309,7 +308,7 @@ private fun EmuActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(40.dp).widthIn(min = 140.dp),
+        modifier = modifier.height(40.dp),
         shape = RoundedCornerShape(9.dp),
         contentPadding = PaddingValues(horizontal = 18.dp),
         colors = ButtonDefaults.buttonColors(
@@ -333,12 +332,12 @@ private fun EmuActionButton(
     }
 }
 
-/** The stop reason as a short human sentence, rust-tinted when it is a fault. */
+/** The stop reason as a short human sentence. */
 @Composable
-private fun EmuStopLine(reason: String, colors: ELFTraceColors) {
+private fun EmuStopLine(reason: String, faultAddress: Long?, colors: ELFTraceColors) {
     Text(
-        text = prettyStopReason(reason),
-        color = if (isFaultStop(reason)) colors.fault else colors.textPrimary,
+        text = stopLine(reason, faultAddress),
+        color = colors.textPrimary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium
     )
