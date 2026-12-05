@@ -206,8 +206,9 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(138.dp)
+            modifier = Modifier.width(152.dp)
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = row.operands,
             color = colors.operands,
@@ -306,22 +307,6 @@ private fun HermesPatchSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(
-                    onClick = {
-                        viewModel.exportHermesBundle(context) { outcome ->
-                            when (outcome) {
-                                is SaveOutcome.Public ->
-                                    Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                SaveOutcome.Failed ->
-                                    Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    enabled = !busy
-                ) {
-                    Text("Export .bundle", color = colors.textSecondary, fontSize = 12.sp)
-                }
-                Spacer(Modifier.weight(1f))
                 OutlinedButton(
                     onClick = onDismiss,
                     enabled = !busy,
@@ -353,7 +338,7 @@ private fun HermesPatchSheet(
                             color = colors.bg
                         )
                     } else {
-                        Text("Assemble & patch", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Apply patch", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
