@@ -1,12 +1,22 @@
 # Decisions
 
-## 2026-12-04 — APK is a package feeding the native engine; droidsaw-dex is the DEX engine
-- `apk.rs` (zip) + `axml.rs` (binary manifest) + `manifest.rs` + `resources.rs` + `dex.rs`; each DEX header yields class/method/string counts without parsing bytecode.
-- `droidsaw-dex` 2.0.0 (BSD-3) is the only DEX engine. `dex::summarize` must report `roundtrip_identical: true` before any rewrite, else read-only. Look classes up with `find_class`, not positional `class_defs` (shadow rows return a stub).
-- Decompiling averages ~21 ms/class: call it per class, never inline a whole DEX (MCP `dex_decompile`).
+## 2026-12-05 — droidsaw engines removed; `link.rs` is the only DEX reader
+- `droidsaw-dex` and `droidsaw-hermes` are gone from `Cargo.toml`/`Cargo.lock`; `src/dex.rs`, `dexrefs.rs`, `hermes.rs` are deleted with their JNI exports (`dexInfo0`, `dexClasses0`, `dexMethods0`, `dexDecompile0`, `apkStrings0`, `apkXref0`) and the ten MCP tools `dex_*`, `hermes_*`, `apk_strings`, `apk_xref` (38 remain, all listed in `docs/mcp-tools.md`).
+- `link.rs` carries the only DEX reader: header tables, `Dex::string_literals` (re-exported as `link::dex_string_literals`) and `native_methods`. `apk_native_links` still reports all 637 declared native methods of the 30 MB sample.
+- `cross.rs` is kept: `classify`, `native_strings` and `compare` never needed an engine, and `dex_strings` reads through `link::dex_string_literals`. `tests/cross_tests.rs` is kept and extended (12 tests, two of them `dex_strings` over a stored zip built from `tests/fixtures/sample.dex`).
+- `apk::Summary.hermes_files` lists `.hbc`/`.bundle` members by name only; no bytecode is parsed.
+- Cost: stripped arm64 `libelftrace.so` 15,417,656 → 13,264,104 bytes (−2.15 MB, −14%), and zero `droidsaw` strings left in the library. Rebuild with the CONVENTIONS recipe, copy into `app/src/main/jniLibs/arm64-v8a/`, and check that every Kotlin `external fun` resolves in the new `.so` (35 exports vs 29 declared).
+- `apk_components` stays: it reads `AndroidManifest.xml` through `apk::manifest`, not DEX.
+- `dex_tests.rs`, `hermes_tests.rs` and `dexrefs_tests.rs` were deleted with their modules; nothing they assert can be expressed without the engines.
+
+## 2026-12-04 — APK is a package feeding the native engine
+- Superseded 2026-12-05: `dex.rs`, droidsaw-dex and the `dex_*` MCP tools are gone; the DEX reader is `link.rs` and `Summary.hermes_files` names bundles without parsing them.
+- `apk.rs` (zip) + `axml.rs` (binary manifest) + `manifest.rs` + `resources.rs`; each DEX header yields class/method/string counts without parsing bytecode.
+- ~~`droidsaw-dex` 2.0.0 (BSD-3) is the only DEX engine.~~ `dex::summarize` had to report `roundtrip_identical: true` before any rewrite; that rule went with the crate.
+- Decompiling averaged ~21 ms/class through `dex_decompile` (tool removed 2026-12-05).
 - `resources.rs` resolves `android:label`/`android:icon` through `resources.arsc`; the manifest keeps the raw ids in `label_ref`/`icon_ref` and, without a table, the raw `@0x…` text. The all-zero configuration wins, references follow 8 hops at most, complex entries are skipped, every offset is bounds-checked.
 - Cost: +211 KB stripped arm64 parse-only, +699 KB with the decompiler.
-- 2026-12-04: the in-app Package tab was removed on request — `PackageScreen.kt`, `PackageModels.kt`, the ViewModel package state/actions, the `JNIBridge` apk/dex declarations and its two snapshot tests are gone (`ea037cd`). APK/DEX/Hermes stay reachable only through the MCP tools; `jni_bridge.rs` still exports the entry points, so nothing on the native side changed.
+- 2026-12-04: the in-app Package tab was removed on request — `PackageScreen.kt`, `PackageModels.kt`, the ViewModel package state/actions, the `JNIBridge` apk/dex declarations and its two snapshot tests are gone (`ea037cd`). APK work stays reachable only through the MCP tools; `jni_bridge.rs` still exports the apk entry points that `apk.rs` / `apk::manifest` can serve without an engine.
 
 ## 2026-11-29 — Ghidra decompiler is the engine; one output, no size ceiling
 - Backend: Ghidra's `libdecomp` (Apache-2.0) under `tools/ghidra-decompiler/`: `elf2xml.py` (mirrored by `ghidra.rs::build_image`), `adapter.cc`, `driver.cc`, `build-host.sh`, `build-android.sh` (NDK r30, aarch64-linux-android24, PIC, `--whole-archive`).
