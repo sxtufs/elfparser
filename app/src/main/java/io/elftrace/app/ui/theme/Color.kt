@@ -22,6 +22,7 @@ data class ELFTraceColors(
     val changedRegBg: Color,
     val annotation: Color,
     val annotationBg: Color,
+    val fault: Color,
     val isDark: Boolean
 )
 
@@ -45,6 +46,7 @@ val DarkThemeColors = ELFTraceColors(
     changedRegBg = Color(0x33FF5252),
     annotation = Color(0xFFD4A72C),  // Desaturated gold: reads as a comment, not a headline.
     annotationBg = Color(0x1FD4A72C),// 12% of the same gold, a faint badge.
+    fault = Color(0xFFE8936B),       // Warm rust: a stop that is a fault, not a finish.
     isDark = true
 )
 
@@ -68,6 +70,7 @@ val LightThemeColors = ELFTraceColors(
     changedRegBg = Color(0xFFFFEBE9),// Soft pink-red highlight.
     annotation = Color(0xFF9C5C05),  // Warm amber, the day-mode sibling of dark's #D4A72C (5.4:1 on card)
     annotationBg = Color(0xFFFCF3E2),// Amber-tinted badge fill.
+    fault = Color(0xFFB04A22),       // Day-mode rust, 6.3:1 on card.
     isDark = false
 )
 

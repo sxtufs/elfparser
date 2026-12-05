@@ -36,6 +36,9 @@ fun EmulationPanel(
     emulate: (Long, String, (EmulationReport) -> Unit) -> Unit,
     onRunningChange: (Boolean) -> Unit = {},
     onClose: (() -> Unit)? = null,
+    /** Draw the `symbol · address` line under the result title. Off when the
+     *  screen above already shows both in its back-bar. */
+    showContext: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
@@ -122,7 +125,7 @@ fun EmulationPanel(
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(18.dp))
             val start: (Boolean) -> Unit = { withObject ->
                 running = true
                 val args = argsInput.split(',')
@@ -161,64 +164,48 @@ fun EmulationPanel(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onClose != null) {
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
                     ) {
                         Text("Cancel", color = colors.textSecondary, fontSize = 13.sp)
                     }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
-                Button(
-                    onClick = { start(false) },
+                EmuActionButton(
+                    label = if (running) "Running…" else "Run",
+                    colors = colors,
+                    running = running,
                     enabled = !running,
-                    modifier = (if (onClose != null) Modifier.weight(1f) else Modifier.fillMaxWidth()).height(44.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.bg,
-                        disabledContainerColor = colors.border,
-                        disabledContentColor = colors.textSecondary
-                    )
-                ) {
-                    if (running) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.bg
-                        )
-                    } else {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (running) "Running…" else "Run",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
+                    onClick = { start(false) }
+                )
             }
         } else {
             Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
-                color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                maxLines = 1
-            )
+            if (showContext) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
             Spacer(Modifier.height(10.dp))
             if (current.error != null) {
                 Text(
                     text = current.error,
-                    color = colors.textSecondary,
+                    color = colors.fault,
                     fontSize = 11.sp
                 )
             } else {
@@ -279,35 +266,79 @@ fun EmulationPanel(
             Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { report = null },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text("Run again", fontSize = 12.sp)
-                }
                 if (onClose != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Button(
+                    OutlinedButton(
                         onClick = onClose,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                        modifier = Modifier.height(40.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
+                        border = BorderStroke(1.dp, colors.border)
                     ) {
-                        Text("Close", color = colors.bg, fontWeight = FontWeight.Bold)
+                        Text("Close", color = colors.textSecondary, fontSize = 12.5.sp)
                     }
+                    Spacer(Modifier.width(8.dp))
                 }
+                EmuActionButton(
+                    label = if (running) "Running…" else "Run again",
+                    colors = colors,
+                    running = running,
+                    enabled = !running,
+                    onClick = { report = null }
+                )
             }
         }
     }
 }
 
-/** The stop reason as a short human sentence. */
+/**
+ * The panel's one action shape: a compact 9 dp semi-box with a 140 dp floor, so
+ * `Run` and `Run again` read as the same control and never become a banner.
+ */
+@Composable
+private fun EmuActionButton(
+    label: String,
+    colors: ELFTraceColors,
+    modifier: Modifier = Modifier,
+    running: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp).widthIn(min = 140.dp),
+        shape = RoundedCornerShape(9.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.primary,
+            contentColor = colors.bg,
+            disabledContainerColor = colors.border,
+            disabledContentColor = colors.textSecondary
+        )
+    ) {
+        if (running) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+                color = colors.bg
+            )
+        } else {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+    }
+}
+
+/** The stop reason as a short human sentence, rust-tinted when it is a fault. */
 @Composable
 private fun EmuStopLine(reason: String, colors: ELFTraceColors) {
     Text(
         text = prettyStopReason(reason),
-        color = colors.textPrimary,
+        color = if (isFaultStop(reason)) colors.fault else colors.textPrimary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium
     )

@@ -341,7 +341,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!ins.comment.isNullOrEmpty()) {
+                            if (!ins.comment.isNullOrBlank()) {
                                 Spacer(Modifier.height(3.dp))
                                 AnnotationText(
                                     text = ins.comment,
