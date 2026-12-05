@@ -650,7 +650,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     )
                     Text(
                         text = "HBC v${summary.version}   $funcs   " +
-                            (if (summary.patches > 0) "${summary.patches} patches" else "unpatched"),
+                            (when {
+                                summary.patches == 1 -> "1 patch"
+                                summary.patches > 1 -> "${summary.patches} patches"
+                                else -> "unpatched"
+                            }),
                         fontFamily = FontFamily.Monospace,
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
