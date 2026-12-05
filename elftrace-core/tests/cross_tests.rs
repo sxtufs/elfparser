@@ -1,6 +1,7 @@
 //! Cross-layer string reference: shape classification, native string
 //! extraction from a real ELF fixture, and the comparison itself.
 
+use elftrace::apk;
 use elftrace::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -219,4 +220,82 @@ fn a_bare_identifier_is_not_prefix_matched() {
     let report = cross::compare(&dex, &native, None, None, 50);
     assert_eq!(report.prefix, 0);
     assert!(report.strings[0].native.is_empty());
+}
+
+/// Minimal stored-entry zip writer, which is all `apk::open` needs.
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = body.len() as u32;
+        let name_len = name.len() as u16;
+        body.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        body.extend_from_slice(&20u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(&name_len.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(name.as_bytes());
+        body.extend_from_slice(data);
+
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = body.len() as u32;
+    let cd_size = central.len() as u32;
+    body.extend_from_slice(&central);
+    body.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    body.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    body.extend_from_slice(&cd_size.to_le_bytes());
+    body.extend_from_slice(&cd_offset.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body
+}
+
+fn sample_dex() -> Vec<u8> {
+    std::fs::read("tests/fixtures/sample.dex").expect("read tests/fixtures/sample.dex")
+}
+
+#[test]
+fn package_dex_literals_come_from_the_image_own_string_table() {
+    let dex = sample_dex();
+    let apk = zip_of(&[("classes.dex", &dex)]);
+    let package = apk::open("sample.apk", &apk).expect("apk opens");
+    let literals = cross::dex_strings(&package, &apk);
+    assert!(literals.contains("Companion"), "literals: {literals:?}");
+    assert!(literals.contains("<init>"), "literals: {literals:?}");
+}
+
+#[test]
+fn a_broken_or_absent_dex_contributes_no_literals() {
+    let apk = zip_of(&[
+        ("classes.dex", b"dex\n035\0truncated".as_slice()),
+        ("assets/notes.txt", b"plain text, not a dex".as_slice()),
+    ]);
+    let package = apk::open("sample.apk", &apk).expect("apk opens");
+    assert!(cross::dex_strings(&package, &apk).is_empty());
 }

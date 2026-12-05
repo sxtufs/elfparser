@@ -110,8 +110,17 @@ fn tools_list_is_well_formed_and_read_only() {
     for expected in ["elf_info", "decompile", "disassemble", "run_plugin"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
-    for expected in ["hermes_info", "hermes_functions", "hermes_disassemble"] {
-        assert!(names.contains(&expected), "missing tool {expected}");
+    for gone in [
+        "dex_info",
+        "dex_decompile",
+        "hermes_info",
+        "apk_strings",
+        "apk_xref",
+    ] {
+        assert!(
+            !names.contains(&gone),
+            "{gone} still listed after the engines were removed"
+        );
     }
 }
 
@@ -340,7 +349,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        48
+        38
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -1078,174 +1087,4 @@ fn function_info_and_resolve_import_answer_questions_about_a_real_elf() {
         .as_str()
         .unwrap_or_default()
         .contains("relocation"));
-}
-
-#[test]
-fn hermes_tools_read_a_bundle_over_mcp() {
-    let mut host = Host::new();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample.hbc").to_string();
-
-    let (info, is_error) = call_tool(&mut host, "hermes_info", json!({"path": path}));
-    assert!(!is_error, "{info}");
-    let info: Value = serde_json::from_str(&info).expect("hermes_info JSON");
-    assert_eq!(info["version"], 84);
-    assert_eq!(info["functions"], 3);
-    assert_eq!(info["roundtrip_identical"], true);
-
-    let (functions, is_error) = call_tool(
-        &mut host,
-        "hermes_functions",
-        json!({"path": path, "filter": "greet"}),
-    );
-    assert!(!is_error, "{functions}");
-    let functions: Value = serde_json::from_str(&functions).expect("hermes_functions JSON");
-    let names: Vec<&str> = functions
-        .as_array()
-        .expect("array")
-        .iter()
-        .filter_map(|f| f["name"].as_str())
-        .collect();
-    assert_eq!(names, ["greet"]);
-
-    let (listing, is_error) = call_tool(
-        &mut host,
-        "hermes_disassemble",
-        json!({"path": path, "function": 1}),
-    );
-    assert!(!is_error, "{listing}");
-    let listing: Value = serde_json::from_str(&listing).expect("hermes_disassemble JSON");
-    assert_eq!(listing["function"], 1);
-    assert_eq!(listing["truncated"], false);
-    assert!(listing["listing"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("Add"));
-
-    let (_, is_error) = call_tool(
-        &mut host,
-        "hermes_disassemble",
-        json!({"path": path, "function": 99}),
-    );
-    assert!(is_error, "an out-of-range function must be an error");
-
-    let (source, is_error) = call_tool(
-        &mut host,
-        "hermes_decompile",
-        json!({"path": path, "function": 1}),
-    );
-    assert!(!is_error, "{source}");
-    let source: Value = serde_json::from_str(&source).expect("hermes_decompile JSON");
-    assert_eq!(source["function"], 1);
-    assert_eq!(source["name"], "add");
-    assert_eq!(source["truncated"], false);
-    let body = source["source"].as_str().expect("source string");
-    assert!(body.contains("return"), "no return in {body}");
-    assert!(body.contains('{') && body.contains('}'));
-
-    let (all, is_error) = call_tool(
-        &mut host,
-        "hermes_decompile",
-        json!({"path": path, "filter": "greet"}),
-    );
-    assert!(!is_error, "{all}");
-    let all: Value = serde_json::from_str(&all).expect("hermes_decompile bundle JSON");
-    assert_eq!(all["matched"], 1);
-    assert_eq!(all["truncated"], false);
-    let entries = all["functions"].as_array().expect("functions array");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["name"], "greet");
-    assert!(entries[0]["source"]
-        .as_str()
-        .unwrap_or_default()
-        .contains('{'));
-}
-
-/// A minimal stored-only zip, enough for `apk::open` to accept it.
-fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut body = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in entries {
-        let offset = body.len() as u32;
-        let mut local = Vec::new();
-        local.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
-        local.extend_from_slice(&20u16.to_le_bytes());
-        local.extend_from_slice(&[0u8; 12]);
-        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        local.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        local.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        local.extend_from_slice(&0u16.to_le_bytes());
-        local.extend_from_slice(name.as_bytes());
-        local.extend_from_slice(data);
-        body.extend(local);
-
-        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&[0u8; 12]);
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name.as_bytes());
-    }
-    let start = body.len() as u32;
-    let count = entries.len() as u16;
-    let mut out = body;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
-}
-
-#[test]
-fn apk_xref_answers_callers_over_the_wire() {
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.dex");
-    let bytes = std::fs::read(fixture).expect("sample.dex fixture");
-    let apk = zip_with(&[("classes.dex", bytes.as_slice())]);
-    let dir = std::env::temp_dir().join(format!("elftrace-xref-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join("xref.apk");
-    std::fs::write(&path, &apk).expect("write apk");
-    let path = path.to_string_lossy().into_owned();
-
-    let mut host = Host::new();
-    let (text, is_error) = call_tool(
-        &mut host,
-        "apk_xref",
-        json!({
-            "path": path,
-            "kind": "method",
-            "target": "<init>",
-            "class": "io.elftrace.app.ui.WindowLayout"
-        }),
-    );
-    assert!(!is_error, "{text}");
-    let report: Value = serde_json::from_str(&text).expect("json report");
-    assert_eq!(
-        report["matched_keys"][0],
-        "Lio/elftrace/app/ui/WindowLayout;-><init>(IIZ)V"
-    );
-    assert_eq!(report["total"], 3);
-    assert_eq!(report["truncated"], false);
-
-    let (text, is_error) = call_tool(
-        &mut host,
-        "apk_xref",
-        json!({"path": path, "kind": "banana", "target": "x"}),
-    );
-    assert!(is_error, "a bad kind must be an error, got {text}");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

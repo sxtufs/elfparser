@@ -272,11 +272,11 @@ pub fn dex_strings(package: &crate::apk::Package, bytes: &[u8]) -> BTreeSet<Stri
         let Ok(data) = crate::apk::extract(bytes, entry) else {
             continue;
         };
-        let Ok(dex) = crate::dex::parse(&data) else {
+        let Ok(strings) = crate::link::dex_string_literals(&data) else {
             continue;
         };
-        for string in &dex.strings {
-            out.insert(string.as_str_lossy().to_string());
+        for string in strings {
+            out.insert(string);
             if out.len() >= MAX_DEX_STRINGS {
                 break;
             }

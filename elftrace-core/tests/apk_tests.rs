@@ -404,25 +404,11 @@ fn lists_hermes_bundles_beside_dex_files() {
     let package = apk::open("rn.apk", &bytes).expect("zip parses");
     assert_eq!(package.hermes_files, 1);
     let summary = apk::summarize("rn.apk", &bytes).expect("summarises");
-    assert_eq!(summary.hermes.len(), 1);
-    let bundle = &summary.hermes[0];
-    assert_eq!(bundle.name, "assets/index.android.bundle");
-    assert!(bundle.error.is_none(), "{:?}", bundle.error);
-    let hermes = bundle.summary.as_ref().expect("summarised");
-    assert_eq!(hermes.version, 84);
-    assert_eq!(hermes.functions, 3);
-    assert!(hermes.roundtrip_identical);
-}
-
-#[test]
-fn a_bundle_that_is_not_hbc_reports_why() {
-    let mut builder = ZipBuilder::new();
-    builder.add("assets/index.android.bundle", b"plain javascript", true);
-    let bytes = builder.finish();
-    let summary = apk::summarize("rn.apk", &bytes).expect("summarises");
-    assert_eq!(summary.hermes.len(), 1);
-    assert!(summary.hermes[0].summary.is_none());
-    assert!(summary.hermes[0].error.is_some());
+    assert_eq!(summary.dex_files, vec!["classes.dex".to_string()]);
+    assert_eq!(
+        summary.hermes_files,
+        vec!["assets/index.android.bundle".to_string()]
+    );
 }
 
 mod v1_jar {

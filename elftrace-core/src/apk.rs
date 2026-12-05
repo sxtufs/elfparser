@@ -1141,30 +1141,19 @@ pub struct Summary {
     pub target_sdk: Option<i64>,
     pub abis: Vec<String>,
     pub dex_files: Vec<String>,
+    /// Hermes bundle members (`.hbc`/`.bundle`), listed by name only; no
+    /// bytecode is parsed now that the Hermes engine is gone.
+    pub hermes_files: Vec<String>,
     /// Per-DEX identity counts, read from each header.
     pub dex: Vec<DexInfo>,
     pub libraries: Vec<NativeLibrary>,
     pub signing: Signing,
-    /// Hermes bundles in the package, with header counts and the round-trip
-    /// verdict so the package browser can tell read-only bundles from ones
-    /// ELFTrace could write back.
-    pub hermes: Vec<HermesBundle>,
     pub manifest: Option<crate::manifest::Manifest>,
     /// Why the manifest could not be read, when it could not.
     pub manifest_error: Option<String>,
     /// Named resources in `resources.arsc`, per type; absent without a table.
     pub resources: Option<ResourceSummary>,
     pub resources_error: Option<String>,
-}
-
-/// One Hermes bundle inside the package. `summary` is absent when the entry
-/// could not be read or did not parse, and `error` says why.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct HermesBundle {
-    pub name: String,
-    pub size: u64,
-    pub summary: Option<crate::hermes::HermesSummary>,
-    pub error: Option<String>,
 }
 
 /// The parsed resource table of an APK. `resources.arsc` is optional in a
@@ -1401,22 +1390,14 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         })
         .collect();
     libraries.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut hermes_files: Vec<String> = package
+        .entries
+        .iter()
+        .filter(|e| e.kind == "hermes")
+        .map(|e| e.name.clone())
+        .collect();
+    hermes_files.sort();
     let signing = signing(bytes, &package);
-    let mut hermes = Vec::new();
-    for entry in package.entries.iter().filter(|e| e.kind == "hermes") {
-        let mut bundle = HermesBundle {
-            name: entry.name.clone(),
-            size: entry.size,
-            summary: None,
-            error: None,
-        };
-        match extract(bytes, entry).and_then(|data| crate::hermes::summarize(&data)) {
-            Ok(summary) => bundle.summary = Some(summary),
-            Err(error) => bundle.error = Some(error),
-        }
-        hermes.push(bundle);
-    }
-    hermes.sort_by(|a, b| a.name.cmp(&b.name));
     let (resources, resources_error) = match resource_table(&package, bytes) {
         Ok(table) => (
             Some(ResourceSummary {
@@ -1439,9 +1420,9 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         abis: package.abis.clone(),
         dex_files,
         dex,
+        hermes_files,
         libraries,
         signing,
-        hermes,
         manifest,
         manifest_error,
         resources,

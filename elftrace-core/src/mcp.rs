@@ -272,19 +272,9 @@ const TOOL_NAMES: &[&str] = &[
     "apk_info",
     "apk_native_links",
     "apk_resources",
-    "apk_strings",
     "apk_components",
     "apk_icon",
     "apk_batch",
-    "apk_xref",
-    "dex_info",
-    "dex_classes",
-    "dex_methods",
-    "dex_decompile",
-    "hermes_info",
-    "hermes_functions",
-    "hermes_disassemble",
-    "hermes_decompile",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -606,96 +596,6 @@ fn tool_definitions() -> Value {
             }), &["directory"])
         },
         {
-            "name": "apk_strings",
-            "description": "Cross-layer string reference: every literal constant in an APK's DEX files, classified by shape (url, ipv4, class descriptor, path, key-like blob, other), and which of them a native library of the same package also carries. Each row's 'via' says how it matched: 'exact' when a library holds that whole string, 'prefix' when the literal and a native string only share a prefix (a URL the native side builds with a suffix, or a format template), with the longer side in 'fragment' — that is text containment, not proof a value flows between the layers. 'native' names the libraries. 'shared' and 'prefix' count matches across the whole package and 'truncated' is true when 'limit' cut the returned rows.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
-                "filter": string_prop("Case-insensitive substring of the literal"),
-                "kinds": string_prop("Comma-separated shapes to keep, e.g. url,ipv4,class"),
-                "limit": int_prop("Maximum rows to return (default 200, max 2000)")
-            }), &["path"])
-        },
-        {
-            "name": "apk_xref",
-            "description": "Cross-reference an APK's DEX bytecode across all of its files: 'kind' method answers who calls a method ('callers') or what it calls ('callees', each with its invocation count), 'string' answers which methods load a literal ('loads', exact then prefix), 'type' answers which methods touch a class ('refs'), and 'field' answers who reads or writes a field ('readers'/'writers'). Names may be descriptors (Lcom/foo/Bar;) or dotted (com.foo.Bar). 'matched' is 0 when the package holds no such name — a different answer from 'no callers' — and 'note' says so; 'matched_keys' shows the overloads or literals the query hit; 'truncated' says 'limit' cut the rows. This is instruction-level evidence, not data flow.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
-                "kind": string_prop("method (default), string, type or field"),
-                "target": string_prop("The method name, literal, class or field to look for"),
-                "class": string_prop("Restrict a method or field to one class (descriptor or dotted)"),
-                "mode": string_prop("callers/callees (method), loads (string), refs (type), readers/writers (field)"),
-                "limit": int_prop("Maximum rows to return (default 200, max 2000)")
-            }), &["path", "target"])
-        },
-        {
-            "name": "dex_info",
-            "description": "Read a .dex: version, class/method/string counts, and whether droidsaw can re-emit it byte-identically under preservation mode. A non-identical or failed emit is reported in 'emit_error'/'differing_bytes', not hidden — ELFTrace only rewrites a DEX when 'roundtrip_identical' is true.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .dex file")
-            }), &["path"])
-        },
-        {
-            "name": "dex_classes",
-            "description": "List classes declared in a .dex file: descriptor, source file and method count. 'filter' is a case-insensitive substring of the descriptor; 'limit' defaults to 200.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .dex file"),
-                "filter": string_prop("Case-insensitive substring of the class descriptor"),
-                "limit": int_prop("Maximum classes to return (default 200, max 5000)")
-            }), &["path"])
-        },
-        {
-            "name": "dex_methods",
-            "description": "List the methods a class declares: name, return type, parameters, access flags and whether it has code. 'class' is the descriptor exactly as dex_classes returns it (e.g. Lcom/example/Foo;).",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .dex file"),
-                "class": string_prop("Class descriptor, e.g. Lcom/example/Foo;")
-            }), &["path", "class"])
-        },
-        {
-            "name": "dex_decompile",
-            "description": "Decompile one class to Java/Kotlin source with droidsaw. The emitter picks Java or Kotlin from the class's shape; output is truncated at 200 KB. Decompiling costs about 20 ms per class, so ask one class at a time.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .dex file"),
-                "class": string_prop("Class descriptor, e.g. Lcom/example/Foo;")
-            }), &["path", "class"])
-        },
-        {
-            "name": "hermes_info",
-            "description": "Read a Hermes bundle (React Native's assets/index.android.bundle): bytecode version, function and string counts, and whether droidsaw can re-emit it byte-identically. Only v84, v96, v98 and v99 have a writer; every other version is read-only and reports 'emit_error'.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .hbc bundle")
-            }), &["path"])
-        },
-        {
-            "name": "hermes_functions",
-            "description": "List the functions in a Hermes bundle: index, name, body offset/size, parameter count. 'filter' is a case-insensitive substring of the name; 'limit' defaults to 200.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .hbc bundle"),
-                "filter": string_prop("Case-insensitive substring of the function name"),
-                "limit": int_prop("Maximum functions to return (default 200, max 5000)")
-            }), &["path"])
-        },
-        {
-            "name": "hermes_disassemble",
-            "description": "Decode one function's HBC bytecode to an instruction listing with resolved opcode names and operands. 'function' is the index hermes_functions returns; output is truncated at 200 KB.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .hbc bundle"),
-                "function": int_prop("Function index from hermes_functions")
-            }), &["path", "function"])
-        },
-        {
-            "name": "hermes_decompile",
-            "description": "Decompile Hermes bytecode back to readable JavaScript (droidsaw's full pipeline: SSA, control flow, expression rebuild). Give 'function' for one index from hermes_functions, or 'filter' to decompile every function whose name contains it. Without either, the first 'limit' resolvable functions are decompiled. A function whose header the parser could not resolve has no body and is never listed; 'trustworthy' says how many functions can be read at all, so a short list is never mistaken for the whole bundle. Page with 'offset' and 'next_offset'. Output is capped at 200 KB, and each entry says whether its source failed and why.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to a .hbc bundle"),
-                "function": int_prop("Function index from hermes_functions (decompiles just this one)"),
-                "filter": string_prop("Case-insensitive substring of the function name"),
-                "limit": int_prop("Maximum functions in a bundle-wide pass (default 20, max 200)"),
-                "offset": int_prop("Skip this many matches, for paging through a long bundle"),
-                "js": bool_prop("Emit JavaScript (default true); false prints droidsaw's intermediate form")
-            }), &["path"])
-        },
-        {
             "name": "triage_constant",
             "description": "Run a function with several argument sets and say whether its result depends on them. A constant return with identical writes and strings usually marks a license/integrity gate, a stub, or a counter. Returns {attempted, returned, constant_return, same_writes, same_strings, is_constant, return_value}.",
             "inputSchema": object_schema(json!({
@@ -999,19 +899,9 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_info" => tool_apk_info(host, args),
         "apk_native_links" => tool_apk_native_links(host, args),
         "apk_resources" => tool_apk_resources(host, args),
-        "apk_strings" => tool_apk_strings(host, args),
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
         "apk_batch" => tool_apk_batch(host, args),
-        "apk_xref" => tool_apk_xref(host, args),
-        "dex_info" => tool_dex_info(host, args),
-        "dex_classes" => tool_dex_classes(host, args),
-        "dex_methods" => tool_dex_methods(host, args),
-        "dex_decompile" => tool_dex_decompile(host, args),
-        "hermes_info" => tool_hermes_info(host, args),
-        "hermes_functions" => tool_hermes_functions(host, args),
-        "hermes_disassemble" => tool_hermes_disassemble(host, args),
-        "hermes_decompile" => tool_hermes_decompile(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2413,173 +2303,6 @@ fn parse_resource_id(text: &str) -> Result<u32, String> {
         None => trimmed.parse::<u32>(),
     };
     parsed.map_err(|_| format!("'{text}' is not a resource id: use 0x7f010000 or a decimal id"))
-}
-
-fn tool_apk_strings(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
-    let search = optional_string(args, "filter");
-    let kinds: Option<Vec<String>> = optional_string(args, "kinds").map(|text| {
-        text.split(',')
-            .map(str::trim)
-            .filter(|kind| !kind.is_empty())
-            .map(str::to_string)
-            .collect()
-    });
-    let limit = optional_usize(args, "limit", 200)?.min(2000);
-    let dex = crate::cross::dex_strings(&package, &bytes);
-    let native = crate::cross::native_sets(&package, &bytes);
-    let report = crate::cross::compare(&dex, &native, search.as_deref(), kinds.as_deref(), limit);
-    serde_json::to_string(&report).map_err(|e| e.to_string())
-}
-
-fn tool_apk_xref(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
-    let kind = optional_string(args, "kind").unwrap_or_default();
-    let target = optional_string(args, "target").unwrap_or_default();
-    let class = optional_string(args, "class").unwrap_or_default();
-    let mode = optional_string(args, "mode").unwrap_or_default();
-    let limit = optional_usize(args, "limit", 200)?.min(crate::dexrefs::MAX_HITS);
-    let report = crate::dexrefs::query(&package, &bytes, &kind, &target, &class, &mode, limit)?;
-    serde_json::to_string(&report).map_err(|e| e.to_string())
-}
-
-fn tool_dex_info(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let summary = crate::dex::summarize(&bytes)?;
-    serde_json::to_string(&summary).map_err(|e| e.to_string())
-}
-
-fn tool_dex_classes(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let filter = optional_string(args, "filter");
-    let limit = optional_usize(args, "limit", 200)?.min(5000);
-    let classes = crate::dex::classes(&bytes, filter.as_deref(), limit)?;
-    serde_json::to_string(&classes).map_err(|e| e.to_string())
-}
-
-fn tool_dex_methods(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let class = string_arg(args, "class")?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let methods = crate::dex::methods(&bytes, &class)?;
-    serde_json::to_string(&methods).map_err(|e| e.to_string())
-}
-
-fn tool_dex_decompile(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let class = string_arg(args, "class")?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let mut source = crate::dex::decompile(&bytes, &class)?;
-    let mut truncated = false;
-    if source.len() > 200_000 {
-        let cut = (0..=200_000)
-            .rev()
-            .find(|index| source.is_char_boundary(*index))
-            .unwrap_or(0);
-        source.truncate(cut);
-        truncated = true;
-    }
-    serde_json::to_string(&serde_json::json!({
-        "class": class,
-        "source": source,
-        "truncated": truncated
-    }))
-    .map_err(|e| e.to_string())
-}
-
-fn tool_hermes_info(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let summary = crate::hermes::summarize(&bytes)?;
-    serde_json::to_string(&summary).map_err(|e| e.to_string())
-}
-
-fn tool_hermes_functions(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let filter = optional_string(args, "filter");
-    let limit = optional_usize(args, "limit", 200)?.min(5000);
-    let functions = crate::hermes::functions(&bytes, filter.as_deref(), limit)?;
-    serde_json::to_string(&functions).map_err(|e| e.to_string())
-}
-
-fn tool_hermes_disassemble(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let id = args
-        .get("function")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "'function' must be the index hermes_functions returned".to_string())?;
-    let id = u32::try_from(id).map_err(|_| format!("function index {id} is out of range"))?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let mut listing = crate::hermes::disassemble(&bytes, id)?;
-    let truncated = cap_text(&mut listing);
-    serde_json::to_string(&serde_json::json!({
-        "function": id,
-        "listing": listing,
-        "truncated": truncated
-    }))
-    .map_err(|e| e.to_string())
-}
-
-const TEXT_CAP: usize = 200_000;
-
-fn cap_text(text: &mut String) -> bool {
-    if text.len() <= TEXT_CAP {
-        return false;
-    }
-    let cut = (0..=TEXT_CAP)
-        .rev()
-        .find(|index| text.is_char_boundary(*index))
-        .unwrap_or(0);
-    text.truncate(cut);
-    true
-}
-
-fn tool_hermes_decompile(_host: &mut Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let js = optional_bool(args, "js", true);
-    if let Some(id) = args.get("function").filter(|value| !value.is_null()) {
-        let id = id
-            .as_u64()
-            .ok_or_else(|| "'function' must be the index hermes_functions returned".to_string())?;
-        let id = u32::try_from(id).map_err(|_| format!("function index {id} is out of range"))?;
-        let mut source = crate::hermes::decompile(&bytes, id, js)?;
-        let truncated = cap_text(&mut source);
-        let name = crate::hermes::name_of(&bytes, id).unwrap_or_default();
-        return serde_json::to_string(&serde_json::json!({
-            "function": id,
-            "name": name,
-            "source": source,
-            "truncated": truncated
-        }))
-        .map_err(|e| e.to_string());
-    }
-    let filter = optional_string(args, "filter").filter(|f| !f.trim().is_empty());
-    let limit = optional_usize(args, "limit", 20)?.clamp(1, 200);
-    let offset = optional_usize(args, "offset", 0)?;
-    let mut page = crate::hermes::decompile_many(&bytes, filter.as_deref(), limit, offset, js)?;
-    let mut truncated = false;
-    for entry in page.functions.iter_mut() {
-        if let Some(source) = entry.source.as_mut() {
-            truncated |= cap_text(source);
-        }
-    }
-    let shown = page.offset + page.functions.len();
-    serde_json::to_string(&serde_json::json!({
-        "functions": page.functions,
-        "matched": page.matched,
-        "offset": page.offset,
-        "next_offset": if shown < page.matched { Some(shown) } else { None },
-        "trustworthy": page.trustworthy,
-        "total_functions": page.total_functions,
-        "truncated": truncated || shown < page.matched
-    }))
-    .map_err(|e| e.to_string())
 }
 
 fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String> {
