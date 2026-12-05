@@ -10,9 +10,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
@@ -22,14 +25,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesHexPage
@@ -166,11 +178,12 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     }
 
     if (editing && fn != null && dis != null) {
-        HermesPatchSheet(
+        HermesPatchEditor(
             function = fn,
             disassembly = dis,
-            onDismiss = { editing = false },
-            viewModel = viewModel
+            busy = busy,
+            onApply = { hasm, onResult -> viewModel.patchHermesFunction(fn.id, hasm, onResult) },
+            onDismiss = { editing = false }
         )
     }
 
@@ -222,124 +235,137 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
 }
 
 /**
- * Edit the whole function's HASM, assemble it and write it back. The native
- * side re-parses the patched bundle before keeping it, so a refused edit
- * leaves the bundle exactly as it was.
+ * Edit the whole function's HASM full screen. The top bar keeps Cancel and
+ * Apply patch above the keyboard, so both actions stay in reach while typing;
+ * the editor fills the rest of the screen and shrinks with the IME. The native
+ * side re-parses the patched bundle before keeping it, so a refused edit leaves
+ * the bundle exactly as it was.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HermesPatchSheet(
+internal fun HermesPatchEditor(
     function: HermesFunction,
     disassembly: HermesDisassembly,
-    onDismiss: () -> Unit,
-    viewModel: ELFTraceViewModel
+    busy: Boolean,
+    onApply: (hasm: String, onResult: (String?) -> Unit) -> Unit,
+    onDismiss: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
-    val busy by viewModel.hermesBusy.collectAsState()
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        containerColor = colors.surface,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
-        dragHandle = null
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !busy,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 480.dp)
-                .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
-                .padding(horizontal = 18.dp)
-                .padding(top = 12.dp, bottom = 12.dp)
-        ) {
-            Text(
-                text = function.name.ifBlank { "fn_${function.id}" },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            AnnotationText("Edit the whole function in HASM; it is assembled and re-parsed before it is kept.")
-            Spacer(Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = hasm,
-                onValueChange = {
-                    hasm = it
-                    error = null
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 300.dp),
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = colors.textPrimary
-                ),
-                label = { Text("HASM", fontSize = 11.sp) },
-                isError = error != null,
-                shape = RoundedCornerShape(8.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.border,
-                    focusedContainerColor = colors.card,
-                    unfocusedContainerColor = colors.card,
-                    cursorColor = colors.primary
-                )
-            )
-            if (error != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = error!!,
-                    color = colors.fault,
-                    fontSize = 12.sp
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
+        Surface(modifier = Modifier.fillMaxSize(), color = colors.bg) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !busy,
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Cancel", fontSize = 12.sp)
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        viewModel.patchHermesFunction(function.id, hasm) { reason ->
-                            if (reason == null) {
-                                Toast.makeText(context, "Patched ${function.name.ifBlank { "function" }}", Toast.LENGTH_SHORT).show()
-                                onDismiss()
-                            } else {
-                                error = reason
-                            }
-                        }
-                    },
-                    enabled = !busy,
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.bg
-                        )
-                    } else {
-                        Text("Apply patch", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { if (!busy) onDismiss() },
+                        enabled = !busy,
+                        modifier = Modifier.height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
+                        Text("Cancel", fontSize = 12.sp)
                     }
+                    Text(
+                        text = function.name.ifBlank { "fn_${function.id}" },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                        textAlign = TextAlign.Center,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Button(
+                        onClick = {
+                            onApply(hasm) { reason ->
+                                if (reason == null) {
+                                    Toast.makeText(context, "Patched ${function.name.ifBlank { "function" }}", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                } else {
+                                    error = reason
+                                }
+                            }
+                        },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.bg
+                            )
+                        } else {
+                            Text("Apply patch", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Text(
+                    text = error ?: "HASM is assembled and re-parsed before it is kept.",
+                    color = if (error != null) colors.fault else colors.textSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(colors.card)
+                        .border(
+                            1.dp,
+                            if (error != null) colors.fault else colors.border,
+                            RoundedCornerShape(9.dp)
+                        )
+                ) {
+                    BasicTextField(
+                        value = hasm,
+                        onValueChange = {
+                            hasm = it
+                            error = null
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
+                            .semantics { contentDescription = "HASM source" },
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = colors.textPrimary
+                        ),
+                        cursorBrush = SolidColor(colors.primary)
+                    )
                 }
             }
         }
@@ -397,36 +423,12 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
             AnnotationText("Pick a string, edit it, and the bundle is re-parsed before the patch is kept.")
             Spacer(Modifier.height(10.dp))
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
+            HermesCompactFilter(
+                query = query,
+                onQueryChange = {
                     query = it
                     error = null
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = colors.textPrimary
-                ),
-                label = { Text("Filter", fontSize = 11.sp) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                },
-                shape = RoundedCornerShape(8.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.border,
-                    focusedContainerColor = colors.card,
-                    unfocusedContainerColor = colors.card,
-                    cursorColor = colors.primary
-                )
+                }
             )
             Spacer(Modifier.height(8.dp))
 
@@ -551,6 +553,88 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
             }
         }
     }
+}
+
+/**
+ * One-line search field with the Files search bar's shape: 40 dp tall, no
+ * floating label, so the string list keeps more rows visible above the
+ * keyboard. The native side filters, so this only carries the query.
+ */
+@Composable
+internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    var focused by remember { mutableStateOf(false) }
+
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.5.sp,
+            color = colors.textPrimary
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = "Filter strings" },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.card)
+                    .border(
+                        1.dp,
+                        if (focused) colors.primary else colors.border,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(start = 10.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = if (focused) colors.primary else colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Filter strings",
+                            color = colors.textSecondary,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                    inner()
+                }
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onQueryChange("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear filter",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    )
 }
 
 /** One string-table entry: id, then the value, monospace and single line. */

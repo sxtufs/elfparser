@@ -36,7 +36,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /// Single-threaded dispatcher for all native (JNI) calls. `ElfContext` and
     /// its Unicorn engine are not thread-safe; one thread avoids data races and
-    /// concurrent `&`/`&mut` aliasing.
+    /// concurrent `&`/`&mut` aliasing. Every Hermes call (`disasm`, `decompile`,
+    /// `hex`, `patch`) runs here too, never on the main thread: a 50 KB
+    /// function's HASM takes seconds to produce and would ANR the UI.
     private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     /**
@@ -505,6 +507,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesHex.value = null
             _hermesBusy.value = true
             _hermesError.value = null
+            // Drop the previous document before the native work starts: leaving
+            // a 50 KB function's HASM and JS on screen makes Compose re-measure
+            // both while the new function loads, which is where the main thread
+            // stalls. The Code tab shows its spinner instead.
+            _hermesDisasm.value = null
+            _hermesJs.value = null
             val dis = b.disassembly(id)
             if (dis.error != null) {
                 _hermesDisasm.value = null
