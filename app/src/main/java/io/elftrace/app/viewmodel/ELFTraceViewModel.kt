@@ -296,6 +296,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesDisasm.value = null
             _hermesJs.value = null
             _hermesHex.value = null
+            clearHermesStringXrefs()
 
             currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
             val newBridge = JNIBridge.open(path) ?: run {
@@ -406,6 +407,46 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesStringTotal = MutableStateFlow(0)
     val hermesStringTotal: StateFlow<Int> = _hermesStringTotal.asStateFlow()
 
+    /** The string whose xrefs are on screen, plus which functions load it. */
+    private val _hermesXrefString = MutableStateFlow<HermesString?>(null)
+    val hermesXrefString: StateFlow<HermesString?> = _hermesXrefString.asStateFlow()
+
+    private val _hermesXrefs = MutableStateFlow<List<HermesStringXref>>(emptyList())
+    val hermesXrefs: StateFlow<List<HermesStringXref>> = _hermesXrefs.asStateFlow()
+
+    private val _hermesXrefsBusy = MutableStateFlow(false)
+    val hermesXrefsBusy: StateFlow<Boolean> = _hermesXrefsBusy.asStateFlow()
+
+    /**
+     * Ask which functions load [string]. The native scan decodes every function
+     * the first time and is cached per bundle afterwards, so the first tap on a
+     * big bundle is the slow one; the sheet shows a spinner meanwhile.
+     */
+    fun loadHermesStringXrefs(string: HermesString) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            _hermesXrefString.value = string
+            _hermesXrefs.value = emptyList()
+            _hermesXrefsBusy.value = true
+            _hermesXrefs.value = b.stringXrefs(string.id)
+            _hermesXrefsBusy.value = false
+        }
+    }
+
+    fun clearHermesStringXrefs() {
+        _hermesXrefString.value = null
+        _hermesXrefs.value = emptyList()
+        _hermesXrefsBusy.value = false
+    }
+
+    /** Jump from a string xref to the referencing function in Code > Disasm. */
+    fun openHermesXref(xref: HermesStringXref) {
+        clearHermesStringXrefs()
+        _currentScreen.value = Screen.Code
+        codeSubTab.value = 0
+        selectHermesFunction(xref.functionId, xref.name, xref.functionOffset)
+    }
+
     /**
      * Load the string table with [query] applied by the native side. An empty
      * query returns the head of the table, which is enough for the patch sheet.
@@ -463,6 +504,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // One document at a time: drop the ELF view before installing this.
+            clearHermesStringXrefs()
             val elf = _bridge.value
             _bridge.value = null
             try { elf?.close() } catch (_: Throwable) {}
@@ -496,14 +538,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Show one function's HASM and JavaScript in the Code tab. */
-    fun selectHermesFunction(id: Int) {
+    /**
+     * Show one function's HASM and JavaScript in the Code tab. [name] and
+     * [offset] stand in when the function is not on the loaded list page, which
+     * is the case when a string xref jumps to it.
+     */
+    fun selectHermesFunction(id: Int, name: String? = null, offset: Long? = null) {
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge ?: return@launch
             val fn = _hermesFunctions.value.firstOrNull { it.id == id }
             _hermesSelected.value = fn
-            _selectedSymbolName.value = fn?.name?.ifBlank { "fn_$id" } ?: "fn_$id"
-            _currentAddress.value = fn?.offset ?: 0
+            val fallbackName = name?.ifBlank { null } ?: "fn_$id"
+            _selectedSymbolName.value = fn?.name?.ifBlank { fallbackName } ?: fallbackName
+            _currentAddress.value = fn?.offset ?: offset ?: 0
             _hermesHex.value = null
             _hermesBusy.value = true
             _hermesError.value = null
@@ -632,6 +679,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesHex.value = null
         _hermesStrings.value = emptyList()
         _hermesStringTotal.value = 0
+        clearHermesStringXrefs()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge

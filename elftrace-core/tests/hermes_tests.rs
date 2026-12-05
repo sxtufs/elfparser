@@ -277,6 +277,65 @@ fn json_shapes_match_the_bridge_contract() {
 }
 
 #[test]
+fn string_xrefs_point_at_the_functions_that_load_a_string() {
+    let bundle = bundle("jsx_cycle_v96.hbc");
+    let function_count = bundle.summary().function_count;
+
+    // The fixture is small, so ask every string rather than guessing an id.
+    let mut referenced = 0usize;
+    let mut total = 0usize;
+    let mut first: Option<(u32, elftrace::hermes::StringXref)> = None;
+    for entry in bundle.strings(0, 5000, "").items {
+        let xrefs = bundle.string_xrefs(entry.id);
+        total += xrefs.len();
+        if !xrefs.is_empty() {
+            referenced += 1;
+            first.get_or_insert((entry.id, xrefs[0].clone()));
+        }
+        for xref in &xrefs {
+            assert!(xref.function_id < function_count, "{xref:?}");
+            assert!(!xref.name.is_empty(), "{xref:?} has no function name");
+            assert!(!xref.opcode.is_empty(), "{xref:?} has no opcode");
+        }
+    }
+    assert!(total > 0, "no string in the fixture is referenced by code");
+    assert!(referenced > 0);
+
+    // The row is the instruction the disassembly shows at that offset.
+    let (id, xref) = first.expect("a referenced string");
+    let disasm = bundle.disasm(xref.function_id).expect("disassemble xref");
+    let row = disasm
+        .rows
+        .iter()
+        .find(|row| row.offset == xref.offset)
+        .unwrap_or_else(|| panic!("string {id}: no instruction at {:#x}", xref.offset));
+    assert_eq!(row.mnemonic, xref.opcode, "string {id} at {:#x}", xref.offset);
+
+    // The row also carries the function's own entry point, which is what a jump
+    // to the function needs; the instruction offset alone cannot address it.
+    let function = bundle
+        .functions(0, 5000, "")
+        .items
+        .into_iter()
+        .find(|function| function.id == xref.function_id)
+        .expect("the referencing function is in the table");
+    assert_eq!(function.offset, xref.function_offset);
+    assert_eq!(function.name, xref.name);
+
+    // The Kotlin model reads these exact keys; `function_offset` is the one the
+    // jump uses, `offset` is the instruction that loads the string.
+    let wire = serde_json::to_value(&xref).expect("xref serialises");
+    for key in ["function_id", "name", "offset", "function_offset", "opcode"] {
+        assert!(wire.get(key).is_some(), "xref json: {key} missing");
+    }
+
+    // The scan is cached, so a second question answers identically, and an id
+    // outside the table has no references instead of panicking.
+    assert_eq!(bundle.string_xrefs(id), bundle.string_xrefs(id));
+    assert!(bundle.string_xrefs(u32::MAX).is_empty());
+}
+
+#[test]
 fn rejects_non_hermes_bytes() {
     let elf = HermesBundle::open(b"\x7fELF not a hermes bundle at all".to_vec(), "libfoo.so");
     let error = match elf {

@@ -61,6 +61,7 @@ import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesRow
 import io.elftrace.app.core.models.HermesString
+import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
@@ -568,6 +569,10 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                         error = null
                     }
                 )
+                XrefLink(
+                    label = "XREFs · #${picked!!.id}",
+                    onClick = { viewModel.loadHermesStringXrefs(picked!!) }
+                )
             }
             if (error != null) {
                 Spacer(Modifier.height(6.dp))
@@ -612,6 +617,178 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                     } else {
                         Text("Patch string", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
+                }
+            }
+        }
+    }
+
+    val xrefTarget by viewModel.hermesXrefString.collectAsState()
+    if (xrefTarget != null) {
+        HermesStringXrefDialog(
+            viewModel = viewModel,
+            onDismiss = { viewModel.clearHermesStringXrefs() },
+            onJump = { ref ->
+                // The xref clears its own state on the way out, so this only
+                // has to close the sheet it was opened from.
+                viewModel.openHermesXref(ref)
+                onDismiss()
+            }
+        )
+    }
+}
+
+/**
+ * The affordance that opens a string's xrefs: a small teal label under the row
+ * it belongs to, so it never competes with the patch button.
+ */
+@Composable
+internal fun XrefLink(label: String, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Text(
+        text = label,
+        color = colors.primary,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .padding(start = 2.dp, top = 6.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .semantics { contentDescription = "Show cross-references" }
+    )
+}
+
+/**
+ * Which functions load one string, and the instruction that loads it. Tapping a
+ * row jumps to that function in Code > Disasm. The native side scans every
+ * function the first time and caches the index per bundle, so only the first
+ * string opened on a bundle waits on the spinner.
+ */
+@Composable
+internal fun HermesStringXrefDialog(
+    viewModel: ELFTraceViewModel,
+    onDismiss: () -> Unit,
+    onJump: (HermesStringXref) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    val string by viewModel.hermesXrefString.collectAsState()
+    val xrefs by viewModel.hermesXrefs.collectAsState()
+    val busy by viewModel.hermesXrefsBusy.collectAsState()
+    val target = string ?: return
+
+    val title = when {
+        busy -> "Cross-References"
+        xrefs.isEmpty() -> "No Cross-References"
+        xrefs.size == 1 -> "1 Cross-Reference"
+        else -> "${xrefs.size} Cross-References"
+    }
+
+    AlertDialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .heightIn(max = dialogMaxHeight())
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            ) {
+                Text(title, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "\"${target.value}\"",
+                    color = colors.textPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "string #${target.id}",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+                Spacer(Modifier.height(8.dp))
+
+                when {
+                    busy -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Scanning function bytecode…",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    xrefs.isEmpty() -> Text(
+                        "No instruction in this bundle loads this string.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(
+                            items = xrefs,
+                            key = { "${it.functionId}:${it.offset}" },
+                            contentType = { "hbc-xref" }
+                        ) { ref ->
+                            Surface(
+                                color = colors.card,
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        onClickLabel = "Open ${ref.name}",
+                                        onClick = { onJump(ref) }
+                                    )
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text(
+                                        ref.name,
+                                        color = colors.primary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${ref.opcode}  ·  0x${"%08X".format(ref.offset)}",
+                                        color = colors.textPrimary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DialogFooter {
+                    DialogCloseButton(onClick = onDismiss)
                 }
             }
         }

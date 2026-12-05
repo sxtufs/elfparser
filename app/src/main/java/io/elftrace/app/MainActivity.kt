@@ -130,16 +130,30 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 Screen.Analysis -> {
+                                    val hermes by viewModel.hermesSummary.collectAsState()
+                                    val hermesActive = hermes != null
+                                    // A bundle is not an address-mapped image, so
+                                    // there is nothing to emulate: Strings stays
+                                    // and Emulate is not offered.
+                                    val analysisTabs =
+                                        if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate")
+                                    androidx.compose.runtime.LaunchedEffect(hermesActive) {
+                                        if (hermesActive) viewModel.analysisSubTab.value = 0
+                                    }
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         ELFTraceTopTabBar(
-                                            selectedTabIndex = analysisTab,
-                                            tabs = listOf("Strings", "Emulate"),
+                                            selectedTabIndex = if (hermesActive) 0 else analysisTab,
+                                            tabs = analysisTabs,
                                             onTabSelected = { viewModel.analysisSubTab.value = it }
                                         )
 
-                                        when (analysisTab) {
-                                            0 -> StringsScreen(viewModel)
-                                            else -> EmulateScreen(viewModel)
+                                        if (hermesActive) {
+                                            StringsScreen(viewModel)
+                                        } else {
+                                            when (analysisTab) {
+                                                0 -> StringsScreen(viewModel)
+                                                else -> EmulateScreen(viewModel)
+                                            }
                                         }
                                     }
                                 }

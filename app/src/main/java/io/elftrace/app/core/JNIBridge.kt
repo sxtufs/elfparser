@@ -133,6 +133,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun hbcSummary0(handle: Long): String
         @JvmStatic private external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
         @JvmStatic private external fun hbcStrings0(handle: Long, offset: Int, limit: Int, filter: String): String
+        @JvmStatic private external fun hbcStringXrefs0(handle: Long, stringId: Int): String
         @JvmStatic private external fun hbcDisasm0(handle: Long, functionId: Int): String
         @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int): String
         @JvmStatic private external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
@@ -148,6 +149,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             hbcFunctions0(handle, offset, limit, filter)
         internal fun hbcStrings(handle: Long, offset: Int, limit: Int, filter: String): String =
             hbcStrings0(handle, offset, limit, filter)
+        internal fun hbcStringXrefs(handle: Long, stringId: Int): String =
+            hbcStringXrefs0(handle, stringId)
         internal fun hbcDisasm(handle: Long, functionId: Int): String = hbcDisasm0(handle, functionId)
         internal fun hbcDecompile(handle: Long, functionId: Int): String = hbcDecompile0(handle, functionId)
         internal fun hbcPatchFunction(handle: Long, functionId: Int, hasm: String): String =

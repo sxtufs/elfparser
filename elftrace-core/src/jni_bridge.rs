@@ -1582,6 +1582,21 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcStrings0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcStringXrefs0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    string_id: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic on string xrefs"}"#, |env| {
+        hbc_read(env, handle, |bundle| {
+            let xrefs = bundle.string_xrefs(string_id.max(0) as u32);
+            Ok(serde_json::to_value(xrefs).unwrap_or(serde_json::Value::Null))
+        })
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDisasm0(
     mut env: JNIEnv,
     _class: JClass,
