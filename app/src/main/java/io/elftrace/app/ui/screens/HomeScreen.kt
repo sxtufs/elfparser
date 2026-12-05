@@ -80,11 +80,19 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val recentSessions by viewModel.recentSessions.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val openError by viewModel.openError.collectAsState()
+    val hermesSummary by viewModel.hermesSummary.collectAsState()
+    val hermesError by viewModel.hermesError.collectAsState()
 
     LaunchedEffect(openError) {
         openError?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
             viewModel.openError.value = null
+        }
+    }
+    LaunchedEffect(hermesError) {
+        hermesError?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearHermesError()
         }
     }
     var searchQuery by remember { mutableStateOf("") }
@@ -155,8 +163,31 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                 val isElf = bytesRead == 4 && header[0] == 0x7F.toByte() && header[1] == 'E'.code.toByte() && header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte()
                 val isZip = bytesRead == 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+                // Hermes has no signature at offset 0 (the magic is part of the
+                // header), so the extension and the React Native bundle name are
+                // what route a picked file to the bytecode reader.
+                val isHermesName = fileName.endsWith(".hbc", ignoreCase = true) ||
+                    fileName.endsWith(".bundle", ignoreCase = true) ||
+                    fileName.equals("index.android.bundle", ignoreCase = true)
 
-                if (isElf) {
+                if (isHermesName) {
+                    // .hbc / index.android.bundle: copy into the cache and open.
+                    val tempFile = File(context.cacheDir, "input_bundle")
+                    try {
+                        openRequiredStream(context, selectedUri).use { input ->
+                            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+                        }
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            viewModel.loadHermes(tempFile.absolutePath, fileName)
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            Toast.makeText(context, "Failed to load bundle: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else if (isElf) {
                     // .so: copy into the cache.
                     val tempFile = File(context.cacheDir, "input_target.so")
                     try {
@@ -183,7 +214,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             while (entry != null) {
                                 if (!entry.isDirectory) {
                                     val name = entry.name
-                                    if (name.endsWith(".so", ignoreCase = true)) {
+                                    if (name.endsWith(".so", ignoreCase = true) ||
+                                        name.endsWith(".hbc", ignoreCase = true) ||
+                                        name.endsWith(".bundle", ignoreCase = true)
+                                    ) {
                                         soList.add(ApkSoEntry(name, entry.size.coerceAtLeast(0)))
                                     } else if (name.endsWith(".apk", ignoreCase = true)) {
                                         // Split APK nested inside an .xapk bundle.
@@ -191,7 +225,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             val nestedZip = ZipInputStream(zip)
                                             var nestedEntry = nestedZip.nextEntry
                                             while (nestedEntry != null) {
-                                                if (!nestedEntry.isDirectory && nestedEntry.name.endsWith(".so", ignoreCase = true)) {
+                                                if (!nestedEntry.isDirectory &&
+                                                    (nestedEntry.name.endsWith(".so", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".bundle", ignoreCase = true))
+                                                ) {
                                                     val compositeName = "$name!/${nestedEntry.name}"
                                                     soList.add(ApkSoEntry(compositeName, nestedEntry.size.coerceAtLeast(0)))
                                                 }
@@ -212,7 +250,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             selectedApkUri = selectedUri
                             showApkPicker = true
                         } else {
-                            Toast.makeText(context, "No native .so libraries found in this package", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "No native libraries or Hermes bundles found in this package", Toast.LENGTH_SHORT).show()
                         }
                     }
                 } else {
@@ -584,6 +622,60 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     )
                 )
             }
+        } else if (hermesSummary != null) {
+            val summary = hermesSummary!!
+            val funcs = if (summary.functionCount == 1) {
+                "1 func"
+            } else {
+                "${formatCount(summary.functionCount)} funcs"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.surface)
+                    .heightIn(min = 44.dp)
+                    .padding(start = 12.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = summary.file.ifEmpty { currentFileName },
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "HBC v${summary.version}   $funcs   " +
+                            (if (summary.patches > 0) "${summary.patches} patches" else "unpatched"),
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                OverflowMenu(
+                    contentDescription = "Bundle actions",
+                    actions = listOf(
+                        OverflowAction("Export .bundle") {
+                            viewModel.exportHermesBundle(context) { outcome ->
+                                when (outcome) {
+                                    is ELFTraceViewModel.SaveOutcome.Public ->
+                                        Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                    ELFTraceViewModel.SaveOutcome.Failed ->
+                                        Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        OverflowAction("Close bundle") { viewModel.closeHermes() }
+                    )
+                )
+            }
         }
     }
 
@@ -735,6 +827,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
             }
             }
+        } else if (hermesSummary != null) {
+            HermesFunctionList(viewModel)
         }
     }
 
@@ -797,7 +891,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Select Native Library from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Select Library or Bundle from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -826,7 +920,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     isExtractingSo = false
                                                     if (ok) {
                                                         showApkPicker = false
-                                                        viewModel.loadElf(extracted.absolutePath, simpleName)
+                                                        val isBundle = simpleName.endsWith(".hbc", ignoreCase = true) ||
+                                                            simpleName.endsWith(".bundle", ignoreCase = true)
+                                                        if (isBundle) {
+                                                            viewModel.loadHermes(extracted.absolutePath, simpleName)
+                                                        } else {
+                                                            viewModel.loadElf(extracted.absolutePath, simpleName)
+                                                        }
                                                     } else {
                                                         // A failed stream extraction can leave a
                                                         // truncated .so behind; never keep it.
@@ -905,7 +1005,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                             val entries = zip.entries()
                                                             while (entries.hasMoreElements()) {
                                                                 val entry = entries.nextElement()
-                                                                if (!entry.isDirectory && entry.name.endsWith(".so", ignoreCase = true)) {
+                                                                if (!entry.isDirectory &&
+                                                                    (entry.name.endsWith(".so", ignoreCase = true) ||
+                                                                        entry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                                        entry.name.endsWith(".bundle", ignoreCase = true))
+                                                                ) {
                                                                     soList.add(ApkSoEntry(entry.name, entry.size.coerceAtLeast(0), apkPath))
                                                                 }
                                                             }
@@ -920,7 +1024,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showInstalledPicker = false
                                                         showApkPicker = true
                                                     } else {
-                                                        Toast.makeText(context, "No native .so libraries in ${app.label}", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, "No native libraries or Hermes bundles in ${app.label}", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                             }

@@ -118,6 +118,22 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // Unicorn emulation of one function. argsJson: {"args":[..], "stack_string":".."}.
         @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String): String
+
+        // Hermes bytecode sessions. One handle per bundle, separate from the ELF
+        // context above; the declarations live here because the JNI exports are
+        // named after this class.
+        @JvmStatic internal external fun hbcOpen0(bytes: ByteArray, name: String): Long
+        @JvmStatic internal external fun hbcLastError0(): String
+        @JvmStatic internal external fun hbcSummary0(handle: Long): String
+        @JvmStatic internal external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
+        @JvmStatic internal external fun hbcStrings0(handle: Long, offset: Int, limit: Int, filter: String): String
+        @JvmStatic internal external fun hbcDisasm0(handle: Long, functionId: Int): String
+        @JvmStatic internal external fun hbcDecompile0(handle: Long, functionId: Int): String
+        @JvmStatic internal external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
+        @JvmStatic internal external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
+        @JvmStatic internal external fun hbcHex0(handle: Long, offset: Long, length: Long): String
+        @JvmStatic internal external fun hbcBytes0(handle: Long): ByteArray
+        @JvmStatic internal external fun hbcClose0(handle: Long)
     }
 
     fun assemblePatch(address: Long, text: String): PatchResult {

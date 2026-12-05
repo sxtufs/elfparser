@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.BinaryExport
+import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.SessionRecord
@@ -222,6 +223,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
+        /** Functions requested per page; the native side returns at most this many. */
+        const val HERMES_FUNCTION_PAGE = 5000
+        /** Strings requested for the patch sheet; the table is filtered natively. */
+        const val HERMES_STRING_PAGE = 300
     }
 
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
@@ -262,6 +267,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // viewModelScope does not interrupt one already executing).
         val bridge = _bridge.value
         _bridge.value = null
+        val hermes = hermesBridge
+        hermesBridge = null
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -269,12 +276,25 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 bridge?.close()
             } catch (_: Throwable) {
             }
+            try { hermes?.close() } catch (_: Throwable) {}
             try { store.close() } catch (_: Throwable) {}
         }
     }
 
     fun loadElf(path: String, fileName: String = "", knownKey: String? = null) {
         viewModelScope.launch(nativeDispatcher) {
+            // One document at a time: an ELF replaces an open bundle.
+            val hb = hermesBridge
+            hermesBridge = null
+            try { hb?.close() } catch (_: Throwable) {}
+            _hermesSummary.value = null
+            _hermesFunctions.value = emptyList()
+            _hermesFunctionTotal.value = 0
+            _hermesSelected.value = null
+            _hermesDisasm.value = null
+            _hermesJs.value = null
+            _hermesHex.value = null
+
             currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
             val newBridge = JNIBridge.open(path) ?: run {
                 openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
@@ -339,6 +359,276 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 ?: firstSym?.displayName ?: "entry"
             selectFunction(firstAddr, firstName, pushHistory = false)
             _stringsList.value = b.getStrings()
+        }
+    }
+
+    // ---- Hermes bytecode (.hbc / index.android.bundle) ----
+    //
+    // A bundle is a second document kind: its own native handle, its own state,
+    // and never coexists with an ELF (opening one closes the other).
+
+    private var hermesBridge: HermesBridge? = null
+
+    /** Non-null while a Hermes bundle is the open document. */
+    private val _hermesSummary = MutableStateFlow<HermesSummary?>(null)
+    val hermesSummary: StateFlow<HermesSummary?> = _hermesSummary.asStateFlow()
+
+    private val _hermesFunctions = MutableStateFlow<List<HermesFunction>>(emptyList())
+    val hermesFunctions: StateFlow<List<HermesFunction>> = _hermesFunctions.asStateFlow()
+
+    private val _hermesFunctionTotal = MutableStateFlow(0)
+    val hermesFunctionTotal: StateFlow<Int> = _hermesFunctionTotal.asStateFlow()
+
+    private val _hermesSelected = MutableStateFlow<HermesFunction?>(null)
+    val hermesSelected: StateFlow<HermesFunction?> = _hermesSelected.asStateFlow()
+
+    private val _hermesDisasm = MutableStateFlow<HermesDisassembly?>(null)
+    val hermesDisasm: StateFlow<HermesDisassembly?> = _hermesDisasm.asStateFlow()
+
+    private val _hermesJs = MutableStateFlow<HermesJs?>(null)
+    val hermesJs: StateFlow<HermesJs?> = _hermesJs.asStateFlow()
+
+    private val _hermesBusy = MutableStateFlow(false)
+    val hermesBusy: StateFlow<Boolean> = _hermesBusy.asStateFlow()
+
+    private val _hermesError = MutableStateFlow<String?>(null)
+    val hermesError: StateFlow<String?> = _hermesError.asStateFlow()
+
+    private val _hermesHex = MutableStateFlow<HermesHexPage?>(null)
+    val hermesHex: StateFlow<HermesHexPage?> = _hermesHex.asStateFlow()
+
+    /** Rows of the string-table sheet, filtered by the native side. */
+    private val _hermesStrings = MutableStateFlow<List<HermesString>>(emptyList())
+    val hermesStrings: StateFlow<List<HermesString>> = _hermesStrings.asStateFlow()
+
+    private val _hermesStringTotal = MutableStateFlow(0)
+    val hermesStringTotal: StateFlow<Int> = _hermesStringTotal.asStateFlow()
+
+    /**
+     * Load the string table with [query] applied by the native side. An empty
+     * query returns the head of the table, which is enough for the patch sheet.
+     */
+    fun loadHermesStrings(query: String = "") {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            val page = b.strings(limit = HERMES_STRING_PAGE, filter = query)
+            if (page.error != null) {
+                _hermesError.value = page.error
+                return@launch
+            }
+            _hermesStrings.value = page.items
+            _hermesStringTotal.value = page.total
+        }
+    }
+
+    /** Read one hex window of the bundle; the Code tab calls this on entry. */
+    fun loadHermesHex(offset: Long, length: Long = 4096) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            _hermesHex.value = b.hex(offset, length)
+        }
+    }
+
+    fun clearHermesError() {
+        _hermesError.value = null
+    }
+
+    fun loadHermes(path: String, fileName: String = "") {
+        viewModelScope.launch(nativeDispatcher) {
+            val name = fileName.ifBlank { File(path).name }
+            _hermesBusy.value = true
+            _hermesError.value = null
+            val bytes = try {
+                File(path).readBytes()
+            } catch (e: Exception) {
+                _hermesError.value = "Cannot read $name: ${e.message}"
+                _hermesBusy.value = false
+                return@launch
+            }
+            val opened = HermesBridge.open(bytes, name)
+            opened.onFailure { failure ->
+                _hermesError.value = failure.message ?: "Not a Hermes bytecode bundle"
+                _hermesBusy.value = false
+                return@launch
+            }
+            val b = opened.getOrThrow()
+            val summary = b.summary()
+            if (summary.error != null) {
+                b.close()
+                _hermesError.value = summary.error
+                _hermesBusy.value = false
+                return@launch
+            }
+
+            // One document at a time: drop the ELF view before installing this.
+            val elf = _bridge.value
+            _bridge.value = null
+            try { elf?.close() } catch (_: Throwable) {}
+            try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
+            _elfInfo.value = null
+            _instructions.value = emptyList()
+            _decompileText.value = ""
+            _flowchartText.value = ""
+            _hexBytes.value = ByteArray(0)
+            _currentAddress.value = 0
+            _selectedSymbolName.value = ""
+
+            val old = hermesBridge
+            hermesBridge = b
+            try { old?.close() } catch (_: Throwable) {}
+
+            currentFileName.value = name
+            _hermesSummary.value = summary
+            _hermesSelected.value = null
+            _hermesDisasm.value = null
+            _hermesJs.value = null
+            _hermesHex.value = null
+
+            val page = b.functions(limit = HERMES_FUNCTION_PAGE)
+            if (page.error != null) _hermesError.value = page.error
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+
+            _hermesBusy.value = false
+            page.items.firstOrNull()?.let { selectHermesFunction(it.id) }
+        }
+    }
+
+    /** Show one function's HASM and JavaScript in the Code tab. */
+    fun selectHermesFunction(id: Int) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            val fn = _hermesFunctions.value.firstOrNull { it.id == id }
+            _hermesSelected.value = fn
+            _selectedSymbolName.value = fn?.name?.ifBlank { "fn_$id" } ?: "fn_$id"
+            _currentAddress.value = fn?.offset ?: 0
+            _hermesHex.value = null
+            _hermesBusy.value = true
+            _hermesError.value = null
+            val dis = b.disassembly(id)
+            if (dis.error != null) {
+                _hermesDisasm.value = null
+                _hermesJs.value = null
+                _hermesError.value = dis.error
+                _hermesBusy.value = false
+                return@launch
+            }
+            _hermesDisasm.value = dis
+            _hermesJs.value = b.decompile(id)
+            _hermesBusy.value = false
+        }
+    }
+
+    /** Re-read the function list with [query] applied by the native side. */
+    fun searchHermesFunctions(query: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            val page = b.functions(limit = HERMES_FUNCTION_PAGE, filter = query)
+            if (page.error != null) {
+                _hermesError.value = page.error
+                return@launch
+            }
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+        }
+    }
+
+    /**
+     * Assemble [hasm] back into function [id]. [onDone] runs on the main thread
+     * with null on success, or the reason the patch was refused.
+     */
+    fun patchHermesFunction(id: Int, hasm: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onDone("No Hermes bundle is open") }
+                return@launch
+            }
+            _hermesBusy.value = true
+            val report = b.patchFunction(id, hasm)
+            _hermesBusy.value = false
+            val error = report.error
+            if (error == null) {
+                _hermesSummary.value = _hermesSummary.value?.let {
+                    it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
+                }
+                b.disassembly(id).takeIf { it.error == null }?.let { _hermesDisasm.value = it }
+                _hermesJs.value = b.decompile(id)
+            } else {
+                _hermesError.value = error
+            }
+            launch(Dispatchers.Main) { onDone(error) }
+        }
+    }
+
+    /** Replace string-table entry [id]; [onDone] mirrors [patchHermesFunction]. */
+    fun patchHermesString(id: Int, text: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onDone("No Hermes bundle is open") }
+                return@launch
+            }
+            _hermesBusy.value = true
+            val report = b.patchString(id, text)
+            _hermesBusy.value = false
+            val error = report.error
+            if (error == null) {
+                _hermesSummary.value = _hermesSummary.value?.let {
+                    it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
+                }
+            } else {
+                _hermesError.value = error
+            }
+            launch(Dispatchers.Main) { onDone(error) }
+        }
+    }
+
+    /** Write the (possibly patched) bundle into Download/ and report where. */
+    fun exportHermesBundle(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val bytes = try { b.export() } catch (_: Throwable) { ByteArray(0) }
+            if (bytes.isEmpty()) {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val base = currentFileName.value.ifBlank { "bundle" }
+            val dot = base.lastIndexOf('.')
+            val outName = if (dot > 0) {
+                base.substring(0, dot) + "_patched" + base.substring(dot)
+            } else {
+                "${base}_patched.hbc"
+            }
+            val outcome: SaveOutcome = try {
+                SaveOutcome.Public(BinaryExport.toDownloads(context, outName, bytes))
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** Drop the bundle and go back to no document. */
+    fun closeHermes() {
+        _hermesSummary.value = null
+        _hermesFunctions.value = emptyList()
+        _hermesFunctionTotal.value = 0
+        _hermesSelected.value = null
+        _hermesDisasm.value = null
+        _hermesJs.value = null
+        _hermesHex.value = null
+        _hermesStrings.value = emptyList()
+        _hermesStringTotal.value = 0
+        _hermesError.value = null
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            hermesBridge = null
+            try { b?.close() } catch (_: Throwable) {}
         }
     }
 

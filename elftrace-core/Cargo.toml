@@ -33,6 +33,14 @@ sha2 = "0.10"
 rsa = { version = "0.9", features = ["sha2"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
+# Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
+# JS decompilation and HASM/string patch write-back. Not on crates.io, so pinned
+# to a rev for reproducible builds.
+hbc-decomp = { git = "https://github.com/SymbioticSec/hermes-decomp.git", rev = "ad4c924720848a26136a56688b70339fe9ea7aba" }
+# hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
+# rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
+# and stack so the dep's build_global() becomes a no-op.
+rayon = "1"
 
 [dev-dependencies]
 # Sign a synthetic APK in the signature tests, so they need no binary fixture.
