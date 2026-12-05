@@ -17,12 +17,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
@@ -61,6 +63,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.widget.addTextChangedListener
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
+import io.elftrace.app.core.models.HermesFunctionCalls
+import io.elftrace.app.core.models.HermesFunctionRef
 import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesRow
 import io.elftrace.app.core.models.HermesString
@@ -87,6 +91,8 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val selected by viewModel.hermesSelected.collectAsState()
     val disasm by viewModel.hermesDisasm.collectAsState()
     val busy by viewModel.hermesBusy.collectAsState()
+    val calls by viewModel.hermesCalls.collectAsState()
+    val callsBusy by viewModel.hermesCallsBusy.collectAsState()
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<HermesRow?>(null) }
@@ -109,28 +115,44 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
             return@Column
         }
 
-        // Header: the function identity, then the two document-level actions.
+        // Header: the function identity and its Calls sheet, then the
+        // document-level actions on their own row.
         Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
-            Text(
-                text = fn?.name?.ifBlank { "fn_${fn.id}" } ?: "No function selected",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = fn?.let {
-                    "fn #${it.id} · ${it.paramCount} params · ${it.registers} regs · ${it.size} B"
-                } ?: summary?.file.orEmpty(),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = fn?.name?.ifBlank { "fn_${fn.id}" } ?: "No function selected",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = fn?.let {
+                            "fn #${it.id} · ${it.paramCount} params · ${it.registers} regs · ${it.size} B"
+                        } ?: summary?.file.orEmpty(),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (fn != null) {
+                    Spacer(Modifier.width(10.dp))
+                    // The Calls sheet is a property of one function, so it sits
+                    // with the identity, not with the document actions below.
+                    HermesAction(
+                        label = "Calls",
+                        icon = Icons.Default.AccountTree,
+                        enabled = !busy,
+                        onClick = { viewModel.loadHermesCalls(fn.id) }
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             HermesCodeActionRow(
                 canEdit = fn != null && dis != null && !busy,
@@ -207,6 +229,15 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
 
     if (patchingString) {
         HermesStringPatchSheet(viewModel = viewModel, onDismiss = { patchingString = false })
+    }
+
+    calls?.let { open ->
+        HermesFunctionCallsDialog(
+            calls = open,
+            scanning = callsBusy,
+            onDismiss = { viewModel.clearHermesCalls() },
+            onJump = { viewModel.openHermesCall(it) }
+        )
     }
 }
 
@@ -1077,6 +1108,193 @@ internal fun HermesXrefRow(ref: HermesStringXref, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/**
+ * Who creates this function as a closure, and which closures it creates, from
+ * one static scan of every function's `CreateClosure`-family instructions.
+ * Tapping a row jumps to that function in Code > Disasm.
+ */
+@Composable
+internal fun HermesFunctionCallsDialog(
+    calls: HermesFunctionCalls,
+    scanning: Boolean = false,
+    onDismiss: () -> Unit,
+    onJump: (HermesFunctionRef) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    val target = calls
+    val empty = target.callers.isEmpty() && target.closures.isEmpty()
+
+    AlertDialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .heightIn(max = dialogMaxHeight())
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            ) {
+                Text("Calls", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    target.name.ifBlank { "fn_${target.id}" },
+                    color = colors.textPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "fn #${target.id} · ${callsSummary(target)}",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+                Spacer(Modifier.height(8.dp))
+
+                when {
+                    scanning -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Scanning closure bytecode",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    target.error != null -> Text(
+                        target.error,
+                        color = colors.fault,
+                        fontSize = 12.sp
+                    )
+
+                    else -> if (empty) Text(
+                        "No function creates a closure here, and this body creates none.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                if (!scanning && target.error == null) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        callSection(
+                            label = "Callers",
+                            refs = target.callers,
+                            onJump = onJump
+                        )
+                        callSection(
+                            label = "Closures / Callees",
+                            refs = target.closures,
+                            onJump = onJump
+                        )
+                    }
+                }
+
+                DialogFooter {
+                    DialogCloseButton(onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
+/** One titled block of Calls rows, skipped when it has nothing to show. */
+private fun LazyListScope.callSection(
+    label: String,
+    refs: List<HermesFunctionRef>,
+    onJump: (HermesFunctionRef) -> Unit
+) {
+    if (refs.isEmpty()) return
+    item(key = "section:$label", contentType = "hbc-calls-section") {
+        CallsSectionHeader(label = label, count = refs.size)
+    }
+    items(
+        items = refs,
+        key = { "$label:${it.functionId}:${it.offset}" },
+        contentType = { "hbc-calls-row" }
+    ) { ref ->
+        HermesCallRow(ref = ref, onClick = { onJump(ref) })
+    }
+}
+
+@Composable
+private fun CallsSectionHeader(label: String, count: Int) {
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Eyebrow(label, modifier = Modifier.weight(1f))
+        Text(
+            "$count",
+            color = colors.textSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp
+        )
+    }
+}
+
+/** A caller, or a closure this function runs: name, instruction, opcode. */
+@Composable
+internal fun HermesCallRow(ref: HermesFunctionRef, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    FlatRow(onClick = onClick, onClickLabel = "Open ${ref.name}") {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    ref.name,
+                    color = colors.primary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "0x${"%08X".format(ref.offset)}",
+                    color = colors.address,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+            }
+            Text(
+                "${ref.opcode}  fn #${ref.functionId}",
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** "2 callers · 1 closure", for the sheet's subtitle line. */
+internal fun callsSummary(calls: HermesFunctionCalls): String {
+    fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
+    return count(calls.callers.size, "caller", "callers") + " · " +
+        count(calls.closures.size, "closure", "closures")
 }
 
 /**

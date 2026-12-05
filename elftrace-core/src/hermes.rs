@@ -137,6 +137,46 @@ pub struct StringXref {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FunctionRef {
+    pub function_id: u32,
+    /// Display name of the function (`func_4` when unnamed).
+    pub name: String,
+    /// Bytecode offset of the closure-creating instruction.
+    pub offset: u32,
+    /// Offset of the function body in the bundle, for a jump to it.
+    pub function_offset: u32,
+    pub opcode: String,
+}
+
+/// Callers and closures of one function, both read off the same static scan.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FunctionCalls {
+    pub id: u32,
+    pub name: String,
+    /// Functions whose body instantiates `id` as a closure.
+    pub callers: Vec<FunctionRef>,
+    /// Functions `id` instantiates as closures: its nested bodies.
+    pub closures: Vec<FunctionRef>,
+}
+
+/// Opcodes whose last unsigned operand names the function the new object runs.
+/// `hbc-decomp` reads the same shapes in `created_function_and_env`: the
+/// closure forms are `(dst, env, function)` and the class forms
+/// `(dst, home, env, …, function)`, so the function id is last either way.
+const CREATES_CLOSURE: &[&str] = &[
+    "CreateClosure",
+    "CreateClosureLongIndex",
+    "CreateAsyncClosure",
+    "CreateGeneratorClosure",
+    "CreateGenerator",
+    "CreateGeneratorLongIndex",
+    "CreateBaseClass",
+    "CreateBaseClassLongIndex",
+    "CreateDerivedClass",
+    "CreateDerivedClassLongIndex",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Row {
     /// Bytecode offset of the instruction.
     pub offset: u32,
@@ -180,6 +220,9 @@ pub struct HermesBundle {
     /// Built on the first string xref question and reused: the scan decodes
     /// every function, which is too expensive to repeat per tapped string.
     string_xrefs: OnceCell<HashMap<u32, Vec<StringXref>>>,
+    /// Built on the first Calls question and reused, for the same reason: the
+    /// scan decodes every function's instructions.
+    closure_edges: OnceCell<Vec<(u32, u32, u32, String)>>,
 }
 
 impl HermesBundle {
@@ -211,6 +254,7 @@ impl HermesBundle {
             format,
             patches: 0,
             string_xrefs: OnceCell::new(),
+            closure_edges: OnceCell::new(),
         })
     }
 
@@ -428,6 +472,108 @@ impl HermesBundle {
         index
     }
 
+    /// Functions that create a closure for `id`, and the closures `id` creates.
+    ///
+    /// Hermes binds nested bodies statically: a `CreateClosure`-family
+    /// instruction carries the child's function id, so one scan of every
+    /// function's decoded instructions answers both directions of that edge.
+    /// A function that creates the same closure twice appears twice, at its two
+    /// offsets, like a string xref does.
+    pub fn function_calls(&self, id: u32) -> Result<FunctionCalls, String> {
+        let header = self
+            .parsed
+            .function_headers
+            .get(id as usize)
+            .ok_or_else(|| format!("no function #{id} in this bundle"))?;
+        let name = self.function_name(header);
+        let mut callers = Vec::new();
+        let mut closures = Vec::new();
+        for edge in self
+            .closure_edges
+            .get_or_init(|| self.build_closure_edges())
+        {
+            let (parent, child, offset, opcode) = edge;
+            if *child == id {
+                callers.push(self.function_ref(*parent, *offset, opcode));
+            }
+            if *parent == id {
+                closures.push(self.function_ref(*child, *offset, opcode));
+            }
+        }
+        Ok(FunctionCalls {
+            id,
+            name,
+            callers,
+            closures,
+        })
+    }
+
+    fn function_ref(&self, function_id: u32, offset: u32, opcode: &str) -> FunctionRef {
+        let header = self.parsed.function_headers.get(function_id as usize);
+        FunctionRef {
+            function_id,
+            name: header
+                .map(|header| self.function_name(header))
+                .unwrap_or_else(|| format!("func_{function_id}")),
+            offset,
+            function_offset: header.map(|header| header.offset()).unwrap_or(0),
+            opcode: opcode.to_string(),
+        }
+    }
+
+    /// Every closure-creating instruction in the bundle, as
+    /// `(parent, child, instruction offset, opcode)` in file order.
+    fn build_closure_edges(&self) -> Vec<(u32, u32, u32, String)> {
+        let parsed = &self.parsed;
+        let format = &self.format;
+        with_worker_stack(|| {
+            let mut out: Vec<(u32, u32, u32, String)> = Vec::new();
+            for (function_id, _) in parsed.function_headers.iter().enumerate() {
+                let Ok(instructions) =
+                    parsed.decode_function_instructions(format, function_id as u32)
+                else {
+                    continue;
+                };
+                for instruction in &instructions {
+                    let Some(definition) = format.definitions.get(instruction.opcode as usize)
+                    else {
+                        continue;
+                    };
+                    if !CREATES_CLOSURE.contains(&definition.name.as_str()) {
+                        continue;
+                    }
+                    // The function being instantiated is the last unsigned
+                    // operand, after the destination register and the
+                    // environment (and the home object, for class bodies).
+                    let Some(child) = instruction.operands.iter().rev().find_map(|operand| {
+                        if matches!(
+                            operand.ty,
+                            OperandType::UInt8 | OperandType::UInt16 | OperandType::UInt32
+                        ) {
+                            operand.value.as_u32()
+                        } else {
+                            None
+                        }
+                    }) else {
+                        continue;
+                    };
+                    // An index past the table is a different operand overload,
+                    // not a reference.
+                    if parsed.function_headers.get(child as usize).is_none() {
+                        continue;
+                    }
+                    out.push((
+                        function_id as u32,
+                        child,
+                        instruction.offset,
+                        definition.name.clone(),
+                    ));
+                }
+            }
+            out
+        })
+    }
+
     /// The patched bundle, ready to write out.
     pub fn export(&self) -> &[u8] {
         &self.bytes
@@ -445,6 +591,7 @@ impl HermesBundle {
                 // Offsets and the string table both move under a patch, so the
                 // cached scan describes code that no longer exists.
                 self.string_xrefs = OnceCell::new();
+                self.closure_edges = OnceCell::new();
                 Ok(PatchReport {
                     patches: self.patches,
                     size_bytes: self.bytes.len(),

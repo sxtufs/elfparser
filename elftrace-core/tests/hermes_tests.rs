@@ -354,3 +354,67 @@ fn rejects_non_hermes_bytes() {
     };
     assert!(short.contains("not a Hermes bundle"), "{short}");
 }
+
+#[test]
+fn function_calls_are_the_closure_edges_around_a_function() {
+    let bundle = bundle("jsx_cycle_v96.hbc");
+    let function_count = bundle.summary().function_count;
+    let size = bundle.export().len() as u32;
+    assert!(
+        bundle.function_calls(function_count).is_err(),
+        "an id past the function table is an error, not an empty answer"
+    );
+
+    // Every closure edge must read the same from both ends: the parent's
+    // `closures` and the child's `callers`, at the same instruction.
+    let mut edges = 0usize;
+    for id in 0..function_count {
+        let calls = bundle.function_calls(id).expect("function calls");
+        assert_eq!(calls.id, id);
+        assert!(!calls.name.is_empty(), "function {id} has no name");
+
+        for caller in &calls.callers {
+            edges += 1;
+            assert!(caller.function_id < function_count, "{caller:?}");
+            assert!(!caller.name.is_empty(), "{caller:?} has no name");
+            assert!(!caller.opcode.is_empty(), "{caller:?} has no opcode");
+            assert!(
+                caller.function_offset < size,
+                "{caller:?} is outside the bundle"
+            );
+
+            // The reported offset holds the instruction the disassembly shows,
+            // so the row and the edge cannot drift apart.
+            let disasm = bundle
+                .disasm(caller.function_id)
+                .expect("disassemble caller");
+            let row = disasm
+                .rows
+                .iter()
+                .find(|row| row.offset == caller.offset)
+                .unwrap_or_else(|| panic!("{caller:?}: no instruction at that offset"));
+            assert_eq!(row.mnemonic, caller.opcode, "{caller:?}");
+
+            let parent = bundle.function_calls(caller.function_id).expect("parent");
+            assert!(
+                parent
+                    .closures
+                    .iter()
+                    .any(|c| c.function_id == id && c.offset == caller.offset),
+                "{caller:?} does not list #{id} among its closures"
+            );
+        }
+
+        for closure in &calls.closures {
+            assert!(closure.function_id < function_count, "{closure:?}");
+            assert!(!closure.name.is_empty(), "{closure:?} has no name");
+            assert!(!closure.opcode.is_empty(), "{closure:?} has no opcode");
+            let child = bundle.function_calls(closure.function_id).expect("child");
+            assert!(
+                child.callers.iter().any(|c| c.function_id == id),
+                "{closure:?} does not list #{id} among its callers"
+            );
+        }
+    }
+    assert!(edges > 0, "the fixture creates no closures");
+}

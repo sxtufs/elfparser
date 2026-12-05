@@ -297,6 +297,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesJs.value = null
             _hermesHex.value = null
             clearHermesStringXrefs()
+            clearHermesCalls()
 
             currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
             val newBridge = JNIBridge.open(path) ?: run {
@@ -416,6 +417,43 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _hermesXrefsBusy = MutableStateFlow(false)
     val hermesXrefsBusy: StateFlow<Boolean> = _hermesXrefsBusy.asStateFlow()
+
+    /** The function whose Calls sheet is open, and its callers/closures. */
+    private val _hermesCalls = MutableStateFlow<HermesFunctionCalls?>(null)
+    val hermesCalls: StateFlow<HermesFunctionCalls?> = _hermesCalls.asStateFlow()
+
+    /** True while the scan for the open sheet runs: an empty sheet is a result. */
+    private val _hermesCallsBusy = MutableStateFlow(false)
+    val hermesCallsBusy: StateFlow<Boolean> = _hermesCallsBusy.asStateFlow()
+
+    /**
+     * Ask who creates [functionId] as a closure and which closures it creates.
+     * Same native scan as the string xrefs: decoded once per bundle, so only the
+     * first Calls tap on a big bundle waits; the sheet shows a spinner meanwhile.
+     */
+    fun loadHermesCalls(functionId: Int) {
+        _hermesCalls.value = HermesFunctionCalls(id = functionId)
+        _hermesCallsBusy.value = true
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            _hermesCalls.value = b?.functionCalls(functionId)
+                ?: HermesFunctionCalls(id = functionId, error = "No bundle is open")
+            _hermesCallsBusy.value = false
+        }
+    }
+
+    fun clearHermesCalls() {
+        _hermesCalls.value = null
+        _hermesCallsBusy.value = false
+    }
+
+    /** Jump from a Calls row to that function in Code > Disasm. */
+    fun openHermesCall(ref: HermesFunctionRef) {
+        clearHermesCalls()
+        _currentScreen.value = Screen.Code
+        codeSubTab.value = 0
+        selectHermesFunction(ref.functionId, ref.name, ref.functionOffset)
+    }
 
     /**
      * Ask which functions load [string]. The native scan decodes every function
@@ -709,6 +747,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesStrings.value = emptyList()
         _hermesStringTotal.value = 0
         clearHermesStringXrefs()
+        clearHermesCalls()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge

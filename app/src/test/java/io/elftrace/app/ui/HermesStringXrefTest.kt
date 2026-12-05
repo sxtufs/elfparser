@@ -3,8 +3,11 @@ package io.elftrace.app.ui
 import com.google.gson.Gson
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
+import io.elftrace.app.core.models.HermesFunctionCalls
+import io.elftrace.app.core.models.HermesFunctionRef
 import io.elftrace.app.core.models.HermesRow
 import io.elftrace.app.core.models.HermesStringXref
+import io.elftrace.app.ui.screens.callsSummary
 import io.elftrace.app.ui.screens.stringCountLabel
 import io.elftrace.app.viewmodel.hermesFunctionFromDisassembly
 import io.elftrace.app.viewmodel.resolveHermesFunction
@@ -54,6 +57,60 @@ class HermesStringXrefTest {
         assertEquals("", partial.name)
         assertEquals(0L, partial.offset)
         assertEquals(0L, partial.functionOffset)
+    }
+
+    /**
+     * `hbcFunctionCalls0` answers with one object: the function, who creates it
+     * as a closure, and the closures it creates. A renamed field would blank one
+     * half of the sheet, so the wire is pinned here.
+     */
+    @Test
+    fun function_calls_json_decodes_both_directions() {
+        val json = """
+            {"id":25350,"name":"func_25350",
+             "callers":[
+               {"function_id":12,"name":"global","offset":35,
+                "function_offset":1024,"opcode":"CreateClosure"}
+             ],
+             "closures":[
+               {"function_id":25351,"name":"func_25351","offset":64,
+                "function_offset":393216,"opcode":"CreateAsyncClosure"},
+               {"function_id":25360,"name":"func_25360","offset":96,
+                "function_offset":393472,"opcode":"CreateGeneratorClosure"}
+             ]}
+        """.trimIndent()
+
+        val calls = Gson().fromJson(json, HermesFunctionCalls::class.java)
+
+        assertEquals(25350, calls.id)
+        assertEquals("func_25350", calls.name)
+        assertEquals(1, calls.callers.size)
+        assertEquals(12, calls.callers[0].functionId)
+        assertEquals("global", calls.callers[0].name)
+        assertEquals(35L, calls.callers[0].offset)
+        assertEquals(1024L, calls.callers[0].functionOffset)
+        assertEquals("CreateClosure", calls.callers[0].opcode)
+        assertEquals(listOf(25351, 25360), calls.closures.map { it.functionId })
+        assertEquals(393216L, calls.closures[0].functionOffset)
+        assertEquals("1 caller · 2 closures", callsSummary(calls))
+    }
+
+    @Test
+    fun the_calls_summary_counts_singular_and_plural() {
+        assertEquals(
+            "0 callers · 0 closures",
+            callsSummary(HermesFunctionCalls(id = 1))
+        )
+        assertEquals(
+            "1 caller · 1 closure",
+            callsSummary(
+                HermesFunctionCalls(
+                    id = 1,
+                    callers = listOf(HermesFunctionRef(functionId = 2)),
+                    closures = listOf(HermesFunctionRef(functionId = 3))
+                )
+            )
+        )
     }
 
     @Test

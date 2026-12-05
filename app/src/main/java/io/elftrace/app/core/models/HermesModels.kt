@@ -77,6 +77,30 @@ data class HermesStringXref(
     val opcode: String = ""
 )
 
+/**
+ * One end of a closure edge: a function that instantiates another as a closure,
+ * or the function whose body that closure runs.
+ */
+data class HermesFunctionRef(
+    @SerializedName("function_id") val functionId: Int = 0,
+    val name: String = "",
+    val offset: Long = 0,
+    @SerializedName("function_offset") val functionOffset: Long = 0,
+    val opcode: String = ""
+)
+
+/**
+ * The functions that create [id] as a closure ([callers]) and the closures [id]
+ * creates ([closures]), from the native static scan.
+ */
+data class HermesFunctionCalls(
+    val id: Int = 0,
+    val name: String = "",
+    val callers: List<HermesFunctionRef> = emptyList(),
+    val closures: List<HermesFunctionRef> = emptyList(),
+    val error: String? = null
+)
+
 /** A hex window into the bundle buffer; [hex] is lowercase, two chars per byte. */
 data class HermesHexPage(
     val offset: Long = 0,
