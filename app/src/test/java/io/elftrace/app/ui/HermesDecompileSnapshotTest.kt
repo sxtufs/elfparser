@@ -37,6 +37,7 @@ import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesFunctionCalls
 import io.elftrace.app.core.models.HermesFunctionRef
+import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
@@ -54,8 +55,11 @@ import io.elftrace.app.ui.screens.HermesCallRow
 import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesStringsEmptyState
 import io.elftrace.app.ui.screens.HermesXrefRow
+import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
+import io.elftrace.app.ui.screens.HEX_COLUMN_WIDTH
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
+import io.elftrace.app.ui.screens.hexLines
 import io.elftrace.app.ui.screens.hasmBytes
 import io.elftrace.app.ui.screens.hasmEditorPane
 import io.elftrace.app.ui.screens.hasmEditorView
@@ -441,6 +445,30 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("No function creates a closure here, and this body creates none.")
             .assertIsDisplayed()
         compose.onAllNodesWithText("Callers").assertCountEquals(0)
+    }
+
+    /**
+     * Eight bytes a row: a sixteen-byte row pushed the last hex bytes and the
+     * ASCII gutter off a phone column. The padding comes from the same constants
+     * the renderer uses.
+     */
+    @Test
+    fun hermes_hex_rows_hold_eight_bytes_and_their_ascii() {
+        val bytes = (0..15).toList() + listOf(0x41, 0x42, 0x43, 0x44)
+        val page = HermesHexPage(
+            offset = 0x1000,
+            length = bytes.size,
+            total = 0x1000,
+            hex = bytes.joinToString("") { "%02x".format(it) }
+        )
+
+        val lines = hexLines(page)
+
+        assertEquals(3, lines.size)
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1000, "00 01 02 03 04 05 06 07"), lines[0])
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1008, "08 09 0a 0b 0c 0d 0e 0f"), lines[1])
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ABCD".format(0x1010, "41 42 43 44"), lines[2])
+        assertTrue(lines.all { it.substring(10, 10 + HEX_COLUMN_WIDTH).isNotBlank() })
     }
 
     /**

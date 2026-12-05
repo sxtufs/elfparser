@@ -229,6 +229,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         const val HERMES_FUNCTION_PAGE = 5000
         /** Strings requested for the patch sheet; the table is filtered natively. */
         const val HERMES_STRING_PAGE = 300
+        /** Jumps kept for the Code back arrow, matching the ELF navigation stack. */
+        const val HERMES_NAV_DEPTH = 64
     }
 
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
@@ -416,6 +418,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesXrefString = MutableStateFlow<HermesString?>(null)
     val hermesXrefString: StateFlow<HermesString?> = _hermesXrefString.asStateFlow()
 
+    /** Functions a jump came from, newest last; drives ← in Code > Disasm. */
+    private val _hermesNavHistory = MutableStateFlow<List<HermesFunction>>(emptyList())
+    val hermesNavHistory: StateFlow<List<HermesFunction>> = _hermesNavHistory.asStateFlow()
+
     private val _hermesXrefs = MutableStateFlow<List<HermesStringXref>>(emptyList())
     val hermesXrefs: StateFlow<List<HermesStringXref>> = _hermesXrefs.asStateFlow()
 
@@ -454,9 +460,29 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Jump from a Calls row to that function in Code > Disasm. */
     fun openHermesCall(ref: HermesFunctionRef) {
         clearHermesCalls()
+        pushHermesNav(ref.functionId)
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(ref.functionId, ref.name, ref.functionOffset)
+    }
+
+    /**
+     * Remember the function a jump starts from, so ← can go back to it. Only
+     * recorded from a function that is already on screen: a jump out of the
+     * bundle's Strings tab has nowhere to return to.
+     */
+    private fun pushHermesNav(targetId: Int) {
+        val current = _hermesSelected.value ?: return
+        if (current.id == targetId) return
+        _hermesNavHistory.value =
+            (_hermesNavHistory.value + current).takeLast(HERMES_NAV_DEPTH)
+    }
+
+    /** Step back to the function the last Calls or xref jump came from. */
+    fun navigateBackHermes() {
+        val previous = _hermesNavHistory.value.lastOrNull() ?: return
+        _hermesNavHistory.value = _hermesNavHistory.value.dropLast(1)
+        selectHermesFunction(previous.id, previous.name, previous.offset)
     }
 
     /**
@@ -484,6 +510,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Jump from a string xref to the referencing function in Code > Disasm. */
     fun openHermesXref(xref: HermesStringXref) {
         clearHermesStringXrefs()
+        pushHermesNav(xref.functionId)
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(xref.functionId, xref.name, xref.functionOffset)
@@ -574,6 +601,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesDisasm.value = null
             _hermesJs.value = null
             _hermesHex.value = null
+            _hermesNavHistory.value = emptyList()
 
             val page = b.functions(limit = HERMES_FUNCTION_PAGE)
             if (page.error != null) _hermesError.value = page.error
@@ -756,6 +784,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesStrings.value = emptyList()
         _hermesStringTotal.value = 0
         _hermesStringsLoading.value = false
+        _hermesNavHistory.value = emptyList()
         clearHermesStringXrefs()
         clearHermesCalls()
         _hermesError.value = null
