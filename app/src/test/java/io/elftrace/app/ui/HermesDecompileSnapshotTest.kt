@@ -49,6 +49,7 @@ import io.elftrace.app.ui.screens.HermesXrefRow
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
 import io.elftrace.app.ui.screens.hasmBytes
+import io.elftrace.app.ui.screens.hasmEditorPane
 import io.elftrace.app.ui.screens.hasmEditorView
 import io.elftrace.app.ui.screens.hasmLines
 import io.elftrace.app.ui.screens.hasmTooLarge
@@ -438,6 +439,36 @@ class HermesDecompileSnapshotTest {
             "the first row ends before the end of the text",
             field.layout.getLineEnd(0) < field.text.length
         )
+    }
+
+    /** The pane owns the scroll, so a vertical drag can fling like the lists. */
+    @Test
+    fun hasm_editor_scrolls_through_a_platform_scroll_view() {
+        val pane = hasmEditorPane(
+            context = RuntimeEnvironment.getApplication(),
+            textColor = android.graphics.Color.BLACK,
+            paddingPx = 0,
+            initial = (0 until 400).joinToString("\n") {
+                "%08x LoadConstUInt8 r${it % 8}, $it".format(it * 5)
+            },
+            onTextChanged = {}
+        )
+        assertTrue("the editor is a filling ScrollView", pane.isFillViewport)
+        assertTrue("nested scroll stays enabled", pane.isNestedScrollingEnabled)
+        val field = pane.getChildAt(0) as EditText
+        assertFalse("the field must not draw a scroll bar of its own", field.isVerticalScrollBarEnabled)
+
+        pane.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY)
+        )
+        pane.layout(0, 0, pane.measuredWidth, pane.measuredHeight)
+
+        assertTrue(
+            "400 lines are taller than the ${pane.height}px viewport",
+            field.height > pane.height
+        )
+        assertFalse("the field has no scroll range to steal the drag", field.canScrollVertically(1))
     }
 
     /** A document under the limit still opens, unchanged and editable. */
