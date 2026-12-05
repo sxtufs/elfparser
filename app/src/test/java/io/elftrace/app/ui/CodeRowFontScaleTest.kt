@@ -1,5 +1,6 @@
 package io.elftrace.app.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,7 +26,9 @@ import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
+import io.elftrace.app.ui.screens.HermesHexRowView
 import io.elftrace.app.ui.screens.hexLines
+import io.elftrace.app.ui.screens.hexRows
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import org.junit.Assert.assertEquals
@@ -155,5 +159,43 @@ class CodeRowFontScaleTest {
         val available = 360f - 24f
         assertTrue("eight-byte row is ${eightByteWidth}dp, available ${available}dp", eightByteWidth <= available)
         assertTrue("the old sixteen-byte row was ${sixteenByteWidth}dp", sixteenByteWidth > available)
+    }
+
+    /**
+     * The three hex cells fill the row instead of hugging the left edge: the
+     * offset starts at the left, the ASCII gutter ends at the right, and the
+     * bytes sit between them with a gap on both sides rather than one empty
+     * half-row of padding.
+     */
+    @Test
+    fun hermes_hex_row_spreads_its_three_cells_across_the_width() {
+        var pxPerDp by mutableFloatStateOf(2f)
+        compose.setContent {
+            val density = LocalDensity.current
+            pxPerDp = density.density
+            CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
+                ELFTraceTheme {
+                    Surface(color = DarkThemeColors.bg, modifier = Modifier.fillMaxWidth()) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                            HermesHexRowView(
+                                hexRows(HermesHexPage(offset = 0, hex = "41".repeat(32))).first()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val rowWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val pad = 6f * pxPerDp
+        val offset = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot
+        val bytes = compose.onNodeWithText("41 41 41 41 41 41 41 41").fetchSemanticsNode().boundsInRoot
+        val ascii = compose.onNodeWithText("AAAAAAAA").fetchSemanticsNode().boundsInRoot
+
+        assertEquals("the offset sits at the left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
+        assertEquals("the ASCII gutter ends at the right edge", (rowWidth - pad).toDouble(), ascii.right.toDouble(), 1.0)
+        assertTrue("bytes start after the offset: ${offset.right} -> ${bytes.left}", bytes.left > offset.right)
+        assertTrue("ASCII starts after the bytes: ${bytes.right} -> ${ascii.left}", ascii.left > bytes.right)
     }
 }
