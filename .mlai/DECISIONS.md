@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-05 — Code tab renders decompiled output lazily; HASM edits are full screen
+- A 50 KB Hermes function (`global`) decompiles to hundreds of KB, and laying that out as one `Text` ANRed the tab: `DecompileScreen` now splits the text into `CODE_CHUNK_LINES` (120) line blocks in a `LazyColumn` and highlights each block on its own. Pseudo-C cleaning, chunking and the search index run in `produceState` on `Dispatchers.Default`; a search hit maps offset → line → block index instead of a pixel offset.
+- `selectHermesFunction` clears `hermesDisasm`/`hermesJs` before the native work, so the previous (huge) document is never re-measured while the new one loads; every `HermesBridge` call stays on `nativeDispatcher` (`Dispatchers.IO.limitedParallelism(1)`).
+- `Edit HASM` is a full-screen `Dialog` (Cancel | function name | Apply patch in the top bar, `imePadding()`), not a bottom sheet that the keyboard covered. The string-table filter is a 40 dp `BasicTextField` in the Files-search shape.
+- `chunkCode`/`findMatches`/`lineOf` are `internal` and pinned by `HermesDecompileSnapshotTest` (which also renders the editor and asserts the filter is exactly 40 dp).
+
 ## 2026-12-05 — droidsaw engines removed; `link.rs` is the only DEX reader
 - `droidsaw-dex` and `droidsaw-hermes` are gone from `Cargo.toml`/`Cargo.lock`; `src/dex.rs`, `dexrefs.rs`, `hermes.rs` are deleted with their JNI exports (`dexInfo0`, `dexClasses0`, `dexMethods0`, `dexDecompile0`, `apkStrings0`, `apkXref0`) and the ten MCP tools `dex_*`, `hermes_*`, `apk_strings`, `apk_xref` (38 remain, all listed in `docs/mcp-tools.md`).
 - `link.rs` carries the only DEX reader: header tables, `Dex::string_literals` (re-exported as `link::dex_string_literals`) and `native_methods`. `apk_native_links` still reports all 637 declared native methods of the 30 MB sample.

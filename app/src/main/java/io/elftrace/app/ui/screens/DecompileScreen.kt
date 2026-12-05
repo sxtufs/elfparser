@@ -4,20 +4,22 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.ui.text.TextLayoutResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,6 +50,68 @@ private fun cleanPseudoC(raw: String): String {
         .replace(Regex("""\n{3,}"""), "\n\n")
 }
 
+/**
+ * Lines per lazily composed code block. Large enough that a 10 000-line dump is
+ * a few hundred items, small enough that one block measures instantly, which is
+ * what keeps a 50 KB Hermes function's decompilation off the main thread's
+ * critical path.
+ */
+internal const val CODE_CHUNK_LINES = 120
+
+private val codeTokenRegex = Regex(
+    """(//[^\n]*)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b"""
+)
+
+/** The decompiled document, already split into blocks of [CODE_CHUNK_LINES]. */
+private class DecompiledCode(val text: String, val chunks: List<String>)
+
+/** Split [text] into blocks of at most [size] lines, keeping the line breaks. */
+internal fun chunkCode(text: String, size: Int = CODE_CHUNK_LINES): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val out = ArrayList<String>(text.length / 4096 + 1)
+    var start = 0
+    var line = 0
+    var i = 0
+    while (i < text.length) {
+        if (text[i] == '\n') {
+            line++
+            if (line % size == 0) {
+                out.add(text.substring(start, i + 1))
+                start = i + 1
+            }
+        }
+        i++
+    }
+    if (start < text.length) out.add(text.substring(start))
+    // Each block is drawn as its own Text, so a trailing newline would show up
+    // as an empty extra line between blocks.
+    return out.map { if (it.length > 1 && it.endsWith('\n')) it.dropLast(1) else it }
+}
+
+/** Case-insensitive match offsets for [query], or nothing when it is blank. */
+internal fun findMatches(text: String, query: String): List<Int> {
+    val q = query.trim()
+    if (q.isEmpty() || text.isEmpty()) return emptyList()
+    val out = ArrayList<Int>()
+    var idx = text.indexOf(q, ignoreCase = true)
+    while (idx >= 0) {
+        out.add(idx)
+        idx = text.indexOf(q, idx + q.length, ignoreCase = true)
+    }
+    return out
+}
+
+/** Zero-based line number of [offset] in [text]. */
+internal fun lineOf(text: String, offset: Int): Int {
+    var line = 0
+    var i = 0
+    while (i < offset && i < text.length) {
+        if (text[i] == '\n') line++
+        i++
+    }
+    return line
+}
+
 private fun highlightPseudoC(
     code: String,
     searchQuery: String,
@@ -58,13 +122,9 @@ private fun highlightPseudoC(
     val keywordColor = colors.mnemonic
     val labelColor = colors.primary
 
-    val tokenRegex = Regex(
-        """(//[^\n]*)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b"""
-    )
-
     return buildAnnotatedString {
         append(code)
-        for (m in tokenRegex.findAll(code)) {
+        for (m in codeTokenRegex.findAll(code)) {
             val style = when {
                 m.groups[1] != null -> SpanStyle(color = commentColor)
                 m.groups[2] != null -> SpanStyle(color = stringColor)
@@ -108,50 +168,42 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIdx by remember { mutableStateOf(0) }
-    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val hermesBusy by viewModel.hermesBusy.collectAsState()
 
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
 
-    val displayedText = remember(decompileCode, hermesJs) {
-        // JavaScript passes through as decompiled; cleanPseudoC only fixes the
-        // casts in the native pseudo-C output.
-        val js = hermesJs?.js
-        if (!js.isNullOrBlank()) js else cleanPseudoC(decompileCode)
-    }
-
-    val highlightedCode = remember(displayedText, searchQuery, colors) {
-        highlightPseudoC(displayedText, searchQuery, colors)
-    }
-
-    val matchOffsets = remember(displayedText, searchQuery) {
-        if (searchQuery.isBlank()) emptyList()
-        else {
-            val q = searchQuery.trim()
-            val list = mutableListOf<Int>()
-            var idx = displayedText.indexOf(q, ignoreCase = true)
-            while (idx >= 0) {
-                list.add(idx)
-                idx = displayedText.indexOf(q, idx + q.length, ignoreCase = true)
-            }
-            list
+    // Cleaning pseudo-C, splitting lines and indexing matches all walk the whole
+    // document, so they run off the main thread: a 50 KB Hermes function
+    // decompiles to hundreds of KB and doing this during composition is what
+    // froze the Code tab until the system raised an ANR.
+    val code by produceState(DecompiledCode("", emptyList()), decompileCode, hermesJs) {
+        value = withContext(Dispatchers.Default) {
+            // JavaScript passes through as decompiled; cleanPseudoC only fixes
+            // the casts in the native pseudo-C output.
+            val js = hermesJs?.js
+            val text = if (!js.isNullOrBlank()) js else cleanPseudoC(decompileCode)
+            DecompiledCode(text, chunkCode(text))
         }
+    }
+    val displayedText = code.text
+
+    val matchOffsets by produceState(emptyList<Int>(), displayedText, searchQuery) {
+        value = withContext(Dispatchers.Default) { findMatches(displayedText, searchQuery) }
     }
     val matchCount = matchOffsets.size
 
     fun scrollToMatch(index: Int) {
-        val layout = textLayoutResult ?: return
         if (matchOffsets.isEmpty()) return
         val safeIdx = index.coerceIn(0, matchOffsets.lastIndex)
         currentMatchIdx = safeIdx
-        val charOffset = matchOffsets[safeIdx].coerceIn(0, displayedText.length)
-        val line = layout.getLineForOffset(charOffset)
-        val y = layout.getLineTop(line).toInt()
+        val offset = matchOffsets[safeIdx].coerceIn(0, displayedText.length)
+        val item = lineOf(displayedText, offset) / CODE_CHUNK_LINES
         coroutineScope.launch {
-            scrollState.animateScrollTo((y - 80).coerceAtLeast(0))
+            listState.animateScrollToItem(item.coerceAtLeast(0))
         }
     }
 
@@ -306,27 +358,53 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        val momentumFling = rememberMomentumFlingBehavior()
-
-        // Selectable code view with syntax highlighting.
+        // Lazily composed code: only the blocks on screen are measured, so a
+        // 50 KB function's decompilation no longer lays out hundreds of KB at
+        // once. Each block is highlighted on its own, which is cheap.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.card, RoundedCornerShape(8.dp))
-                .padding(8.dp)
-                .verticalScroll(scrollState, flingBehavior = momentumFling)
         ) {
-            SelectionContainer {
-                Text(
-                    text = highlightedCode,
-                    color = colors.operands,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    onTextLayout = { textLayoutResult = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    softWrap = true
-                )
+            when {
+                code.text.isNotBlank() -> SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp)
+                    ) {
+                        itemsIndexed(code.chunks, key = { index, _ -> index }) { _, chunk ->
+                            Text(
+                                text = remember(chunk, searchQuery, colors) {
+                                    highlightPseudoC(chunk, searchQuery, colors)
+                                },
+                                color = colors.operands,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                softWrap = true
+                            )
+                        }
+                    }
+                }
+
+                hermesBusy -> Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Decompiling the function…",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
     }

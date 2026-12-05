@@ -9,18 +9,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.JNIBridge
+import io.elftrace.app.core.models.HermesDisassembly
+import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
 import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageHermesSummary
+import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
+import io.elftrace.app.ui.screens.HermesCompactFilter
+import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
+import io.elftrace.app.ui.screens.chunkCode
+import io.elftrace.app.ui.screens.findMatches
+import io.elftrace.app.ui.screens.lineOf
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
@@ -150,6 +160,88 @@ class HermesDecompileSnapshotTest {
             ),
             nativeNames,
         )
+    }
+
+    /**
+     * A 50 KB Hermes function decompiles to hundreds of KB, and laying that out
+     * as one Text froze the Code tab until Android raised an ANR. The tab now
+     * draws blocks of [CODE_CHUNK_LINES] lines, so the split has to keep every
+     * line in order and a search hit has to resolve to the block holding it.
+     */
+    @Test
+    fun decompiled_code_is_split_into_lazily_measured_blocks() {
+        val lineCount = 501
+        val lines = (0 until lineCount - 1).map { "loc_$it:" } + "  call needle()"
+        val text = lines.joinToString("\n")
+
+        val chunks = chunkCode(text)
+        assertEquals((lineCount + CODE_CHUNK_LINES - 1) / CODE_CHUNK_LINES, chunks.size)
+        assertEquals(text, chunks.joinToString("\n"))
+        assertEquals(lineCount, chunks.sumOf { it.lines().size })
+
+        val offset = text.indexOf("needle")
+        val line = lineOf(text, offset)
+        assertEquals(lineCount - 1, line)
+        assertEquals(chunks.lastIndex, line / CODE_CHUNK_LINES)
+        assertEquals(listOf(offset), findMatches(text, "NEEDLE"))
+    }
+
+    /**
+     * The string table's filter sits above a fixed-height list, so it has to be
+     * one 40 dp line. The OutlinedTextField it replaced carried a floating
+     * label and was ~64 dp tall, which pushed string rows off screen behind the
+     * keyboard.
+     */
+    @Test
+    fun string_filter_is_one_compact_line() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        HermesCompactFilter(query = "str_", onQueryChange = {})
+                    }
+                }
+            }
+        }
+        val field = compose.onNodeWithContentDescription("Filter strings").assertIsDisplayed()
+        val expectedPx = with(compose.density) { 40.dp.toPx() }
+        assertEquals(expectedPx.toDouble(), field.fetchSemanticsNode().size.height.toDouble(), 1.0)
+        compose.onNodeWithContentDescription("Clear filter").assertIsDisplayed()
+        snapshot("hermes-string-filter")
+    }
+
+    /**
+     * The HASM editor was a bottom sheet, where the keyboard sat over Cancel and
+     * Apply patch. It is a full-screen dialog now: both actions stay in the top
+     * bar and the editor takes the rest of the screen.
+     */
+    @Test
+    fun hasm_editor_is_full_screen_with_its_actions_in_the_top_bar() {
+        compose.setContent {
+            ELFTraceTheme {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "global", size = 50166),
+                    disassembly = HermesDisassembly(
+                        id = 4,
+                        name = "global",
+                        hasm = "LoadConstUInt8 r0, 1\nRet r0"
+                    ),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("global").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithContentDescription("HASM source").assertIsDisplayed()
+
+        val dir = File("build/reports/screenshots").apply { mkdirs() }
+        val bitmap = compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+        File(dir, "hermes-hasm-editor.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 
     private fun snapshot(name: String) {
