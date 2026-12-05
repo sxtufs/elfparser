@@ -400,7 +400,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Decompiling the function…",
+                        text = "Decompiling the function",
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
