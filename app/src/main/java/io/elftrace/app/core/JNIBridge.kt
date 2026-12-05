@@ -122,18 +122,41 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Hermes bytecode sessions. One handle per bundle, separate from the ELF
         // context above; the declarations live here because the JNI exports are
         // named after this class.
-        @JvmStatic internal external fun hbcOpen0(bytes: ByteArray, name: String): Long
-        @JvmStatic internal external fun hbcLastError0(): String
-        @JvmStatic internal external fun hbcSummary0(handle: Long): String
-        @JvmStatic internal external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
-        @JvmStatic internal external fun hbcStrings0(handle: Long, offset: Int, limit: Int, filter: String): String
-        @JvmStatic internal external fun hbcDisasm0(handle: Long, functionId: Int): String
-        @JvmStatic internal external fun hbcDecompile0(handle: Long, functionId: Int): String
-        @JvmStatic internal external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
-        @JvmStatic internal external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
-        @JvmStatic internal external fun hbcHex0(handle: Long, offset: Long, length: Long): String
-        @JvmStatic internal external fun hbcBytes0(handle: Long): ByteArray
-        @JvmStatic internal external fun hbcClose0(handle: Long)
+        //
+        // These must stay `private`, like the ELF natives above, and be reached
+        // through the wrappers below. `internal` makes Kotlin mangle the JVM
+        // name (`hbcOpen0$app`), and JNI then looks for
+        // `Java_..._JNIBridge_hbcOpen0_00024app`, which libelftrace.so does not
+        // export: an UnsatisfiedLinkError on the first bundle opened.
+        @JvmStatic private external fun hbcOpen0(bytes: ByteArray, name: String): Long
+        @JvmStatic private external fun hbcLastError0(): String
+        @JvmStatic private external fun hbcSummary0(handle: Long): String
+        @JvmStatic private external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
+        @JvmStatic private external fun hbcStrings0(handle: Long, offset: Int, limit: Int, filter: String): String
+        @JvmStatic private external fun hbcDisasm0(handle: Long, functionId: Int): String
+        @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int): String
+        @JvmStatic private external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
+        @JvmStatic private external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
+        @JvmStatic private external fun hbcHex0(handle: Long, offset: Long, length: Long): String
+        @JvmStatic private external fun hbcBytes0(handle: Long): ByteArray
+        @JvmStatic private external fun hbcClose0(handle: Long)
+
+        internal fun hbcOpen(bytes: ByteArray, name: String): Long = hbcOpen0(bytes, name)
+        internal fun hbcLastError(): String = hbcLastError0()
+        internal fun hbcSummary(handle: Long): String = hbcSummary0(handle)
+        internal fun hbcFunctions(handle: Long, offset: Int, limit: Int, filter: String): String =
+            hbcFunctions0(handle, offset, limit, filter)
+        internal fun hbcStrings(handle: Long, offset: Int, limit: Int, filter: String): String =
+            hbcStrings0(handle, offset, limit, filter)
+        internal fun hbcDisasm(handle: Long, functionId: Int): String = hbcDisasm0(handle, functionId)
+        internal fun hbcDecompile(handle: Long, functionId: Int): String = hbcDecompile0(handle, functionId)
+        internal fun hbcPatchFunction(handle: Long, functionId: Int, hasm: String): String =
+            hbcPatchFunction0(handle, functionId, hasm)
+        internal fun hbcPatchString(handle: Long, stringId: Int, text: String): String =
+            hbcPatchString0(handle, stringId, text)
+        internal fun hbcHex(handle: Long, offset: Long, length: Long): String = hbcHex0(handle, offset, length)
+        internal fun hbcBytes(handle: Long): ByteArray = hbcBytes0(handle)
+        internal fun hbcClose(handle: Long) = hbcClose0(handle)
     }
 
     fun assemblePatch(address: Long, text: String): PatchResult {

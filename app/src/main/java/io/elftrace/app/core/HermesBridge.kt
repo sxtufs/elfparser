@@ -42,10 +42,10 @@ class HermesBridge private constructor(
          * say what is wrong with the file.
          */
         fun open(bytes: ByteArray, name: String): Result<HermesBridge> {
-            val h = JNIBridge.hbcOpen0(bytes, name)
+            val h = JNIBridge.hbcOpen(bytes, name)
             if (h != 0L) return Result.success(HermesBridge(h, name))
             val reason = try {
-                JNIBridge.hbcLastError0()
+                JNIBridge.hbcLastError()
             } catch (_: Throwable) {
                 ""
             }
@@ -58,55 +58,55 @@ class HermesBridge private constructor(
     }
 
     fun summary(): HermesSummary = parse(
-        JNIBridge.hbcSummary0(handle),
+        JNIBridge.hbcSummary(handle),
         HermesSummary(file = name, error = "Cannot read the bundle header")
     )
 
     fun functions(offset: Int = 0, limit: Int = 5000, filter: String = ""): HermesFunctionPage = parse(
-        JNIBridge.hbcFunctions0(handle, offset, limit, filter),
+        JNIBridge.hbcFunctions(handle, offset, limit, filter),
         HermesFunctionPage(error = "Cannot read the function table")
     )
 
     fun strings(offset: Int = 0, limit: Int = 5000, filter: String = ""): HermesStringPage = parse(
-        JNIBridge.hbcStrings0(handle, offset, limit, filter),
+        JNIBridge.hbcStrings(handle, offset, limit, filter),
         HermesStringPage(error = "Cannot read the string table")
     )
 
     fun disassembly(functionId: Int): HermesDisassembly = parse(
-        JNIBridge.hbcDisasm0(handle, functionId),
+        JNIBridge.hbcDisasm(handle, functionId),
         HermesDisassembly(id = functionId, error = "Cannot disassemble this function")
     )
 
     fun decompile(functionId: Int): HermesJs = parse(
-        JNIBridge.hbcDecompile0(handle, functionId),
+        JNIBridge.hbcDecompile(handle, functionId),
         HermesJs(id = functionId, error = "Cannot decompile this function")
     )
 
     /** Assemble [hasm] and write it into this function's body. */
     fun patchFunction(functionId: Int, hasm: String): HermesPatchReport = parse(
-        JNIBridge.hbcPatchFunction0(handle, functionId, hasm),
+        JNIBridge.hbcPatchFunction(handle, functionId, hasm),
         HermesPatchReport(error = "Patch failed")
     )
 
     /** Replace one string-table entry, in place. */
     fun patchString(stringId: Int, text: String): HermesPatchReport = parse(
-        JNIBridge.hbcPatchString0(handle, stringId, text),
+        JNIBridge.hbcPatchString(handle, stringId, text),
         HermesPatchReport(error = "String patch failed")
     )
 
     /** A hex window into the bundle buffer, at most 4096 bytes. */
     fun hex(offset: Long, length: Long = 4096): HermesHexPage = parse(
-        JNIBridge.hbcHex0(handle, offset, length),
+        JNIBridge.hbcHex(handle, offset, length),
         HermesHexPage(error = "Cannot read the bundle buffer")
     )
 
     /** The current bundle buffer, patches included. */
-    fun export(): ByteArray = JNIBridge.hbcBytes0(handle)
+    fun export(): ByteArray = JNIBridge.hbcBytes(handle)
 
     override fun close() {
         if (isClosed) return
         isClosed = true
-        JNIBridge.hbcClose0(nativeHandle)
+        JNIBridge.hbcClose(nativeHandle)
     }
 
     private inline fun <reified T> parse(json: String, fallback: T): T =

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
 import io.elftrace.app.core.models.PackageHermesPage
@@ -23,6 +24,7 @@ import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +126,30 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("Decompile").performClick()
         compose.onNodeWithText("unsupported bytecode version 121").assertIsDisplayed()
         snapshot("hermes-row-error")
+    }
+
+    /**
+     * JNI looks the bundle entry points up as
+     * `Java_io_elftrace_app_core_JNIBridge_hbcOpen0`, so the declarations have to
+     * keep their plain names. An `internal` modifier makes Kotlin mangle them to
+     * `hbcOpen0$app`, and opening a bundle then dies with UnsatisfiedLinkError
+     * on the device.
+     */
+    @Test
+    fun hbc_native_methods_keep_unmangled_jni_names() {
+        val nativeNames = JNIBridge::class.java.declaredMethods
+            .filter { java.lang.reflect.Modifier.isNative(it.modifiers) }
+            .map { it.name }
+            .filter { it.startsWith("hbc") }
+            .toSet()
+        assertEquals(
+            setOf(
+                "hbcOpen0", "hbcLastError0", "hbcSummary0", "hbcFunctions0",
+                "hbcStrings0", "hbcDisasm0", "hbcDecompile0", "hbcPatchFunction0",
+                "hbcPatchString0", "hbcHex0", "hbcBytes0", "hbcClose0",
+            ),
+            nativeNames,
+        )
     }
 
     private fun snapshot(name: String) {
