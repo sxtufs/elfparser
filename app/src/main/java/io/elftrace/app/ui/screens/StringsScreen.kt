@@ -296,12 +296,19 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
     val rows by viewModel.hermesStrings.collectAsState()
     val total by viewModel.hermesStringTotal.collectAsState()
     val xrefTarget by viewModel.hermesXrefString.collectAsState()
+    val loading by viewModel.hermesStringsLoading.collectAsState()
     var query by remember { mutableStateOf("") }
+    // The debounce below leaves a short window where no request is in flight yet
+    // and the list is still empty; treat that as loading too, so the pane never
+    // flashes "no strings" before the table arrives.
+    var querySettled by remember(query) { mutableStateOf(false) }
+    val showLoading = rows.isEmpty() && (loading || !querySettled)
 
     // The filter runs over the whole table natively; the debounce keeps typing
     // smooth on a bundle with tens of thousands of strings.
     LaunchedEffect(query) {
         delay(180)
+        querySettled = true
         viewModel.loadHermesStrings(query)
     }
 
@@ -316,17 +323,7 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (rows.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (query.isBlank()) {
-                            "This bundle has no strings"
-                        } else {
-                            "No strings match \"$query\""
-                        },
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
+                HermesStringsEmptyState(loading = showLoading, query = query)
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -363,12 +360,14 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
         }
 
         Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringCountLabel(rows.size, total),
-            color = colors.textSecondary,
-            fontSize = 10.5.sp,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
+        if (!showLoading) {
+            Text(
+                text = stringCountLabel(rows.size, total),
+                color = colors.textSecondary,
+                fontSize = 10.5.sp,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
     }
 
     if (xrefTarget != null) {
@@ -377,5 +376,42 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
             onDismiss = { viewModel.clearHermesStringXrefs() },
             onJump = { viewModel.openHermesXref(it) }
         )
+    }
+}
+
+/**
+ * What the bundle's string pane shows while it has no rows: a spinner until the
+ * table has been read, then the real empty (or no-match) message. A large
+ * bundle takes seconds to read, and claiming "no strings" in that window is a lie.
+ */
+@Composable
+internal fun HermesStringsEmptyState(loading: Boolean, query: String) {
+    val colors = LocalELFTraceColors.current
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (loading) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.primary
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Loading strings",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            Text(
+                text = if (query.isBlank()) {
+                    "This bundle has no strings"
+                } else {
+                    "No strings match \"$query\""
+                },
+                color = colors.textSecondary,
+                fontSize = 12.sp
+            )
+        }
     }
 }

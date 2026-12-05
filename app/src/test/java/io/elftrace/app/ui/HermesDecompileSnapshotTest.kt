@@ -7,10 +7,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AbstractComposeView
@@ -49,6 +52,7 @@ import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.screens.HermesCallRow
 import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
+import io.elftrace.app.ui.screens.HermesStringsEmptyState
 import io.elftrace.app.ui.screens.HermesXrefRow
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
@@ -399,9 +403,16 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("Calls").assertIsDisplayed()
         compose.onNode(isDialog()).assertIsDisplayed()
         compose.onNodeWithText("fn #25350 · 1 caller · 1 closure").assertIsDisplayed()
-        compose.onNodeWithText("Callers").assertIsDisplayed()
-        compose.onNodeWithText("Closures / Callees").assertIsDisplayed()
+        // One section at a time behind the same segmented switch the ELF Calls
+        // dialog uses; the counts sit in the labels.
+        compose.onNodeWithText("Callers (1)").assertIsDisplayed()
+        compose.onNodeWithText("Closures (1)").assertIsDisplayed()
         compose.onNodeWithText("global").assertIsDisplayed()
+        compose.onAllNodesWithText("func_25351").assertCountEquals(0)
+
+        compose.onNodeWithText("Closures (1)").performClick()
+        compose.onNodeWithText("func_25351").assertIsDisplayed()
+        compose.onAllNodesWithText("global").assertCountEquals(0)
         compose.onNodeWithText("func_25351").performClick()
         assertEquals(25351, jumped?.functionId)
 
@@ -430,6 +441,30 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("No function creates a closure here, and this body creates none.")
             .assertIsDisplayed()
         compose.onAllNodesWithText("Callers").assertCountEquals(0)
+    }
+
+    /**
+     * Reading the string table of a large bundle takes seconds: the pane has to
+     * say it is loading, not claim the bundle has no strings and "0 strings".
+     */
+    @Test
+    fun strings_pane_says_loading_before_claiming_the_bundle_is_empty() {
+        val loading = mutableStateOf(true)
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Box(Modifier.fillMaxSize()) {
+                        HermesStringsEmptyState(loading = loading.value, query = "")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Loading strings").assertIsDisplayed()
+        compose.onAllNodesWithText("This bundle has no strings").assertCountEquals(0)
+
+        loading.value = false
+        compose.onNodeWithText("This bundle has no strings").assertIsDisplayed()
+        compose.onAllNodesWithText("Loading strings").assertCountEquals(0)
     }
 
     /**

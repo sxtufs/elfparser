@@ -685,53 +685,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         )
                         Spacer(Modifier.height(8.dp))
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.card, RoundedCornerShape(8.dp))
-                                .padding(2.dp)
-                        ) {
-                            val callersCount = callHierarchy.callers.size
-                            val calleesCount = callHierarchy.callees.size
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(
-                                        if (selectedTab == 0) colors.primary else Color.Transparent,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable { selectedTab = 0 }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Callers ($callersCount)",
-                                    color = if (selectedTab == 0) Color.White else colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(
-                                        if (selectedTab == 1) colors.primary else Color.Transparent,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable { selectedTab = 1 }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Callees ($calleesCount)",
-                                    color = if (selectedTab == 1) Color.White else colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                        SegmentedTabs(
+                            labels = listOf(
+                                "Callers (${callHierarchy.callers.size})",
+                                "Callees (${callHierarchy.callees.size})"
+                            ),
+                            selected = selectedTab,
+                            onSelect = { selectedTab = it }
+                        )
 
                         Spacer(Modifier.height(10.dp))
 
@@ -746,21 +707,45 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                     flingBehavior = momentumFling,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     items(callHierarchy.callers) { ref ->
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = colors.card),
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                            modifier = Modifier.fillMaxWidth().clickable {
+                                        val name = ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)
+                                        FlatRow(
+                                            onClick = {
                                                 viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
                                                 showHierarchyDialog = false
-                                            }
+                                            },
+                                            onClickLabel = "Open $name"
                                         ) {
-                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                                Text(ref.caller_func ?: "sub_" + "%06X".format(ref.from_address), color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                Text("0x${"%08X".format(ref.from_address)}: ${ref.instruction}", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        name,
+                                                        color = colors.primary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Spacer(Modifier.width(10.dp))
+                                                    Text(
+                                                        "0x${"%08X".format(ref.from_address)}",
+                                                        color = colors.address,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                                Text(
+                                                    ref.instruction,
+                                                    color = colors.textSecondary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
@@ -775,36 +760,56 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                     flingBehavior = momentumFling,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     items(callHierarchy.callees) { callee ->
-                                        Card(
-                                            colors = CardDefaults.cardColors(containerColor = colors.card),
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                            modifier = Modifier.fillMaxWidth().clickable {
-                                                if (callee.target_address != 0L) {
+                                        val jni = callee.target_name.startsWith("JNI:")
+                                        val reachable = callee.target_address != 0L
+                                        FlatRow(
+                                            onClick = if (reachable) {
+                                                {
                                                     viewModel.selectFunction(callee.target_address, callee.target_name)
                                                     showHierarchyDialog = false
                                                 }
-                                            }
+                                            } else {
+                                                null
+                                            },
+                                            onClickLabel = if (reachable) "Open ${callee.target_name}" else null
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(callee.target_name, color = if (callee.target_name.startsWith("JNI:")) colors.annotation else colors.primary, fontSize = 11.sp, fontWeight = if (callee.target_name.startsWith("JNI:")) FontWeight.Normal else FontWeight.Bold)
-                                                    if (callee.target_address != 0L) {
-                                                        Text("0x${"%08X".format(callee.target_address)}  (${callee.instruction})", color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                                                    } else {
-                                                        Text(callee.instruction, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        callee.target_name,
+                                                        color = if (jni) colors.annotation else colors.primary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = if (jni) FontWeight.Normal else FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    if (callee.call_count > 1) {
+                                                        Spacer(Modifier.width(10.dp))
+                                                        Text(
+                                                            "${callee.call_count}x",
+                                                            color = colors.address,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
                                                     }
                                                 }
-                                                if (callee.call_count > 1) {
-                                                    Text("${callee.call_count}x", color = colors.address, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                }
+                                                Text(
+                                                    if (reachable) {
+                                                        "0x${"%08X".format(callee.target_address)}  ${callee.instruction}"
+                                                    } else {
+                                                        callee.instruction
+                                                    },
+                                                    color = colors.textSecondary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }

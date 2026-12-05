@@ -17,7 +17,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -1190,22 +1189,50 @@ internal fun HermesFunctionCallsDialog(
                     )
                 }
 
-                if (!scanning && target.error == null) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                        flingBehavior = rememberMomentumFlingBehavior(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        callSection(
-                            label = "Callers",
-                            refs = target.callers,
-                            onJump = onJump
-                        )
-                        callSection(
-                            label = "Closures / Callees",
-                            refs = target.closures,
-                            onJump = onJump
-                        )
+                if (!scanning && target.error == null && !empty) {
+                    var selectedTab by remember(target.id) {
+                        mutableStateOf(if (target.callers.isNotEmpty()) 0 else 1)
+                    }
+                    SegmentedTabs(
+                        labels = listOf(
+                            "Callers (${target.callers.size})",
+                            "Closures (${target.closures.size})"
+                        ),
+                        selected = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
+                    Spacer(Modifier.height(6.dp))
+
+                    val refs = if (selectedTab == 0) target.callers else target.closures
+                    if (refs.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (selectedTab == 0) {
+                                    "No function creates a closure here."
+                                } else {
+                                    "This body creates no closures."
+                                },
+                                color = colors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                            flingBehavior = rememberMomentumFlingBehavior(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(
+                                items = refs,
+                                key = { "${it.functionId}:${it.offset}" },
+                                contentType = { "hbc-calls-row" }
+                            ) { ref ->
+                                HermesCallRow(ref = ref, onClick = { onJump(ref) })
+                            }
+                        }
                     }
                 }
 
@@ -1214,42 +1241,6 @@ internal fun HermesFunctionCallsDialog(
                 }
             }
         }
-    }
-}
-
-/** One titled block of Calls rows, skipped when it has nothing to show. */
-private fun LazyListScope.callSection(
-    label: String,
-    refs: List<HermesFunctionRef>,
-    onJump: (HermesFunctionRef) -> Unit
-) {
-    if (refs.isEmpty()) return
-    item(key = "section:$label", contentType = "hbc-calls-section") {
-        CallsSectionHeader(label = label, count = refs.size)
-    }
-    items(
-        items = refs,
-        key = { "$label:${it.functionId}:${it.offset}" },
-        contentType = { "hbc-calls-row" }
-    ) { ref ->
-        HermesCallRow(ref = ref, onClick = { onJump(ref) })
-    }
-}
-
-@Composable
-private fun CallsSectionHeader(label: String, count: Int) {
-    val colors = LocalELFTraceColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Eyebrow(label, modifier = Modifier.weight(1f))
-        Text(
-            "$count",
-            color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp
-        )
     }
 }
 
