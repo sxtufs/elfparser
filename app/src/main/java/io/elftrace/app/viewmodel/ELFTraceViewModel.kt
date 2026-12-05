@@ -546,7 +546,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun selectHermesFunction(id: Int, name: String? = null, offset: Long? = null) {
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge ?: return@launch
-            val fn = _hermesFunctions.value.firstOrNull { it.id == id }
+            var fn = resolveHermesFunction(id, name, _hermesFunctions.value) { needle ->
+                hermesFunctionNamed(b, needle, id)
+            }
             _hermesSelected.value = fn
             val fallbackName = name?.ifBlank { null } ?: "fn_$id"
             _selectedSymbolName.value = fn?.name?.ifBlank { fallbackName } ?: fallbackName
@@ -569,8 +571,35 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _hermesDisasm.value = dis
+            // A function past the page the Files list holds has no record in
+            // `_hermesFunctions`, and a blank xref name leaves the lookup above
+            // empty; the disassembly still names it, so the Code header, `Edit
+            // HASM` and the Hex tab get an identity instead of claiming that no
+            // function is selected.
+            if (fn == null) {
+                fn = hermesFunctionFromDisassembly(dis)
+                _hermesSelected.value = fn
+                _selectedSymbolName.value = fn.name.ifBlank { "fn_$id" }
+                _currentAddress.value = fn.offset
+            }
             _hermesJs.value = b.decompile(id)
             _hermesBusy.value = false
+        }
+    }
+
+    /**
+     * The native list filtered by [name], walked page by page until the record
+     * with [id] turns up: a duplicated function name can push the wanted entry
+     * past the first page, and the native side caps any single page at 5,000.
+     */
+    private fun hermesFunctionNamed(b: HermesBridge, name: String, id: Int): HermesFunction? {
+        var start = 0
+        while (true) {
+            val page = b.functions(offset = start, limit = HERMES_FUNCTION_PAGE, filter = name)
+            if (page.error != null) return null
+            page.items.firstOrNull { it.id == id }?.let { return it }
+            start += HERMES_FUNCTION_PAGE
+            if (page.items.isEmpty() || start >= page.total) return null
         }
     }
 
@@ -1245,3 +1274,37 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+/**
+ * The function record for [id]: the loaded Files page when it is there,
+ * otherwise the native lookup by [name]. A string xref can name any of the
+ * bundle's tens of thousands of functions while [page] holds only the first
+ * [ELFTraceViewModel.HERMES_FUNCTION_PAGE], so a page-only lookup leaves
+ * `func_25350` — and every other function past the cut — without a record,
+ * which is what blanked the Code header and the Hex tab on the jump.
+ *
+ * [lookup] is the native name search; it returns null when no record matches.
+ */
+internal fun resolveHermesFunction(
+    id: Int,
+    name: String?,
+    page: List<HermesFunction>,
+    lookup: (String) -> HermesFunction?
+): HermesFunction? {
+    page.firstOrNull { it.id == id }?.let { return it }
+    val needle = name?.trim().orEmpty()
+    if (needle.isEmpty()) return null
+    return lookup(needle)?.takeIf { it.id == id }
+}
+
+/**
+ * Identity and body extent of a function whose list record is not loaded. The
+ * row offsets are relative to the body, so the last row closes the extent; the
+ * Hex tab reads up to that many bytes.
+ */
+internal fun hermesFunctionFromDisassembly(dis: HermesDisassembly): HermesFunction = HermesFunction(
+    id = dis.id,
+    name = dis.name,
+    offset = dis.baseOffset,
+    size = dis.rows.lastOrNull()?.let { it.offset + it.size } ?: 0L
+)
