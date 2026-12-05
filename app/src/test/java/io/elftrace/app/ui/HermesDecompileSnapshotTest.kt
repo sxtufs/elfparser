@@ -32,6 +32,8 @@ import androidx.core.view.WindowCompat
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
+import io.elftrace.app.core.models.HermesFunctionCalls
+import io.elftrace.app.core.models.HermesFunctionRef
 import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
@@ -45,6 +47,8 @@ import io.elftrace.app.ui.screens.HermesCompactValueField
 import io.elftrace.app.ui.screens.HermesInstructionEditor
 import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
+import io.elftrace.app.ui.screens.HermesCallRow
+import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesXrefRow
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
@@ -186,7 +190,8 @@ class HermesDecompileSnapshotTest {
         assertEquals(
             setOf(
                 "hbcOpen0", "hbcLastError0", "hbcSummary0", "hbcFunctions0",
-                "hbcStrings0", "hbcStringXrefs0", "hbcDisasm0", "hbcDecompile0",
+                "hbcStrings0", "hbcStringXrefs0", "hbcFunctionCalls0", "hbcDisasm0",
+                "hbcDecompile0",
                 "hbcPatchFunction0", "hbcPatchString0", "hbcHex0", "hbcBytes0", "hbcClose0",
             ),
             nativeNames,
@@ -334,6 +339,97 @@ class HermesDecompileSnapshotTest {
         compose.onAllNodesWithText("·", substring = true).assertCountEquals(0)
         compose.onNodeWithText("renderList").performClick()
         assertSame(ref, jumped)
+    }
+
+    /**
+     * A Calls row follows the cross-reference shape: name and instruction offset
+     * on the first line, the creating opcode and its function id on the second,
+     * with no "·" to glue them into one run-on string.
+     */
+    @Test
+    fun call_row_shows_the_opcode_and_jumps_to_that_function() {
+        var jumped: HermesFunctionRef? = null
+        val ref = HermesFunctionRef(
+            functionId = 25350,
+            name = "func_25350",
+            offset = 0x35,
+            functionOffset = 0x62C00,
+            opcode = "CreateAsyncClosure"
+        )
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        HermesCallRow(ref = ref, onClick = { jumped = ref })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("func_25350").assertIsDisplayed()
+        compose.onNodeWithText("0x00000035").assertIsDisplayed()
+        compose.onNodeWithText("CreateAsyncClosure  fn #25350").assertIsDisplayed()
+        compose.onAllNodesWithText("·", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("func_25350").performClick()
+        assertSame(ref, jumped)
+    }
+
+    /** Both halves of the sheet in one rounded dialog, from a decoded record. */
+    @Test
+    fun calls_dialog_lists_callers_and_closures() {
+        var jumped: HermesFunctionRef? = null
+        val calls = HermesFunctionCalls(
+            id = 25350,
+            name = "func_25350",
+            callers = listOf(
+                HermesFunctionRef(functionId = 12, name = "global", offset = 35, functionOffset = 1024, opcode = "CreateClosure")
+            ),
+            closures = listOf(
+                HermesFunctionRef(functionId = 25351, name = "func_25351", offset = 64, functionOffset = 393216, opcode = "CreateAsyncClosure")
+            )
+        )
+        compose.setContent {
+            ELFTraceTheme {
+                HermesFunctionCallsDialog(
+                    calls = calls,
+                    onDismiss = {},
+                    onJump = { jumped = it }
+                )
+            }
+        }
+        compose.onNodeWithText("Calls").assertIsDisplayed()
+        compose.onNode(isDialog()).assertIsDisplayed()
+        compose.onNodeWithText("fn #25350 · 1 caller · 1 closure").assertIsDisplayed()
+        compose.onNodeWithText("Callers").assertIsDisplayed()
+        compose.onNodeWithText("Closures / Callees").assertIsDisplayed()
+        compose.onNodeWithText("global").assertIsDisplayed()
+        compose.onNodeWithText("func_25351").performClick()
+        assertEquals(25351, jumped?.functionId)
+
+        // PNG for eyeballing, as BinaryLayoutRowsTest does:
+        // app/build/reports/screenshots/hermes-calls-dialog.png
+        val dir = File("build/reports/screenshots").apply { mkdirs() }
+        File(dir, "hermes-calls-dialog.png").outputStream().use {
+            compose.onRoot().captureToImage().asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    /** A function with no closure edges says so instead of showing an empty sheet. */
+    @Test
+    fun calls_dialog_reports_a_function_with_no_edges() {
+        compose.setContent {
+            ELFTraceTheme {
+                HermesFunctionCallsDialog(
+                    calls = HermesFunctionCalls(id = 9000, name = "func_9000"),
+                    onDismiss = {},
+                    onJump = {}
+                )
+            }
+        }
+        compose.onNodeWithText("fn #9000 · 0 callers · 0 closures").assertIsDisplayed()
+        compose.onNodeWithText("No function creates a closure here, and this body creates none.")
+            .assertIsDisplayed()
+        compose.onAllNodesWithText("Callers").assertCountEquals(0)
     }
 
     /**

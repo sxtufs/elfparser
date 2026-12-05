@@ -2,6 +2,7 @@ package io.elftrace.app.core
 
 import com.google.gson.Gson
 import io.elftrace.app.core.models.HermesDisassembly
+import io.elftrace.app.core.models.HermesFunctionCalls
 import io.elftrace.app.core.models.HermesFunctionPage
 import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesJs
@@ -82,6 +83,15 @@ class HermesBridge private constructor(
     } catch (_: Exception) {
         emptyList()
     }
+
+    /**
+     * Functions that create [functionId] as a closure and the closures it
+     * creates. A native failure comes back as [HermesFunctionCalls.error].
+     */
+    fun functionCalls(functionId: Int): HermesFunctionCalls = parse(
+        JNIBridge.hbcFunctionCalls(handle, functionId),
+        HermesFunctionCalls(id = functionId, error = "Cannot read this function's calls")
+    )
 
     fun disassembly(functionId: Int): HermesDisassembly = parse(
         JNIBridge.hbcDisasm(handle, functionId),

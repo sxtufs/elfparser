@@ -1597,6 +1597,21 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcStringXrefs0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcFunctionCalls0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    function_id: jint,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"panic on function calls"}"#, |env| {
+        hbc_read(env, handle, |bundle| {
+            let calls = bundle.function_calls(function_id.max(0) as u32)?;
+            Ok(serde_json::to_value(calls).unwrap_or(serde_json::Value::Null))
+        })
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDisasm0(
     mut env: JNIEnv,
     _class: JClass,
