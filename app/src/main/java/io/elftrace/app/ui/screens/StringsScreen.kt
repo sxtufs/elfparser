@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.StringItem
@@ -209,7 +210,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             }
             AlertDialog(onDismissRequest = { selectedString = null }) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
@@ -225,23 +226,45 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                             LazyColumn(
                                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                                 flingBehavior = rememberMomentumFlingBehavior(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 items(xrefsList) { ref ->
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = colors.card),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier.fillMaxWidth().clickable {
+                                    FlatRow(
+                                        onClick = {
                                             viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
                                             viewModel.codeSubTab.value = 0
                                             viewModel.navigateTo(Screen.Code)
                                             selectedString = null
-                                        }
+                                        },
+                                        onClickLabel = "Open ${ref.caller_func ?: "caller"}"
                                     ) {
-                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                            Text("In: ${ref.caller_func ?: "unknown"}", color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            Text("0x${"%08X".format(ref.from_address)}: ${ref.instruction}", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "In: ${ref.caller_func ?: "unknown"}",
+                                                    color = colors.primary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    "0x${"%08X".format(ref.from_address)}",
+                                                    color = colors.address,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+                                            Text(
+                                                ref.instruction,
+                                                color = colors.textPrimary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }

@@ -14,7 +14,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -23,23 +26,34 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
+import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
 import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
+import io.elftrace.app.ui.screens.HASM_MAX_BYTES
+import io.elftrace.app.ui.screens.HASM_MAX_LINES
 import io.elftrace.app.ui.screens.HermesCompactFilter
 import io.elftrace.app.ui.screens.HermesCompactValueField
+import io.elftrace.app.ui.screens.HermesInstructionEditor
 import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
+import io.elftrace.app.ui.screens.HermesXrefRow
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.findMatches
+import io.elftrace.app.ui.screens.hasmBytes
+import io.elftrace.app.ui.screens.hasmEditorView
+import io.elftrace.app.ui.screens.hasmLines
+import io.elftrace.app.ui.screens.hasmTooLarge
 import io.elftrace.app.ui.screens.lineOf
+import io.elftrace.app.ui.screens.spliceHasmLine
 import io.elftrace.app.ui.screens.dialogWindow
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
@@ -289,6 +303,39 @@ class HermesDecompileSnapshotTest {
     }
 
     /**
+     * A cross-reference is a flat row: name with the offset right-aligned on the
+     * first line, the opcode on the second. The old row was a bordered card that
+     * glued the opcode and offset together with a "·", so they read as one run-on
+     * string and the borders competed with the list.
+     */
+    @Test
+    fun xref_row_splits_opcode_and_offset_without_a_dot() {
+        var jumped: HermesStringXref? = null
+        val ref = HermesStringXref(
+            functionId = 42,
+            name = "renderList",
+            offset = 0x23,
+            functionOffset = 0x10,
+            opcode = "PutByIdLoose"
+        )
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        HermesXrefRow(ref = ref, onClick = { jumped = ref })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("renderList").assertIsDisplayed()
+        compose.onNodeWithText("PutByIdLoose").assertIsDisplayed()
+        compose.onNodeWithText("0x00000023").assertIsDisplayed()
+        compose.onAllNodesWithText("·", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("renderList").performClick()
+        assertSame(ref, jumped)
+    }
+
+    /**
      * The header keeps a single primary action: Cancel is muted, and the old
      * always-on helper sentence is gone so the editor starts right under the bar.
      */
@@ -341,14 +388,16 @@ class HermesDecompileSnapshotTest {
     }
 
     /**
-     * `global` is a 50 KB function, ~10k HASM lines. The Compose text field laid
-     * every line out through the Compose text stack and the editor ANRed on
-     * open; the editor is a platform EditText now, one android.text.Layout that
-     * scrolls inside itself.
+     * `global` is a 50 KB function, ~10k HASM lines. Mounting it as one document
+     * ANRed the tab, so above the limit the editor is not created at all: the
+     * dialog says why and points at the per-instruction editor, and Apply patch
+     * stays disabled because there is nothing to apply.
      */
     @Test
-    fun hasm_editor_opens_a_50k_function_in_one_edit_text() {
+    fun hasm_editor_refuses_a_50k_function_instead_of_mounting_it() {
         val hasm = (0 until 12_000).joinToString("\n") { "LoadConstUInt8 r${it % 8}, $it" }
+        assertTrue("fixture is over the line limit", hasmLines(hasm) > HASM_MAX_LINES)
+        assertTrue("fixture is over the byte limit", hasmBytes(hasm) > HASM_MAX_BYTES)
         compose.setContent {
             ELFTraceTheme(darkTheme = false) {
                 HermesPatchEditor(
@@ -360,7 +409,55 @@ class HermesDecompileSnapshotTest {
                 )
             }
         }
-        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("HASM TOO LARGE").assertIsDisplayed()
+        compose.onNodeWithText("Apply patch").assertIsNotEnabled()
+        assertNull("no editor is mounted for a document this size", findView(dialogDecorView(), EditText::class.java))
+    }
+
+    /**
+     * The editor wraps instead of scrolling sideways: one instruction stays
+     * readable at a phone width, and every row keeps its offset in view.
+     */
+    @Test
+    fun hasm_editor_soft_wraps_a_long_line() {
+        val field = hasmEditorView(
+            context = RuntimeEnvironment.getApplication(),
+            textColor = android.graphics.Color.BLACK,
+            paddingPx = 0,
+            initial = "LoadConstUInt8 " + "x".repeat(400),
+            onTextChanged = {}
+        )
+        field.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.AT_MOST)
+        )
+        field.layout(0, 0, field.measuredWidth, field.measuredHeight)
+
+        assertTrue("a long line wraps onto more than one row", field.lineCount > 1)
+        assertTrue(
+            "the first row ends before the end of the text",
+            field.layout.getLineEnd(0) < field.text.length
+        )
+    }
+
+    /** A document under the limit still opens, unchanged and editable. */
+    @Test
+    fun hasm_editor_opens_a_small_function() {
+        val hasm = (0 until 40).joinToString("\n") {
+            "%08x LoadConstUInt8 r${it % 8}, $it".format(it * 5)
+        }
+        compose.setContent {
+            ELFTraceTheme(darkTheme = false) {
+                HermesPatchEditor(
+                    function = HermesFunction(id = 4, name = "renderList", size = 600),
+                    disassembly = HermesDisassembly(id = 4, name = "renderList", hasm = hasm),
+                    busy = false,
+                    onApply = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Apply patch").assertIsDisplayed().assertIsEnabled()
 
         val editor = requireNotNull(findView(dialogDecorView(), EditText::class.java)) { "HASM editor" }
         assertEquals(hasm.length, editor.text.length)
@@ -368,6 +465,74 @@ class HermesDecompileSnapshotTest {
         assertFalse(editor.isSingleLine)
         assertTrue(editor.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
         assertTrue(editor.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+    }
+
+    /**
+     * Tapping a Disasm row edits that one instruction: the change is spliced
+     * into the function's HASM by offset and handed to the native assembler, so
+     * a 10k-line function never has to be laid out to patch one line.
+     */
+    @Test
+    fun instruction_editor_splices_one_line_by_offset() {
+        val hasm = listOf(
+            "00000000 LoadConstUInt8 r0, 1",
+            "00000005 LoadConstUInt8 r1, 2",
+            "0000000a Ret r0"
+        ).joinToString("\n")
+        var applied: String? = null
+        compose.setContent {
+            ELFTraceTheme(darkTheme = false) {
+                HermesInstructionEditor(
+                    function = HermesFunction(id = 4, name = "renderList", size = 60),
+                    disassembly = HermesDisassembly(id = 4, name = "renderList", hasm = hasm),
+                    row = io.elftrace.app.core.models.HermesRow(
+                        offset = 5,
+                        size = 5,
+                        mnemonic = "LoadConstUInt8",
+                        operands = "r1, 2"
+                    ),
+                    busy = false,
+                    onApply = { patched, _ -> applied = patched },
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("0x00000005 · renderList").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Instruction line").performTextReplacement("00000005 LoadConstUInt8 r1, 9")
+        compose.onNodeWithText("Apply patch").performClick()
+
+        assertEquals(
+            "00000000 LoadConstUInt8 r0, 1\n" +
+                "00000005 LoadConstUInt8 r1, 9\n" +
+                "0000000a Ret r0",
+            applied
+        )
+    }
+
+    /** Splice keeps every other line, and refuses an offset that is not there. */
+    @Test
+    fun splice_replaces_only_the_line_at_the_offset() {
+        val hasm = "; header comment\n" +
+            "00000000 LoadConstUInt8 r0, 1\n" +
+            "\n" +
+            "00000005 Ret r0"
+        assertEquals(
+            "; header comment\n00000000 LoadConstUInt8 r0, 7\n\n00000005 Ret r0",
+            spliceHasmLine(hasm, 0L, "00000000 LoadConstUInt8 r0, 7")
+        )
+        assertNull(spliceHasmLine(hasm, 0x20L, "00000020 Ret r0"))
+        assertNull(spliceHasmLine(hasm, 0L, "   "))
+    }
+
+    /** The guard is on both numbers, and inside them the document still opens. */
+    @Test
+    fun hasm_guard_counts_bytes_and_lines() {
+        assertFalse(hasmTooLarge("00000000 Ret r0\n"))
+        assertTrue(hasmTooLarge("x".repeat(HASM_MAX_BYTES + 1)))
+        assertTrue(hasmTooLarge((0..HASM_MAX_LINES).joinToString("\n") { "00000000 Ret r0" }))
+        assertEquals(HASM_MAX_LINES, hasmLines((0 until HASM_MAX_LINES).joinToString("\n") { "l" }))
+        assertEquals(3, hasmLines("a\nb\nc\n"))
     }
 
     /**
