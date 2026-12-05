@@ -233,7 +233,7 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = "0x${"%08X".format(base + row.offset)}",
@@ -253,13 +253,13 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
             modifier = Modifier.width(152.dp)
         )
         Spacer(Modifier.width(8.dp))
+        // No line cap: a long operand or string literal wraps instead of being
+        // cut off, like the ELF Disasm rows.
         Text(
             text = row.operands,
             color = colors.operands,
             fontFamily = FontFamily.Monospace,
             fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
     }
@@ -988,7 +988,7 @@ internal fun HermesStringXrefDialog(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Scanning function bytecode…",
+                            "Scanning function bytecode",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )

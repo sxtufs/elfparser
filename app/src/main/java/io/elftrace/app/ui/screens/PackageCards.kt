@@ -179,7 +179,7 @@ internal fun HermesFunctions(
         ) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
             Spacer(Modifier.width(8.dp))
-            Text("Decompiling…", fontSize = 11.sp, color = colors.textSecondary)
+            Text("Decompiling", fontSize = 11.sp, color = colors.textSecondary)
         }
 
         error != null -> Text(error, fontSize = 11.sp, color = colors.annotation, modifier = Modifier.padding(top = 8.dp))
@@ -222,7 +222,7 @@ internal fun HermesFunctions(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Decompiling more…", fontSize = 11.sp, color = colors.textSecondary)
+                    Text("Decompiling more", fontSize = 11.sp, color = colors.textSecondary)
                 }
 
                 page.nextOffset != null -> TextButton(

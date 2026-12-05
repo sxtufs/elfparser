@@ -181,7 +181,7 @@ fun EmulationPanel(
                     Spacer(Modifier.width(8.dp))
                 }
                 EmuActionButton(
-                    label = if (running) "Running…" else "Run",
+                    label = if (running) "Running" else "Run",
                     colors = colors,
                     running = running,
                     enabled = !running,
@@ -281,7 +281,7 @@ fun EmulationPanel(
                     Spacer(Modifier.width(8.dp))
                 }
                 EmuActionButton(
-                    label = if (running) "Running…" else "Run again",
+                    label = if (running) "Running" else "Run again",
                     colors = colors,
                     running = running,
                     enabled = !running,
