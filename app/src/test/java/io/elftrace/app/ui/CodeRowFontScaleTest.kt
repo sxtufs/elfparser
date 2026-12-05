@@ -27,7 +27,10 @@ import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
 import io.elftrace.app.ui.screens.HermesHexRowView
-import io.elftrace.app.ui.screens.hexLines
+import io.elftrace.app.ui.screens.HEX_ADDRESS_WEIGHT
+import io.elftrace.app.ui.screens.HEX_ASCII_WEIGHT
+import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
+import io.elftrace.app.ui.screens.HEX_BYTES_WEIGHT
 import io.elftrace.app.ui.screens.hexRows
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
@@ -133,32 +136,42 @@ class CodeRowFontScaleTest {
     }
 
     /**
-     * The Hermes hex row at the capped 1.15x font scale must fit a 360 dp phone
-     * minus the 12 dp page padding on each side. A sixteen-byte row did not: the
-     * last bytes and the ASCII gutter ran past the edge, which is why the row is
-     * eight bytes wide. Real glyph metrics, not Robolectric's 1 px legacy canvas.
+     * At the capped 1.15x font scale each hex cell fits its own column of a
+     * 360 dp phone: 336 dp of row after the card and row padding, split by
+     * `HexRowLayout`'s shares. A sixteen-byte row did not fit.
      */
     @Test
     fun hermes_hex_row_fits_a_phone_at_the_capped_font_scale() {
-        var eightByteWidth by mutableFloatStateOf(0f)
-        var sixteenByteWidth by mutableFloatStateOf(0f)
+        val rowWidth = 336f
+        val offsetShare = rowWidth * HEX_ADDRESS_WEIGHT
+        val hexShare = rowWidth * HEX_BYTES_WEIGHT
+        val asciiShare = rowWidth * HEX_ASCII_WEIGHT
+        var offsetWidth by mutableFloatStateOf(0f)
+        var hexWidth by mutableFloatStateOf(0f)
+        var asciiWidth by mutableFloatStateOf(0f)
+        var sixteenWidth by mutableFloatStateOf(0f)
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
                 val measurer = rememberTextMeasurer()
                 val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                val eight = hexLines(HermesHexPage(offset = 0, hex = "a5".repeat(32))).first()
-                // The row shape this test replaced: 16 bytes, 47-wide hex column.
-                val sixteen = "%08X  %-47s  %s".format(0L, "a5 ".repeat(16).trimEnd(), ".".repeat(16))
-                eightByteWidth = with(density) { measurer.measure(eight, style, softWrap = false).size.width.toDp().value }
-                sixteenByteWidth = with(density) { measurer.measure(sixteen, style, softWrap = false).size.width.toDp().value }
+                val row = hexRows(HermesHexPage(offset = 0, hex = "a5".repeat(32))).first()
+                fun measure(text: String) = with(density) {
+                    measurer.measure(text, style, softWrap = false).size.width.toDp().value
+                }
+                offsetWidth = measure("%08X".format(row.address))
+                hexWidth = measure(row.hex)
+                asciiWidth = measure("|${row.ascii.padEnd(HEX_BYTES_PER_ROW)}|")
+                // The row shape this test replaced: 16 bytes in the same column.
+                sixteenWidth = measure("a5 ".repeat(16).trimEnd())
             }
         }
         compose.waitForIdle()
 
-        val available = 360f - 24f
-        assertTrue("eight-byte row is ${eightByteWidth}dp, available ${available}dp", eightByteWidth <= available)
-        assertTrue("the old sixteen-byte row was ${sixteenByteWidth}dp", sixteenByteWidth > available)
+        assertTrue("offset cell is ${offsetWidth}dp, column ${offsetShare}dp", offsetWidth <= offsetShare)
+        assertTrue("hex cell is ${hexWidth}dp, column ${hexShare}dp", hexWidth <= hexShare)
+        assertTrue("ASCII cell is ${asciiWidth}dp, column ${asciiShare}dp", asciiWidth <= asciiShare)
+        assertTrue("the old sixteen-byte cell was ${sixteenWidth}dp", sixteenWidth > hexShare)
     }
 
     /**
@@ -188,10 +201,11 @@ class CodeRowFontScaleTest {
         compose.waitForIdle()
 
         val rowWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val pad = 6f * pxPerDp
+        // 6 dp page padding plus the row's own 2 dp.
+        val pad = 8f * pxPerDp
         val offset = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot
-        val bytes = compose.onNodeWithText("41 41 41 41 41 41 41 41").fetchSemanticsNode().boundsInRoot
-        val ascii = compose.onNodeWithText("AAAAAAAA").fetchSemanticsNode().boundsInRoot
+        val bytes = compose.onNodeWithText("41 41 41 41  41 41 41 41").fetchSemanticsNode().boundsInRoot
+        val ascii = compose.onNodeWithText("|AAAAAAAA|").fetchSemanticsNode().boundsInRoot
 
         assertEquals("the offset sits at the left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
         assertEquals("the ASCII gutter ends at the right edge", (rowWidth - pad).toDouble(), ascii.right.toDouble(), 1.0)

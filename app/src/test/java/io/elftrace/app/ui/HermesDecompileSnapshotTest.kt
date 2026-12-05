@@ -465,9 +465,10 @@ class HermesDecompileSnapshotTest {
         val lines = hexLines(page)
 
         assertEquals(3, lines.size)
-        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1000, "00 01 02 03 04 05 06 07"), lines[0])
-        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1008, "08 09 0a 0b 0c 0d 0e 0f"), lines[1])
-        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ABCD".format(0x1010, "41 42 43 44"), lines[2])
+        // Uppercase, four bytes a group, ASCII in pipes: the ELF hex tab's format.
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  |........|".format(0x1000, "00 01 02 03  04 05 06 07"), lines[0])
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  |........|".format(0x1008, "08 09 0A 0B  0C 0D 0E 0F"), lines[1])
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  |ABCD    |".format(0x1010, "41 42 43 44"), lines[2])
         assertTrue(lines.all { it.substring(10, 10 + HEX_COLUMN_WIDTH).isNotBlank() })
     }
 
