@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -149,112 +150,114 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 .background(colors.card, RoundedCornerShape(8.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            SelectionContainer {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    flingBehavior = momentumFling,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Column header, aligned with the row layout below.
-                    item(key = "hex_header") {
-                        HexRowLayout(
-                            modifier = Modifier.padding(bottom = 4.dp),
-                            addressContent = {
-                                Text(
-                                    text = "OFFSET",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            hexContent = {
-                                Text(
-                                    text = "00 01 02 03  04 05 06 07",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            asciiContent = {
-                                Text(
-                                    text = "ASCII",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
-                    }
-
-                    itemsIndexed(
-                        items = rows,
-                        key = { _, row -> row.address },
-                        contentType = { _, _ -> "hex_row" }
-                    ) { _, row ->
-                        val hexFormatted = row.bytes.toList()
-                            .chunked(4)
-                            .joinToString("  ") { group ->
-                                group.joinToString(" ") { "%02X".format(it) }
-                            }
-
-                        val ascii = row.bytes.map { b ->
-                            val c = (b.toInt() and 0xFF).toChar()
-                            if (c in ' '..'~') c else '.'
-                        }.joinToString("")
-
-                        val isSelected = selectedRow?.address == row.address
-                        HexRowLayout(
-                            modifier = Modifier
-                                .background(
-                                    if (isSelected) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
-                                    RoundedCornerShape(4.dp)
-                                )
-                                .clickable {
-                                    selectedRow = if (isSelected) null else row
+            ClampedCodeFontScale {
+                SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        flingBehavior = momentumFling,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // Column header, aligned with the row layout below.
+                        item(key = "hex_header") {
+                            HexRowLayout(
+                                modifier = Modifier.padding(bottom = 4.dp),
+                                addressContent = {
+                                    Text(
+                                        text = "OFFSET",
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                hexContent = {
+                                    Text(
+                                        text = "00 01 02 03  04 05 06 07",
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                asciiContent = {
+                                    Text(
+                                        text = "ASCII",
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                                .padding(vertical = 2.dp, horizontal = 2.dp),
-                            addressContent = {
-                                Text(
-                                    text = "%08X".format(row.address),
-                                    color = colors.address,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            hexContent = {
-                                Text(
-                                    text = hexFormatted,
-                                    color = colors.hexBytes,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            asciiContent = {
-                                Text(
-                                    text = "|$ascii|",
-                                    color = colors.operands,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
+                            )
+                        }
+
+                        itemsIndexed(
+                            items = rows,
+                            key = { _, row -> row.address },
+                            contentType = { _, _ -> "hex_row" }
+                        ) { _, row ->
+                            val hexFormatted = row.bytes.toList()
+                                .chunked(4)
+                                .joinToString("  ") { group ->
+                                    group.joinToString(" ") { "%02X".format(it) }
+                                }
+
+                            val ascii = row.bytes.map { b ->
+                                val c = (b.toInt() and 0xFF).toChar()
+                                if (c in ' '..'~') c else '.'
+                            }.joinToString("")
+
+                            val isSelected = selectedRow?.address == row.address
+                            HexRowLayout(
+                                modifier = Modifier
+                                    .background(
+                                        if (isSelected) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .clickable {
+                                        selectedRow = if (isSelected) null else row
+                                    }
+                                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                                addressContent = {
+                                    Text(
+                                        text = "%08X".format(row.address),
+                                        color = colors.address,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                hexContent = {
+                                    Text(
+                                        text = hexFormatted,
+                                        color = colors.hexBytes,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                asciiContent = {
+                                    Text(
+                                        text = "|$ascii|",
+                                        color = colors.operands,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }

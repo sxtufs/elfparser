@@ -43,6 +43,7 @@ import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
 import io.elftrace.app.core.models.XRefItem
+import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -257,21 +258,25 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                flingBehavior = rememberMomentumFlingBehavior(),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                items(
-                    items = instructions,
-                    key = { it.address },
-                    contentType = { "instruction" }
-                ) { ins ->
-                    InstructionRow(
-                        ins = ins,
-                        isCurrent = selectedInsn?.address == ins.address,
-                        onClick = { selectedInsn = ins }
-                    )
+            // The address/bytes/mnemonic/operand columns are fixed dp, so the
+            // system font scale is capped here to keep them aligned.
+            ClampedCodeFontScale {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    flingBehavior = rememberMomentumFlingBehavior(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(
+                        items = instructions,
+                        key = { it.address },
+                        contentType = { "instruction" }
+                    ) { ins ->
+                        InstructionRow(
+                            ins = ins,
+                            isCurrent = selectedInsn?.address == ins.address,
+                            onClick = { selectedInsn = ins }
+                        )
+                    }
                 }
             }
             if (instructions.isEmpty()) {

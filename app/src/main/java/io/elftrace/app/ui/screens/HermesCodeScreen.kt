@@ -6,15 +6,16 @@ import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +65,8 @@ import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesRow
 import io.elftrace.app.core.models.HermesString
 import io.elftrace.app.core.models.HermesStringXref
+import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
+import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
@@ -77,7 +80,6 @@ import kotlinx.coroutines.delay
  * the disassembly row shape: offset, mnemonic, operands. Nothing here refers to
  * an ELF address or an emulator, which is why it is its own screen.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
@@ -130,53 +132,38 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                HermesAction(
-                    label = "Edit HASM",
-                    icon = Icons.Default.Edit,
-                    enabled = fn != null && dis != null && !busy,
-                    accent = true,
-                    onClick = { editing = true }
-                )
-                HermesAction(
-                    label = "Patch string",
-                    icon = Icons.Default.TextFields,
-                    enabled = !busy,
-                    onClick = { patchingString = true }
-                )
-                HermesAction(
-                    label = "Export .bundle",
-                    icon = Icons.Default.FileDownload,
-                    enabled = !busy,
-                    onClick = {
-                        viewModel.exportHermesBundle(context) { outcome ->
-                            when (outcome) {
-                                is SaveOutcome.Public ->
-                                    Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                SaveOutcome.Failed ->
-                                    Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
-                            }
+            HermesCodeActionRow(
+                canEdit = fn != null && dis != null && !busy,
+                busy = busy,
+                onEdit = { editing = true },
+                onPatchString = { patchingString = true },
+                onExport = {
+                    viewModel.exportHermesBundle(context) { outcome ->
+                        when (outcome) {
+                            is SaveOutcome.Public ->
+                                Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                            SaveOutcome.Failed ->
+                                Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
                         }
                     }
-                )
-            }
+                }
+            )
         }
         Spacer(Modifier.height(6.dp))
 
         when {
-            dis != null -> SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    flingBehavior = rememberMomentumFlingBehavior(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(items = dis.rows, key = { it.offset }, contentType = { "hasm" }) { row ->
-                        HermesInstructionRow(base = dis.baseOffset, row = row) { editingRow = row }
-                    }
+            dis != null -> ClampedCodeFontScale {
+                SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(items = dis.rows, key = { it.offset }, contentType = { "hasm" }) { row ->
+                            HermesInstructionRow(base = dis.baseOffset, row = row) { editingRow = row }
+                        }
 
+                    }
                 }
             }
 
@@ -317,6 +304,33 @@ internal fun hasmEditorView(
     setSelection(0)
     post { scrollTo(0, 0) }
     addTextChangedListener(afterTextChanged = { edited -> onTextChanged(edited?.toString().orEmpty()) })
+}
+
+/**
+ * The HASM editor as a platform [ScrollView] around [hasmEditorView].
+ *
+ * EditText scrolls itself by dragging its own scroller, which has no fling
+ * inside a dialog and reads as a sticky drag next to the Decompile and Files
+ * lists. A ScrollView flings like those lists; the field inside is measured to
+ * its text (`WRAP_CONTENT`) and told not to scroll, so it has no scroll range
+ * of its own and never takes the vertical drag away from the parent.
+ */
+internal fun hasmEditorPane(
+    context: Context,
+    textColor: Int,
+    paddingPx: Int,
+    initial: String,
+    onTextChanged: (String) -> Unit
+): ScrollView {
+    val field = hasmEditorView(context, textColor, paddingPx, initial, onTextChanged).apply {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+    }
+    return ScrollView(context).apply {
+        isFillViewport = true
+        isNestedScrollingEnabled = true
+        addView(field, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
 }
 
 /**
@@ -541,13 +555,14 @@ internal fun HermesPatchEditor(
                             )
                         }
                     } else {
-                        // A platform EditText, not a Compose text field: BasicTextField
-                        // lays every line out through the Compose text stack. EditText
-                        // builds one android.text.Layout and wraps inside itself.
+                        // A platform EditText inside a ScrollView, not a Compose text
+                        // field: BasicTextField lays every line out through the
+                        // Compose text stack, and EditText's own scroller cannot
+                        // fling. The pane scrolls; the field just wraps.
                         val editorPad = with(LocalDensity.current) { 10.dp.roundToPx() }
                         AndroidView(
                             factory = { ctx ->
-                                hasmEditorView(
+                                hasmEditorPane(
                                     context = ctx,
                                     textColor = colors.textPrimary.toArgb(),
                                     paddingPx = editorPad,
@@ -1278,20 +1293,22 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
-        SelectionContainer(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                flingBehavior = rememberMomentumFlingBehavior()
-            ) {
-                items(lines) { line ->
-                    Text(
-                        text = line,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+        ClampedCodeFontScale {
+            SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    flingBehavior = rememberMomentumFlingBehavior()
+                ) {
+                    items(lines) { line ->
+                        Text(
+                            text = line,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -1313,6 +1330,48 @@ private fun hexLines(page: HermesHexPage): List<String> {
     }
 }
 
+/**
+ * The Code tab's document actions. A plain [Row] of three equally weighted
+ * chips: a FlowRow put "Export" on a second line as soon as the system font
+ * grew, and the row read as two unrelated groups.
+ */
+@Composable
+internal fun HermesCodeActionRow(
+    canEdit: Boolean,
+    busy: Boolean,
+    onEdit: () -> Unit,
+    onPatchString: () -> Unit,
+    onExport: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        HermesAction(
+            label = "Edit HASM",
+            icon = Icons.Default.Edit,
+            enabled = canEdit,
+            accent = true,
+            modifier = Modifier.weight(1f),
+            onClick = onEdit
+        )
+        HermesAction(
+            label = "Patch string",
+            icon = Icons.Default.TextFields,
+            enabled = !busy,
+            modifier = Modifier.weight(1f),
+            onClick = onPatchString
+        )
+        HermesAction(
+            label = "Export",
+            icon = Icons.Default.FileDownload,
+            enabled = !busy,
+            modifier = Modifier.weight(1f),
+            onClick = onExport
+        )
+    }
+}
+
 /** Small bordered action chip that matches the app's semi-box shape. */
 @Composable
 private fun HermesAction(
@@ -1320,30 +1379,40 @@ private fun HermesAction(
     icon: ImageVector,
     enabled: Boolean,
     accent: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     val content = if (accent) colors.primary else colors.textSecondary
+    // An enlarged system font spends the chip's width on the label instead of
+    // the icon, so "Patch string" stays whole on a shared row of three.
+    val showIcon = LocalDensity.current.fontScale <= CODE_FONT_SCALE_CAP
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(9.dp))
             .border(1.dp, if (accent) colors.primary.copy(alpha = 0.45f) else colors.border, RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = if (showIcon) 8.dp else 4.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (enabled) content else colors.textSecondary.copy(alpha = 0.4f),
-            modifier = Modifier.size(14.dp)
-        )
-        Spacer(Modifier.width(6.dp))
+        if (showIcon) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (enabled) content else colors.textSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         Text(
             text = label,
             color = if (enabled) content else colors.textSecondary.copy(alpha = 0.4f),
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
