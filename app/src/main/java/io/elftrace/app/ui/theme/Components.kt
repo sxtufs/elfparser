@@ -3,6 +3,8 @@ package io.elftrace.app.ui.theme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
@@ -292,6 +295,53 @@ fun FlatRow(
             Spacer(Modifier.width(9.dp))
         }
         content()
+    }
+}
+
+/**
+ * A two-or-more way switch for a dialog's sections: a sunken track with one
+ * filled pill on the selected label. Counts belong in the label
+ * ("Callers (12)"), so the width alone tells the reader where the rows are.
+ */
+@Composable
+fun SegmentedTabs(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalELFTraceColors.current
+    // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
+    // The light-theme sky blue is dark enough that white stays the readable choice.
+    val onActive = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.card, RoundedCornerShape(8.dp))
+            .selectableGroup()
+            .padding(2.dp)
+    ) {
+        labels.forEachIndexed { index, label ->
+            val active = index == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) colors.primary else Color.Transparent)
+                    .selectable(selected = active, role = Role.Tab) { onSelect(index) }
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = if (active) onActive else colors.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

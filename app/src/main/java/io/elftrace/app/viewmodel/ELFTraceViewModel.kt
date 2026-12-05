@@ -408,6 +408,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesStringTotal = MutableStateFlow(0)
     val hermesStringTotal: StateFlow<Int> = _hermesStringTotal.asStateFlow()
 
+    /** True while the string table is being read, so the pane can show a spinner. */
+    private val _hermesStringsLoading = MutableStateFlow(false)
+    val hermesStringsLoading: StateFlow<Boolean> = _hermesStringsLoading.asStateFlow()
+
     /** The string whose xrefs are on screen, plus which functions load it. */
     private val _hermesXrefString = MutableStateFlow<HermesString?>(null)
     val hermesXrefString: StateFlow<HermesString?> = _hermesXrefString.asStateFlow()
@@ -490,15 +494,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * query returns the head of the table, which is enough for the patch sheet.
      */
     fun loadHermesStrings(query: String = "") {
+        _hermesStringsLoading.value = true
         viewModelScope.launch(nativeDispatcher) {
-            val b = hermesBridge ?: return@launch
-            val page = b.strings(limit = HERMES_STRING_PAGE, filter = query)
-            if (page.error != null) {
-                _hermesError.value = page.error
-                return@launch
+            try {
+                val b = hermesBridge ?: return@launch
+                val page = b.strings(limit = HERMES_STRING_PAGE, filter = query)
+                if (page.error != null) {
+                    _hermesError.value = page.error
+                    return@launch
+                }
+                _hermesStrings.value = page.items
+                _hermesStringTotal.value = page.total
+            } finally {
+                _hermesStringsLoading.value = false
             }
-            _hermesStrings.value = page.items
-            _hermesStringTotal.value = page.total
         }
     }
 
@@ -746,6 +755,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesHex.value = null
         _hermesStrings.value = emptyList()
         _hermesStringTotal.value = 0
+        _hermesStringsLoading.value = false
         clearHermesStringXrefs()
         clearHermesCalls()
         _hermesError.value = null
