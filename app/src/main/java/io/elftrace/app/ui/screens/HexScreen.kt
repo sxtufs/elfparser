@@ -4,8 +4,11 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.launch
@@ -164,70 +167,64 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
         ) {
             ClampedCodeFontScale(max = HEX_TABLE_FONT_SCALE_CAP) {
                 val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
-                SelectionContainer {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        flingBehavior = momentumFling
-                    ) {
-                        // Column header, aligned with the row layout below.
-                        item(key = "hex_header") {
-                            HexColumnHeader(metrics = metrics)
-                        }
+                HexTable(
+                    metrics = metrics,
+                    listState = listState,
+                    flingBehavior = momentumFling,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(
+                        items = rows,
+                        key = { _, row -> row.address },
+                        contentType = { _, _ -> "hex_row" }
+                    ) { index, row ->
+                        val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
 
-                        itemsIndexed(
-                            items = rows,
-                            key = { _, row -> row.address },
-                            contentType = { _, _ -> "hex_row" }
-                        ) { index, row ->
-                            val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
+                        // MT Manager leaves non-printable bytes blank, so strings read as words.
+                        val ascii = row.bytes.map { b ->
+                            val c = b.toInt() and 0xFF
+                            if (c in 0x20..0x7E) c.toChar() else ' '
+                        }.joinToString("").padEnd(HEX_BYTES_PER_ROW, ' ')
 
-                            // MT Manager leaves non-printable bytes blank, so strings read as words.
-                            val ascii = row.bytes.map { b ->
-                                val c = b.toInt() and 0xFF
-                                if (c in 0x20..0x7E) c.toChar() else ' '
-                            }.joinToString("").padEnd(HEX_BYTES_PER_ROW, ' ')
-
-                            val isSelected = selectedRow?.address == row.address
-                            HexRowLayout(
-                                metrics = metrics,
-                                background = if (isSelected) {
-                                    colors.primary.copy(alpha = 0.14f)
-                                } else if (index % 2 == 1) {
-                                    colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
-                                } else {
-                                    Color.Transparent
-                                },
-                                modifier = Modifier.clickable {
-                                    selectedRow = if (isSelected) null else row
-                                },
-                                midRule = true,
-                                addressContent = {
-                                    Text(
-                                        text = "%08X".format(row.address),
-                                        color = colors.primary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = HEX_TABLE_FONT_SIZE,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                hexContent = {
-                                    HexByteCells(hexFormatted, colors.hexBytes)
-                                },
-                                asciiContent = {
-                                    Text(
-                                        text = ascii,
-                                        color = colors.operands,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = HEX_TABLE_FONT_SIZE,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
-                        }
+                        val isSelected = selectedRow?.address == row.address
+                        HexRowLayout(
+                            metrics = metrics,
+                            background = if (isSelected) {
+                                colors.primary.copy(alpha = 0.14f)
+                            } else if (index % 2 == 1) {
+                                colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier.clickable {
+                                selectedRow = if (isSelected) null else row
+                            },
+                            midRule = true,
+                            addressContent = {
+                                Text(
+                                    text = "%08X".format(row.address),
+                                    color = colors.primary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = HEX_TABLE_FONT_SIZE,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            hexContent = {
+                                HexByteCells(hexFormatted, colors.hexBytes)
+                            },
+                            asciiContent = {
+                                Text(
+                                    text = ascii,
+                                    color = colors.operands,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = HEX_TABLE_FONT_SIZE,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
                     }
                 }
             }
@@ -566,7 +563,8 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                             if (rowIdx in rows.indices) {
                                                 selectedRow = rows[rowIdx]
                                                 coroutineScope.launch {
-                                                    listState.animateScrollToItem(rowIdx + 1)
+                                                    // The ruler is pinned above the list, so row n is item n.
+                                                    listState.animateScrollToItem(rowIdx)
                                                 }
                                             }
                                             showGotoDialog = false
@@ -885,6 +883,34 @@ internal fun HexColumnHeader(
                 .height(1.dp)
                 .background(colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA))
         )
+    }
+}
+
+/**
+ * The hex table as MT Manager draws it: the ruler is pinned above the list, so its
+ * digits stay over their bytes while a long dump scrolls. The ruler is deliberately
+ * not a list item — an item scrolls out of view with the first rows — and its bottom
+ * hairline is part of it, so the seam under the fixed header stays put as well.
+ * Row *n* of the dump is item *n*, so a jump to an offset scrolls straight to it.
+ */
+@Composable
+internal fun HexTable(
+    metrics: HexTableMetrics,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    flingBehavior: FlingBehavior = rememberMomentumFlingBehavior(),
+    rows: LazyListScope.() -> Unit
+) {
+    Column(modifier = modifier) {
+        HexColumnHeader(metrics = metrics)
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                flingBehavior = flingBehavior,
+                content = rows
+            )
+        }
     }
 }
 

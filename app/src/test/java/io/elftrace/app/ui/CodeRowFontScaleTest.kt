@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,11 +21,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +40,8 @@ import io.elftrace.app.ui.screens.HermesHexRowView
 import io.elftrace.app.ui.screens.HexByteCells
 import io.elftrace.app.ui.screens.HexColumnHeader
 import io.elftrace.app.ui.screens.HexRowLayout
+import io.elftrace.app.ui.screens.HexTable
+import io.elftrace.app.ui.screens.HEX_ASCII_RULER
 import io.elftrace.app.ui.screens.HEX_MID_RULE_CELL_TAG
 import io.elftrace.app.ui.screens.rememberHexTableMetrics
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
@@ -391,6 +397,71 @@ class CodeRowFontScaleTest {
                 midContrast < ruleContrast
             )
         }
+    }
+
+    /**
+     * The ruler is pinned above the list instead of being its first item: on the old
+     * layout the header took item 0, so the first fling carried it off the top and
+     * left the rows unlabelled. A jump to row *n* must also land on row *n*, which
+     * is why the header is no longer counted in the item index.
+     */
+    @Test
+    fun hex_ruler_stays_pinned_above_the_scrolling_rows() {
+        val rowCount = 400
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg, modifier = Modifier.fillMaxWidth()) {
+                    val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
+                    HexTable(metrics = metrics) {
+                        itemsIndexed((0 until rowCount).toList()) { index, _ ->
+                            HexRowLayout(
+                                metrics = metrics,
+                                midRule = true,
+                                addressContent = {
+                                    Text(
+                                        text = "%08X".format(index * HEX_BYTES_PER_ROW),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = HEX_TABLE_FONT_SIZE,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                hexContent = {
+                                    HexByteCells("41 41 41 41 41 41 41 41", DarkThemeColors.hexBytes)
+                                },
+                                asciiContent = {
+                                    Text(
+                                        text = "AAAAAAAA",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = HEX_TABLE_FONT_SIZE,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val rulerTop = compose.onNodeWithText(HEX_ASCII_RULER).fetchSemanticsNode().boundsInRoot.top
+        val firstRowTop = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("row 0 starts below the ruler", firstRowTop >= rulerTop)
+
+        compose.onNode(hasScrollAction()).performScrollToIndex(rowCount - 1)
+        compose.waitForIdle()
+
+        compose.onNodeWithText(HEX_ASCII_RULER).assertIsDisplayed()
+        assertEquals(
+            "the ruler does not move with the rows",
+            rulerTop.toDouble(),
+            compose.onNodeWithText(HEX_ASCII_RULER).fetchSemanticsNode().boundsInRoot.top.toDouble(),
+            0.5
+        )
+        compose.onAllNodesWithText("00000000").assertCountEquals(0)
+        compose.onNodeWithText("%08X".format((rowCount - 1) * HEX_BYTES_PER_ROW)).assertIsDisplayed()
     }
 
     private fun contrastRatio(a: Color, b: Color): Double {
