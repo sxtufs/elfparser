@@ -28,6 +28,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -128,7 +129,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 val c = (b.toInt() and 0xFF).toChar()
                                 if (c in ' '..'~') c else '.'
                             }.joinToString("")
-                            "%08X  %-24s  |%s|".format(row.address, hexStr, asciiStr)
+                            "%08X  %-${HEX_COLUMN_WIDTH}s  %s".format(
+                                row.address,
+                                hexStr,
+                                asciiStr.padEnd(HEX_BYTES_PER_ROW)
+                            )
                         }
                         clipboardManager.setText(AnnotatedString(fullDump))
                         Toast.makeText(context, "Copied Hex Dump to clipboard", Toast.LENGTH_SHORT).show()
@@ -168,25 +173,24 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             items = rows,
                             key = { _, row -> row.address },
                             contentType = { _, _ -> "hex_row" }
-                        ) { _, row ->
-                            val hexFormatted = row.bytes.toList()
-                                .chunked(4)
-                                .joinToString("  ") { group ->
-                                    group.joinToString(" ") { "%02X".format(it) }
-                                }
+                        ) { index, row ->
+                            val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
 
                             val ascii = row.bytes.map { b ->
                                 val c = (b.toInt() and 0xFF).toChar()
                                 if (c in ' '..'~') c else '.'
-                            }.joinToString("")
+                            }.joinToString("").padEnd(HEX_BYTES_PER_ROW, ' ')
 
                             val isSelected = selectedRow?.address == row.address
                             HexRowLayout(
+                                background = if (isSelected) {
+                                    colors.primary.copy(alpha = 0.14f)
+                                } else if (index % 2 == 1) {
+                                    colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
+                                } else {
+                                    Color.Transparent
+                                },
                                 modifier = Modifier
-                                    .background(
-                                        if (isSelected) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
-                                        RoundedCornerShape(4.dp)
-                                    )
                                     .clickable {
                                         selectedRow = if (isSelected) null else row
                                     }
@@ -194,7 +198,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 addressContent = {
                                     Text(
                                         text = "%08X".format(row.address),
-                                        color = colors.address,
+                                        color = colors.primary,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -214,7 +218,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 asciiContent = {
                                     Text(
-                                        text = "|$ascii|",
+                                        text = ascii,
                                         color = colors.operands,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.5.sp,
@@ -618,7 +622,7 @@ private fun evalHexExpr(input: String): Long? {
 
 /**
  * Column shares of a hex row: the address, the bytes and the ASCII gutter.
- * The byte column carries 24 monospace characters (`XX XX XX XX  XX XX XX XX`),
+ * The byte column carries 23 monospace characters (`XX XX XX XX XX XX XX XX`),
  * so at the capped 1.15x font scale it needs the widest share, which the old
  * 0.52 did not give it.
  */
@@ -626,19 +630,39 @@ internal const val HEX_ADDRESS_WEIGHT = 0.19f
 internal const val HEX_BYTES_WEIGHT = 0.57f
 internal const val HEX_ASCII_WEIGHT = 0.24f
 
+/** Row tint of the odd lines, just enough to follow a long row across. */
+internal const val HEX_ZEBRA_ALPHA = 0.04f
+
+/**
+ * `0  1  2  3  4  5  6  7` over the byte column is one digit per byte, and
+ * `01234567` over the gutter is one character per byte.
+ */
+internal const val HEX_RULER = "0  1  2  3  4  5  6  7"
+internal const val HEX_ASCII_RULER = "01234567"
+
+/**
+ * The three-column hex table shared by the ELF and Hermes panes: offset, eight
+ * bytes, ASCII gutter. Thin vertical rules separate the columns and the cells all
+ * start at the left edge of their column, so the ruler above sits exactly over
+ * the characters it labels.
+ */
 @Composable
 internal fun HexRowLayout(
     modifier: Modifier = Modifier,
+    background: Color = Color.Transparent,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
 ) {
+    val colors = LocalELFTraceColors.current
+    val rule = colors.border.copy(alpha = 0.6f)
     Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(background, RoundedCornerShape(4.dp)),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Address / offset
         Box(
             modifier = Modifier.weight(HEX_ADDRESS_WEIGHT),
             contentAlignment = Alignment.CenterStart
@@ -646,43 +670,68 @@ internal fun HexRowLayout(
             addressContent()
         }
 
-        // Hex bytes
+        HexColumnRule(rule)
+
         Box(
             modifier = Modifier.weight(HEX_BYTES_WEIGHT),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.CenterStart
         ) {
             hexContent()
         }
 
-        // ASCII rendering
+        HexColumnRule(rule)
+
         Box(
             modifier = Modifier.weight(HEX_ASCII_WEIGHT),
-            contentAlignment = Alignment.CenterEnd
+            contentAlignment = Alignment.CenterStart
         ) {
             asciiContent()
         }
     }
 }
 
+@Composable
+private fun HexColumnRule(color: Color) {
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(1.dp)
+            .background(color)
+    )
+}
+
 /**
- * The hex column header shared by the ELF and Hermes panes, so both read
- * `OFFSET  00 01 02 03  04 05 06 07  ASCII` over the same three columns as the rows.
+ * The hex table's ruler, shared by the ELF and Hermes panes: the byte column's
+ * digit sits over each byte and the gutter's `01234567` over each character,
+ * under a hairline that closes the header off from the rows.
  */
 @Composable
-internal fun HexColumnHeader(modifier: Modifier = Modifier) {
+internal fun HexColumnHeader(
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.5.sp
+) {
     val colors = LocalELFTraceColors.current
     val style = TextStyle(
         color = colors.textSecondary,
         fontFamily = FontFamily.Monospace,
-        fontSize = 11.5.sp,
+        fontSize = fontSize,
         fontWeight = FontWeight.Bold
     )
-    HexRowLayout(
-        modifier = modifier,
-        addressContent = { Text("OFFSET", style = style, maxLines = 1, softWrap = false) },
-        hexContent = { Text("00 01 02 03  04 05 06 07", style = style, maxLines = 1, softWrap = false) },
-        asciiContent = { Text("ASCII", style = style, maxLines = 1, softWrap = false) }
-    )
+    Column(modifier = modifier) {
+        HexRowLayout(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            addressContent = { Text("OFFSET", style = style, maxLines = 1, softWrap = false) },
+            hexContent = { Text(HEX_RULER, style = style, maxLines = 1, softWrap = false) },
+            asciiContent = { Text(HEX_ASCII_RULER, style = style, maxLines = 1, softWrap = false) }
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 3.dp)
+                .height(1.dp)
+                .background(colors.border.copy(alpha = 0.6f))
+        )
+    }
 }
 
 private data class HexRow(

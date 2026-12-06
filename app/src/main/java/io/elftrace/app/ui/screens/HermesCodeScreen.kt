@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1536,10 +1537,10 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         item(key = "hex_header") {
-                            HexColumnHeader(modifier = Modifier.padding(bottom = 4.dp))
+                            HexColumnHeader(fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
                         }
-                        items(rows) { row ->
-                            HermesHexRowView(row)
+                        itemsIndexed(rows) { index, row ->
+                            HermesHexRowView(row, zebra = index % 2 == 1)
                         }
                     }
                 }
@@ -1556,10 +1557,8 @@ internal fun hexRows(page: HermesHexPage): List<HermesHexRow> {
     val bytes = page.hex.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }
     return bytes.chunked(HEX_BYTES_PER_ROW).mapIndexed { index, chunk ->
         val address = page.offset + index.toLong() * HEX_BYTES_PER_ROW
-        // Uppercase, four bytes a group, the split the ELF hex tab uses.
-        val hex = chunk.chunked(4).joinToString("  ") { group ->
-            group.joinToString(" ") { "%02X".format(it) }
-        }
+        // Uppercase, one space between bytes, so the ruler's 0..7 labels one byte each.
+        val hex = chunk.joinToString(" ") { "%02X".format(it) }
         val ascii = chunk.joinToString("") { b ->
             val c = b.toInt() and 0xff
             if (c in 32..126) c.toChar().toString() else "."
@@ -1571,30 +1570,31 @@ internal fun hexRows(page: HermesHexPage): List<HermesHexRow> {
 /** The same rows as one copyable line each, columns padded to a fixed width. */
 internal fun hexLines(page: HermesHexPage): List<String> =
     hexRows(page).map { row ->
-        "%08X  %s  |%s|".format(
+        "%08X  %-${HEX_COLUMN_WIDTH}s  %s".format(
             row.address,
-            row.hex.padEnd(HEX_COLUMN_WIDTH),
+            row.hex,
             row.ascii.padEnd(HEX_BYTES_PER_ROW)
         )
     }
 
 /**
  * One hex row in the same three columns as the ELF hex tab: the offset in the
- * address colour, the bytes in the hex colour and the ASCII gutter in pipes.
- * [HexRowLayout] shares the row 0.19 / 0.57 / 0.24 between the offset, the bytes
- * and the gutter, so a phone column shows all three without clipping, and the
- * gutter is padded to eight characters so a short last row keeps the byte column
- * in place.
+ * theme accent, the bytes in the hex colour and the ASCII gutter in the operand
+ * colour. [HexRowLayout] shares the row 0.19 / 0.57 / 0.24 between the offset, the
+ * bytes and the gutter, rules separate the columns, and [zebra] tints every other
+ * row so a long line is easy to follow. The gutter is padded to eight characters
+ * so a short last row keeps the byte column in place.
  */
 @Composable
-internal fun HermesHexRowView(row: HermesHexRow) {
+internal fun HermesHexRowView(row: HermesHexRow, zebra: Boolean = false) {
     val colors = LocalELFTraceColors.current
     HexRowLayout(
+        background = if (zebra) colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA) else Color.Transparent,
         modifier = Modifier.padding(vertical = 2.dp, horizontal = 2.dp),
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
-                color = colors.address,
+                color = colors.primary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1614,7 +1614,7 @@ internal fun HermesHexRowView(row: HermesHexRow) {
         },
         asciiContent = {
             Text(
-                text = "|${row.ascii.padEnd(HEX_BYTES_PER_ROW)}|",
+                text = row.ascii.padEnd(HEX_BYTES_PER_ROW),
                 color = colors.operands,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
@@ -1632,8 +1632,8 @@ internal fun HermesHexRowView(row: HermesHexRow) {
  */
 internal const val HEX_BYTES_PER_ROW = 8
 
-/** Width of `XX XX XX XX  XX XX XX XX`, the group gap included. */
-internal const val HEX_COLUMN_WIDTH = HEX_BYTES_PER_ROW * 3
+/** Width of `XX XX XX XX XX XX XX XX`, the single spaces included. */
+internal const val HEX_COLUMN_WIDTH = HEX_BYTES_PER_ROW * 3 - 1
 
 /**
  * The Code tab's document actions. A plain [Row] of three equally weighted

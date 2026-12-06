@@ -27,6 +27,7 @@ import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
 import io.elftrace.app.ui.screens.HermesHexRowView
+import io.elftrace.app.ui.screens.HexColumnHeader
 import io.elftrace.app.ui.screens.HEX_ADDRESS_WEIGHT
 import io.elftrace.app.ui.screens.HEX_ASCII_WEIGHT
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
@@ -161,7 +162,7 @@ class CodeRowFontScaleTest {
                 }
                 offsetWidth = measure("%08X".format(row.address))
                 hexWidth = measure(row.hex)
-                asciiWidth = measure("|${row.ascii.padEnd(HEX_BYTES_PER_ROW)}|")
+                asciiWidth = measure(row.ascii.padEnd(HEX_BYTES_PER_ROW))
                 // The row shape this test replaced: 16 bytes in the same column.
                 sixteenWidth = measure("a5 ".repeat(16).trimEnd())
             }
@@ -175,13 +176,13 @@ class CodeRowFontScaleTest {
     }
 
     /**
-     * The three hex cells fill the row instead of hugging the left edge: the
-     * offset starts at the left, the ASCII gutter ends at the right, and the
-     * bytes sit between them with a gap on both sides rather than one empty
-     * half-row of padding.
+     * The ruler sits exactly over the cells it labels: `0  1  2  3 ...` over the
+     * byte column and `01234567` over the gutter, so a digit is over its byte at
+     * any width. Thin rules separate the three columns and the offset still
+     * starts at the left edge.
      */
     @Test
-    fun hermes_hex_row_spreads_its_three_cells_across_the_width() {
+    fun hex_table_ruler_sits_over_the_row_columns() {
         var pxPerDp by mutableFloatStateOf(2f)
         compose.setContent {
             val density = LocalDensity.current
@@ -190,9 +191,12 @@ class CodeRowFontScaleTest {
                 ELFTraceTheme {
                     Surface(color = DarkThemeColors.bg, modifier = Modifier.fillMaxWidth()) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                            HermesHexRowView(
-                                hexRows(HermesHexPage(offset = 0, hex = "41".repeat(32))).first()
-                            )
+                            Column {
+                                HexColumnHeader(fontSize = 11.sp)
+                                HermesHexRowView(
+                                    hexRows(HermesHexPage(offset = 0, hex = "41".repeat(32))).first()
+                                )
+                            }
                         }
                     }
                 }
@@ -200,15 +204,17 @@ class CodeRowFontScaleTest {
         }
         compose.waitForIdle()
 
-        val rowWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
         // 6 dp page padding plus the row's own 2 dp.
         val pad = 8f * pxPerDp
         val offset = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot
-        val bytes = compose.onNodeWithText("41 41 41 41  41 41 41 41").fetchSemanticsNode().boundsInRoot
-        val ascii = compose.onNodeWithText("|AAAAAAAA|").fetchSemanticsNode().boundsInRoot
+        val bytes = compose.onNodeWithText("41 41 41 41 41 41 41 41").fetchSemanticsNode().boundsInRoot
+        val ascii = compose.onNodeWithText("AAAAAAAA").fetchSemanticsNode().boundsInRoot
+        val ruler = compose.onNodeWithText("0  1  2  3  4  5  6  7").fetchSemanticsNode().boundsInRoot
+        val asciiRuler = compose.onNodeWithText("01234567").fetchSemanticsNode().boundsInRoot
 
         assertEquals("the offset sits at the left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
-        assertEquals("the ASCII gutter ends at the right edge", (rowWidth - pad).toDouble(), ascii.right.toDouble(), 1.0)
+        assertEquals("byte ruler starts over the first byte", bytes.left.toDouble(), ruler.left.toDouble(), 1.0)
+        assertEquals("ASCII ruler starts over the first character", ascii.left.toDouble(), asciiRuler.left.toDouble(), 1.0)
         assertTrue("bytes start after the offset: ${offset.right} -> ${bytes.left}", bytes.left > offset.right)
         assertTrue("ASCII starts after the bytes: ${bytes.right} -> ${ascii.left}", ascii.left > bytes.right)
     }
