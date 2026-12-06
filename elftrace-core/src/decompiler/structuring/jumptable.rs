@@ -247,7 +247,7 @@ fn track_add(mnem: &str, ops: &str, pages: &HashMap<String, u64>) -> Option<Add>
 
 /// True when `addr` is a plausible in-function instruction address.
 fn valid_target(ctx: &ElfContext, addr: u64, func_start: u64, func_end: u64) -> bool {
-    addr % 4 == 0
+    addr.is_multiple_of(4)
         && addr >= func_start
         && addr < func_end
         && ctx.is_executable_address(addr)
