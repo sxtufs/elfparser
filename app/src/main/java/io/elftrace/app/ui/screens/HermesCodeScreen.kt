@@ -1529,17 +1529,13 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
         ) {
             ClampedCodeFontScale(max = HEX_TABLE_FONT_SCALE_CAP) {
                 val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
-                SelectionContainer {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        flingBehavior = rememberMomentumFlingBehavior()
-                    ) {
-                        item(key = "hex_header") {
-                            HexColumnHeader(metrics = metrics)
-                        }
-                        itemsIndexed(rows) { index, row ->
-                            HermesHexRowView(row, metrics = metrics, zebra = index % 2 == 1)
-                        }
+                HexTable(
+                    metrics = metrics,
+                    flingBehavior = rememberMomentumFlingBehavior(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(rows) { index, row ->
+                        HermesHexRowView(row, metrics = metrics, zebra = index % 2 == 1)
                     }
                 }
             }
