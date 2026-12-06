@@ -51,7 +51,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
          * Tells the MCP server which file is open, so tools can omit `path`.
          * `name` is the name the user sees: the app stores every pick under the
          * same cache path, so without it an agent would only ever see
-         * `input_target.so`.
+         * `input_target.so`. The server reads the HBC magic itself and reports
+         * `kind` as `elf` or `hermes` from `current_file`.
          */
         fun setCurrentFile(path: String?, name: String? = null) = setCurrentFile0(path, name)
 
