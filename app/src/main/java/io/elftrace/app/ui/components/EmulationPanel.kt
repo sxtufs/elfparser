@@ -2,6 +2,7 @@ package io.elftrace.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -13,12 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.EmuArch
+import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+
+/** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
+private const val TRACE_PREVIEW_ROWS = 8
 
 /**
  * Emulation form plus result card, shared by the disassembly sheet's
@@ -36,6 +42,8 @@ fun EmulationPanel(
     emulate: (Long, String, (EmulationReport) -> Unit) -> Unit,
     onRunningChange: (Boolean) -> Unit = {},
     onClose: (() -> Unit)? = null,
+    /** Jump to a trace row's address in Code > Disasm. Absent = rows not tappable. */
+    onOpenTrace: ((Long, String?) -> Unit)? = null,
     /** Draw the `symbol · address` line under the result title. Off when the
      *  screen above already shows both in its back-bar. */
     showContext: Boolean = true,
@@ -46,6 +54,7 @@ fun EmulationPanel(
     var stringInput by remember(address) { mutableStateOf("") }
     var running by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
+    var traceExpanded by remember(address) { mutableStateOf(false) }
 
     LaunchedEffect(running) { onRunningChange(running) }
 
@@ -245,6 +254,46 @@ fun EmulationPanel(
                         colors
                     )
                 }
+                if (current.trace.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = colors.border)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PanelLabel("TRACE", colors)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "${current.trace.size} targets",
+                            color = colors.textSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    val shown = if (traceExpanded) current.trace else current.trace.take(TRACE_PREVIEW_ROWS)
+                    shown.forEach { step ->
+                        EmuTraceRow(step, colors, onOpen = onOpenTrace)
+                    }
+                    if (current.trace.size > TRACE_PREVIEW_ROWS) {
+                        Text(
+                            text = if (traceExpanded) "Show less" else "Show all ${current.trace.size}",
+                            color = colors.primary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .clickable { traceExpanded = !traceExpanded }
+                        )
+                    }
+                    if (current.trace_dropped > 0) {
+                        Text(
+                            text = "${current.trace_dropped} more not shown (200-entry cap)",
+                            color = colors.textSecondary,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
                 val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused))
                 if (notes.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -352,6 +401,60 @@ private fun PanelLabel(text: String, colors: ELFTraceColors) {
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp
     )
+}
+
+/**
+ * One trace row: address, its symbol, the repeat count when a loop hit it again.
+ * A `call` row is named after the import it called and sits on the block that
+ * made the call, so tapping it lands on real code in both cases.
+ */
+@Composable
+private fun EmuTraceRow(
+    step: EmuTraceStep,
+    colors: ELFTraceColors,
+    onOpen: ((Long, String?) -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onOpen != null) Modifier.clickable { onOpen(step.address, step.symbol) } else Modifier)
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "0x" + "%08X".format(step.address),
+            color = colors.address,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = step.symbol ?: (if (step.kind == "call") "call" else ""),
+            color = if (step.kind == "call") colors.primary else colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (step.kind == "call") {
+            Text(
+                text = "call",
+                color = colors.textSecondary,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+        if (step.count > 1) {
+            Text(
+                text = "×${step.count}",
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
 }
 
 @Composable

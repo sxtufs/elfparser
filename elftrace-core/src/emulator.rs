@@ -73,6 +73,9 @@ const MAX_ARGS: usize = 8;
 /// AAPCS32 register arguments: r0-r3.
 const MAX_ARGS_ARM32: usize = 4;
 const MAX_RECORDED_WRITE_BYTES: u64 = 256 * 1024;
+/// Control-flow trace entries kept per run. A loop only raises the count of an
+/// address already listed, so this bounds distinct targets, not total hits.
+const TRACE_MAX_ENTRIES: usize = 200;
 const MAX_STRINGS: usize = 16;
 /// `SHF_EXECINSTR`: the section holds machine instructions.
 const SHF_EXECINSTR: u64 = 0x4;
@@ -262,6 +265,10 @@ pub struct Emulation {
     pub stack_pointer: u64,
     /// Imported symbols the function called, in first-call order with counts.
     pub imports_called: Vec<(String, u64)>,
+    /// Control-flow targets in first-seen order, each with its hit count.
+    pub trace: Vec<TraceStep>,
+    /// Hits beyond `TRACE_MAX_ENTRIES`, which `trace` does not list.
+    pub trace_dropped: u64,
     /// What a serviced import (malloc, memcpy, strlen, ...) could not do:
     /// unreadable source, unwritable destination, or a transfer over the cap.
     pub stub_notes: Vec<String>,
@@ -365,6 +372,90 @@ struct HookState {
     /// Name of a call that never returns on a device (`abort`, stack protector,
     /// asserts): the guest would have ended the process there.
     aborted: Option<String>,
+    /// Control-flow targets in first-seen order, each with its hit count.
+    trace: Vec<TraceStep>,
+    /// (address, symbol) -> index in `trace`, so a loop only raises the count.
+    trace_seen: BTreeMap<(u64, String), usize>,
+    /// Hits that found no room left in `trace`.
+    trace_dropped: u64,
+    /// Image-relative address of the block being executed, for call attribution.
+    last_block: u64,
+}
+
+/// One control-flow target the guest reached, and how often it was hit again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceStep {
+    /// Image-relative address: a block start, or the block that made a call.
+    pub address: u64,
+    /// The symbol covering `address`, when the table names one.
+    pub symbol: Option<String>,
+    /// `block` for a basic-block start, `call` for a call into an import stub.
+    pub kind: &'static str,
+    pub count: u64,
+}
+
+/// Record one control-flow target. Repeats never grow the list: they raise the
+/// count of the entry already there, which keeps a tight loop at a few rows.
+fn record_trace(st: &mut HookState, kind: &'static str, address: u64, symbol: Option<String>) {
+    let key = (address, symbol.clone().unwrap_or_default());
+    if let Some(index) = st.trace_seen.get(&key) {
+        st.trace[*index].count += 1;
+        return;
+    }
+    if st.trace.len() >= TRACE_MAX_ENTRIES {
+        st.trace_dropped += 1;
+        return;
+    }
+    st.trace_seen.insert(key, st.trace.len());
+    st.trace.push(TraceStep {
+        address,
+        symbol,
+        kind,
+        count: 1,
+    });
+}
+
+/// Function symbols as (start, end), image-relative, for naming trace blocks.
+fn trace_symbols(raw: &[u8]) -> Vec<(u64, u64, String)> {
+    use object::{Object, ObjectSymbol};
+    let Ok(obj) = object::File::parse(raw) else {
+        return Vec::new();
+    };
+    let arm32 = obj.architecture() == object::Architecture::Arm;
+    let mut syms: Vec<(u64, u64, String)> = obj
+        .symbols()
+        .chain(obj.dynamic_symbols())
+        .filter(|sym| sym.kind() == object::SymbolKind::Text)
+        .filter_map(|sym| {
+            if sym.address() == 0 || sym.size() == 0 {
+                return None;
+            }
+            let start = if arm32 {
+                sym.address() & !1
+            } else {
+                sym.address()
+            };
+            sym.name()
+                .ok()
+                .map(|name| (start, start + sym.size(), name.to_string()))
+        })
+        .collect();
+    syms.sort_by_key(|(start, _, _)| *start);
+    syms
+}
+
+/// The symbol covering `addr`, as `name` on its first byte and `name+0x8` after.
+fn trace_symbol_at(syms: &[(u64, u64, String)], addr: u64) -> Option<String> {
+    let index = syms.partition_point(|(start, _, _)| *start <= addr);
+    let (start, end, name) = syms.get(index.checked_sub(1)?)?;
+    if addr >= *end {
+        return None;
+    }
+    Some(if addr == *start {
+        name.clone()
+    } else {
+        format!("{}+{:#x}", name, addr - start)
+    })
 }
 
 /// Whether `target` starts a Thumb function. ARM32 code pointers carry the
@@ -3097,6 +3188,10 @@ pub fn emulate_function(
             };
             let mut st = calls.borrow_mut();
             *st.by_slot.entry(slot).or_insert(0) += 1;
+            // Attribute the call to the block it was made from: the stub's own
+            // address is synthetic, so it is no jump target for the UI.
+            let caller = st.last_block;
+            record_trace(&mut st, "call", caller, Some(name.to_string()));
             if is_terminating_import(name) {
                 // These never return on a device. Letting one fall through would
                 // run code written as unreachable and can loop until the cap.
@@ -3203,6 +3298,27 @@ pub fn emulate_function(
     )
     .map_err(|e| format!("Failed to hook unmapped memory: {}", e))?;
 
+    // Control-flow trace: one row per basic block the guest enters, named from
+    // the symbol table. Only the image's code is traced — the stub and JNI pages
+    // are synthetic, and their calls are recorded by their own hooks above.
+    let trace_syms = Rc::new(trace_symbols(raw));
+    for (start, end, prot) in &runs {
+        if prot.0 & PF_X == 0 {
+            continue;
+        }
+        let traced = Rc::clone(&state);
+        let syms = Rc::clone(&trace_syms);
+        let at_bias = bias;
+        emu.add_block_hook(*start, *end, move |_uc, addr, _size| {
+            let at = addr.wrapping_sub(at_bias);
+            let symbol = trace_symbol_at(&syms, at);
+            let mut st = traced.borrow_mut();
+            st.last_block = at;
+            record_trace(&mut st, "block", at, symbol);
+        })
+        .map_err(|e| format!("Failed to hook the code trace: {}", e))?;
+    }
+
     // Construct-then-call: run the class's argument-less constructor first and
     // hand the object it returns to the function as this/self. The constructor
     // is real code from this image allocating from the same heap, so the
@@ -3264,6 +3380,10 @@ pub fn emulate_function(
             st.write_bytes = 0;
             st.by_slot.clear();
             st.notes.clear();
+            st.trace.clear();
+            st.trace_seen.clear();
+            st.trace_dropped = 0;
+            st.last_block = 0;
         } else {
             construct_note = Some(format!(
                 "construct_this: no argument-less C++ constructor in the symbol table for {:#x}, \
@@ -3368,7 +3488,7 @@ pub fn emulate_function(
         }
     }
 
-    let (st_calls, st_writes, st_fault, st_write_bytes, st_notes) = {
+    let (st_calls, st_writes, st_fault, st_write_bytes, st_notes, st_trace, st_trace_dropped) = {
         let st = state.borrow();
         (
             st.by_slot.clone(),
@@ -3376,6 +3496,8 @@ pub fn emulate_function(
             st.fault.clone(),
             st.write_bytes,
             st.notes.clone(),
+            st.trace.clone(),
+            st.trace_dropped,
         )
     };
     let imports_called: Vec<(String, u64)> = st_calls
@@ -3482,6 +3604,8 @@ pub fn emulate_function(
         arg_registers,
         stack_pointer,
         imports_called,
+        trace: st_trace,
+        trace_dropped: st_trace_dropped,
         stub_notes: st_notes,
         writes: merged,
         write_bytes: st_write_bytes,

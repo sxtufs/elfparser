@@ -101,6 +101,49 @@ fn records_written_strings_and_ranges() {
 }
 
 #[test]
+fn trace_lists_branch_and_call_targets_and_collapses_loops() {
+    // emu_fill runs its body ten times: the loop must collapse into rows with a
+    // count, not one row per pass, or ten iterations would eat the whole cap.
+    let options = EmulationOptions {
+        stack_string: Some("XXXXXXXXXX".to_string()),
+        args: vec![10],
+        ..EmulationOptions::default()
+    };
+    let filled = run("emu_fill", options);
+    assert!(filled.returned, "stop: {}", filled.stop_reason);
+    assert!(!filled.trace.is_empty());
+    assert!(filled.trace.len() <= 200);
+    let entry = &filled.trace[0];
+    assert_eq!(entry.address, filled.function);
+    assert_eq!(entry.kind, "block");
+    assert!(entry.symbol.is_some(), "entry row has no symbol: {entry:?}");
+    assert!(
+        filled.trace.iter().any(|step| step.count > 1),
+        "no loop row: {:?}",
+        filled.trace
+    );
+    assert_eq!(filled.trace_dropped, 0);
+
+    // A call into an import is its own row, attributed to a real block so the
+    // UI can jump to the caller.
+    let called = run("emu_call_import", args(&[1, 2]));
+    let call = called
+        .trace
+        .iter()
+        .find(|step| step.kind == "call")
+        .unwrap_or_else(|| panic!("no call row: {:?}", called.trace));
+    assert_eq!(call.symbol.as_deref(), Some("emu_import_add"));
+    assert_eq!(call.count, 1);
+    assert!(
+        called
+            .trace
+            .iter()
+            .any(|step| step.kind == "block" && step.address == call.address),
+        "call row points at no block: {call:?}"
+    );
+}
+
+#[test]
 fn stops_at_the_instruction_budget() {
     let options = EmulationOptions {
         max_instructions: 1,
