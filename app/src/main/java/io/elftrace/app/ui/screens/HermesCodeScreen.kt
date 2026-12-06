@@ -1492,9 +1492,12 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
     val colors = LocalELFTraceColors.current
     val selected by viewModel.hermesSelected.collectAsState()
     val hex by viewModel.hermesHex.collectAsState()
+    val summary by viewModel.hermesSummary.collectAsState()
     val fn = selected
 
-    LaunchedEffect(fn?.id) {
+    // A patch can leave size and offset unchanged (an equal-length instruction
+    // edit), so the accepted-patch count is part of the key as well.
+    LaunchedEffect(fn?.id, fn?.offset, fn?.size, summary?.patches) {
         if (fn != null) viewModel.loadHermesHex(fn.offset, minOf(fn.size, 4096L))
     }
 
