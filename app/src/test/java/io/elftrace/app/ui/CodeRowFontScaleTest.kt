@@ -28,10 +28,7 @@ import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
 import io.elftrace.app.ui.screens.HermesHexRowView
 import io.elftrace.app.ui.screens.HexColumnHeader
-import io.elftrace.app.ui.screens.HEX_ADDRESS_WEIGHT
-import io.elftrace.app.ui.screens.HEX_ASCII_WEIGHT
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
-import io.elftrace.app.ui.screens.HEX_BYTES_WEIGHT
 import io.elftrace.app.ui.screens.hexRows
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
@@ -137,16 +134,16 @@ class CodeRowFontScaleTest {
     }
 
     /**
-     * At the capped 1.15x font scale each hex cell fits its own column of a
-     * 360 dp phone: 336 dp of row after the card and row padding, split by
-     * `HexRowLayout`'s shares. A sixteen-byte row did not fit.
+     * At the capped 1.15x font scale a whole hex row still fits a 360 dp phone.
+     * The offset and ASCII columns are sized to eight characters, the byte column
+     * takes the rest, and the only overhead is the two 4 dp cell paddings and the
+     * two 1 dp rules. A sixteen-byte row did not fit.
      */
     @Test
     fun hermes_hex_row_fits_a_phone_at_the_capped_font_scale() {
-        val rowWidth = 336f
-        val offsetShare = rowWidth * HEX_ADDRESS_WEIGHT
-        val hexShare = rowWidth * HEX_BYTES_WEIGHT
-        val asciiShare = rowWidth * HEX_ASCII_WEIGHT
+        val phoneWidth = 360f
+        // Three cells with 4 dp each side, plus the two 1 dp column rules.
+        val rowOverhead = 3 * 8f + 2f
         var offsetWidth by mutableFloatStateOf(0f)
         var hexWidth by mutableFloatStateOf(0f)
         var asciiWidth by mutableFloatStateOf(0f)
@@ -169,17 +166,17 @@ class CodeRowFontScaleTest {
         }
         compose.waitForIdle()
 
-        assertTrue("offset cell is ${offsetWidth}dp, column ${offsetShare}dp", offsetWidth <= offsetShare)
-        assertTrue("hex cell is ${hexWidth}dp, column ${hexShare}dp", hexWidth <= hexShare)
-        assertTrue("ASCII cell is ${asciiWidth}dp, column ${asciiShare}dp", asciiWidth <= asciiShare)
-        assertTrue("the old sixteen-byte cell was ${sixteenWidth}dp", sixteenWidth > hexShare)
+        val needed = offsetWidth + hexWidth + asciiWidth + rowOverhead
+        assertTrue("row needs ${needed}dp of ${phoneWidth}dp", needed <= phoneWidth)
+        val byteRoom = phoneWidth - offsetWidth - asciiWidth - rowOverhead
+        assertTrue("the old sixteen-byte cell was ${sixteenWidth}dp, room ${byteRoom}dp", sixteenWidth > byteRoom)
     }
 
     /**
-     * The ruler sits exactly over the cells it labels: `0  1  2  3 ...` over the
-     * byte column and `01234567` over the gutter, so a digit is over its byte at
-     * any width. Thin rules separate the three columns and the offset still
-     * starts at the left edge.
+     * The ruler sits exactly over the bytes it labels: one digit per byte, two
+     * characters a column, and `01234567` over the gutter, so a digit is centred
+     * over its byte at any width. Both outer columns are fixed, so the ruler and
+     * the row start their byte column at the same x.
      */
     @Test
     fun hex_table_ruler_sits_over_the_row_columns() {
@@ -204,16 +201,17 @@ class CodeRowFontScaleTest {
         }
         compose.waitForIdle()
 
-        // 6 dp page padding plus the row's own 2 dp.
-        val pad = 8f * pxPerDp
+        // 6 dp page padding plus the 4 dp cell padding.
+        val pad = 10f * pxPerDp
         val offset = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot
         val bytes = compose.onNodeWithText("41 41 41 41 41 41 41 41").fetchSemanticsNode().boundsInRoot
         val ascii = compose.onNodeWithText("AAAAAAAA").fetchSemanticsNode().boundsInRoot
-        val ruler = compose.onNodeWithText("0  1  2  3  4  5  6  7").fetchSemanticsNode().boundsInRoot
+        val ruler = compose.onNodeWithText(" 0  1  2  3  4  5  6  7").fetchSemanticsNode().boundsInRoot
         val asciiRuler = compose.onNodeWithText("01234567").fetchSemanticsNode().boundsInRoot
 
-        assertEquals("the offset sits at the left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
+        assertEquals("the offset sits at the cell's left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
         assertEquals("byte ruler starts over the first byte", bytes.left.toDouble(), ruler.left.toDouble(), 1.0)
+        assertEquals("ruler is as wide as the byte row", bytes.width.toDouble(), ruler.width.toDouble(), 1.0)
         assertEquals("ASCII ruler starts over the first character", ascii.left.toDouble(), asciiRuler.left.toDouble(), 1.0)
         assertTrue("bytes start after the offset: ${offset.right} -> ${bytes.left}", bytes.left > offset.right)
         assertTrue("ASCII starts after the bytes: ${bytes.right} -> ${ascii.left}", ascii.left > bytes.right)

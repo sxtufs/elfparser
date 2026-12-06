@@ -28,6 +28,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,25 +151,24 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        // 8-byte rows, the width a phone column fits.
+        // 8-byte rows, edge to edge: the zebra stripes and the column rules run
+        // the full width, with no card around them.
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(colors.card, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             ClampedCodeFontScale {
+                val metrics = rememberHexTableMetrics(11.5.sp)
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        flingBehavior = momentumFling,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        flingBehavior = momentumFling
                     ) {
                         // Column header, aligned with the row layout below.
                         item(key = "hex_header") {
-                            HexColumnHeader(modifier = Modifier.padding(bottom = 4.dp))
+                            HexColumnHeader(metrics = metrics)
                         }
 
                         itemsIndexed(
@@ -176,13 +178,15 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         ) { index, row ->
                             val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
 
+                            // MT Manager leaves non-printable bytes blank, so strings read as words.
                             val ascii = row.bytes.map { b ->
-                                val c = (b.toInt() and 0xFF).toChar()
-                                if (c in ' '..'~') c else '.'
+                                val c = b.toInt() and 0xFF
+                                if (c in 0x20..0x7E) c.toChar() else ' '
                             }.joinToString("").padEnd(HEX_BYTES_PER_ROW, ' ')
 
                             val isSelected = selectedRow?.address == row.address
                             HexRowLayout(
+                                metrics = metrics,
                                 background = if (isSelected) {
                                     colors.primary.copy(alpha = 0.14f)
                                 } else if (index % 2 == 1) {
@@ -190,11 +194,9 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 } else {
                                     Color.Transparent
                                 },
-                                modifier = Modifier
-                                    .clickable {
-                                        selectedRow = if (isSelected) null else row
-                                    }
-                                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                                modifier = Modifier.clickable {
+                                    selectedRow = if (isSelected) null else row
+                                },
                                 addressContent = {
                                     Text(
                                         text = "%08X".format(row.address),
@@ -621,33 +623,68 @@ private fun evalHexExpr(input: String): Long? {
 }
 
 /**
- * Column shares of a hex row: the address, the bytes and the ASCII gutter.
- * The byte column carries 23 monospace characters (`XX XX XX XX XX XX XX XX`),
- * so at the capped 1.15x font scale it needs the widest share, which the old
- * 0.52 did not give it.
+ * Fixed widths of the hex table's outer columns, measured once from eight
+ * monospace characters at the table's font size. The byte column takes the rest
+ * with `weight(1f)`, and because both outer columns are fixed the ruler and every
+ * row start their byte column at the same x.
  */
-internal const val HEX_ADDRESS_WEIGHT = 0.19f
-internal const val HEX_BYTES_WEIGHT = 0.57f
-internal const val HEX_ASCII_WEIGHT = 0.24f
+internal data class HexTableMetrics(val offsetWidth: Dp, val asciiWidth: Dp)
+
+@Composable
+internal fun rememberHexTableMetrics(fontSize: TextUnit): HexTableMetrics {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(fontSize, density) {
+        fun width(text: String, weight: FontWeight) = with(density) {
+            measurer.measure(
+                AnnotatedString(text),
+                TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSize,
+                    fontWeight = weight
+                )
+            ).size.width.toDp()
+        }
+        HexTableMetrics(
+            offsetWidth = width("00000000", FontWeight.SemiBold),
+            asciiWidth = width("01234567", FontWeight.Normal)
+        )
+    }
+}
 
 /** Row tint of the odd lines, just enough to follow a long row across. */
 internal const val HEX_ZEBRA_ALPHA = 0.04f
 
+/** Horizontal breathing room inside each column, the same on the ruler and the rows. */
+private val HEX_CELL_PADDING = 4.dp
+
+/** Vertical breathing room inside a cell; the dividers span it, so rows stay flush. */
+private val HEX_CELL_VERTICAL_PADDING = 3.dp
+
 /**
- * `0  1  2  3  4  5  6  7` over the byte column is one digit per byte, and
- * `01234567` over the gutter is one character per byte.
+ * One digit per byte, two characters a column: `0` sits over the second character
+ * of `00`, `1` over the second character of the next byte, and so on. Built from
+ * [HEX_BYTES_PER_ROW] so the ruler cannot drift from the byte count.
  */
-internal const val HEX_RULER = "0  1  2  3  4  5  6  7"
+internal val HEX_RULER: String = buildString {
+    for (i in 0 until HEX_BYTES_PER_ROW) {
+        append(' ')
+        append(if (i < 10) ('0' + i) else '?')
+        append(' ')
+    }
+}.trimEnd()
+
 internal const val HEX_ASCII_RULER = "01234567"
 
 /**
- * The three-column hex table shared by the ELF and Hermes panes: offset, eight
- * bytes, ASCII gutter. Thin vertical rules separate the columns and the cells all
- * start at the left edge of their column, so the ruler above sits exactly over
- * the characters it labels.
+ * The three-column hex table shared by the ELF and Hermes panes: the offset, the
+ * bytes and the ASCII gutter, separated by 1 dp rules that run the full height of
+ * every row so they read as two continuous lines down the table. Cells pad
+ * vertically inside the row, never outside it, so consecutive rows touch.
  */
 @Composable
 internal fun HexRowLayout(
+    metrics: HexTableMetrics,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
     addressContent: @Composable () -> Unit,
@@ -660,29 +697,43 @@ internal fun HexRowLayout(
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .background(background, RoundedCornerShape(4.dp)),
+            .background(background),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.weight(HEX_ADDRESS_WEIGHT),
+            modifier = Modifier
+                .width(metrics.offsetWidth + HEX_CELL_PADDING * 2)
+                .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
             contentAlignment = Alignment.CenterStart
         ) {
             addressContent()
         }
 
-        HexColumnRule(rule)
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = rule
+        )
 
         Box(
-            modifier = Modifier.weight(HEX_BYTES_WEIGHT),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
             contentAlignment = Alignment.CenterStart
         ) {
             hexContent()
         }
 
-        HexColumnRule(rule)
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = rule
+        )
 
         Box(
-            modifier = Modifier.weight(HEX_ASCII_WEIGHT),
+            modifier = Modifier
+                .width(metrics.asciiWidth + HEX_CELL_PADDING * 2)
+                .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
             contentAlignment = Alignment.CenterStart
         ) {
             asciiContent()
@@ -690,25 +741,15 @@ internal fun HexRowLayout(
     }
 }
 
-@Composable
-private fun HexColumnRule(color: Color) {
-    Box(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(1.dp)
-            .background(color)
-    )
-}
-
 /**
- * The hex table's ruler, shared by the ELF and Hermes panes: the byte column's
- * digit sits over each byte and the gutter's `01234567` over each character,
- * under a hairline that closes the header off from the rows.
+ * The hex table's ruler: the byte digits over their bytes and `01234567` over the
+ * gutter, closed off from the rows by a hairline.
  */
 @Composable
 internal fun HexColumnHeader(
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 11.5.sp
+    fontSize: TextUnit = 11.5.sp,
+    metrics: HexTableMetrics = rememberHexTableMetrics(fontSize)
 ) {
     val colors = LocalELFTraceColors.current
     val style = TextStyle(
@@ -719,7 +760,7 @@ internal fun HexColumnHeader(
     )
     Column(modifier = modifier) {
         HexRowLayout(
-            modifier = Modifier.padding(horizontal = 2.dp),
+            metrics = metrics,
             addressContent = { Text("OFFSET", style = style, maxLines = 1, softWrap = false) },
             hexContent = { Text(HEX_RULER, style = style, maxLines = 1, softWrap = false) },
             asciiContent = { Text(HEX_ASCII_RULER, style = style, maxLines = 1, softWrap = false) }
@@ -727,7 +768,6 @@ internal fun HexColumnHeader(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 3.dp)
                 .height(1.dp)
                 .background(colors.border.copy(alpha = 0.6f))
         )

@@ -1521,26 +1521,24 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
-        // The same card, column header and 8-byte rows as the ELF hex tab.
+        // The same edge-to-edge table, column rules and 8-byte rows as the ELF hex tab.
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(colors.card, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             ClampedCodeFontScale {
+                val metrics = rememberHexTableMetrics(11.sp)
                 SelectionContainer {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        flingBehavior = rememberMomentumFlingBehavior(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        flingBehavior = rememberMomentumFlingBehavior()
                     ) {
                         item(key = "hex_header") {
-                            HexColumnHeader(fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+                            HexColumnHeader(metrics = metrics, fontSize = 11.sp)
                         }
                         itemsIndexed(rows) { index, row ->
-                            HermesHexRowView(row, zebra = index % 2 == 1)
+                            HermesHexRowView(row, metrics = metrics, zebra = index % 2 == 1)
                         }
                     }
                 }
@@ -1561,7 +1559,8 @@ internal fun hexRows(page: HermesHexPage): List<HermesHexRow> {
         val hex = chunk.joinToString(" ") { "%02X".format(it) }
         val ascii = chunk.joinToString("") { b ->
             val c = b.toInt() and 0xff
-            if (c in 32..126) c.toChar().toString() else "."
+            // MT Manager renders control and high bytes as blanks, not dots.
+            if (c in 0x20..0x7e) c.toChar().toString() else " "
         }
         HermesHexRow(address = address, hex = hex, ascii = ascii)
     }
@@ -1580,17 +1579,21 @@ internal fun hexLines(page: HermesHexPage): List<String> =
 /**
  * One hex row in the same three columns as the ELF hex tab: the offset in the
  * theme accent, the bytes in the hex colour and the ASCII gutter in the operand
- * colour. [HexRowLayout] shares the row 0.19 / 0.57 / 0.24 between the offset, the
- * bytes and the gutter, rules separate the columns, and [zebra] tints every other
- * row so a long line is easy to follow. The gutter is padded to eight characters
- * so a short last row keeps the byte column in place.
+ * colour. [HexRowLayout] sizes the offset and the gutter to eight monospace
+ * characters and gives the bytes the rest, rules separate the columns, and
+ * [zebra] tints every other row so a long line is easy to follow. The gutter is
+ * padded to eight characters so a short last row keeps the byte column in place.
  */
 @Composable
-internal fun HermesHexRowView(row: HermesHexRow, zebra: Boolean = false) {
+internal fun HermesHexRowView(
+    row: HermesHexRow,
+    metrics: HexTableMetrics = rememberHexTableMetrics(11.sp),
+    zebra: Boolean = false
+) {
     val colors = LocalELFTraceColors.current
     HexRowLayout(
+        metrics = metrics,
         background = if (zebra) colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA) else Color.Transparent,
-        modifier = Modifier.padding(vertical = 2.dp, horizontal = 2.dp),
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
