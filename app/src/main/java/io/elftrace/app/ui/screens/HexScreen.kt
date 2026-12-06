@@ -21,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -209,7 +211,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     )
                                 },
                                 hexContent = {
-                                    HexByteCells(hexFormatted, colors.hexBytes)
+                                    HexByteCells(hexFormatted, colors.hexBytes, midRule = true)
                                 },
                                 asciiContent = {
                                     Text(
@@ -673,24 +675,42 @@ internal val HEX_RULER: String = (0 until HEX_BYTES_PER_ROW).joinToString(" ")
 
 internal const val HEX_ASCII_RULER = "01234567"
 
+/** Hairline between byte 3 and byte 4, grouping a row into its two 4-byte words. */
+internal val HEX_MID_RULE_WIDTH = 0.5.dp
+
+/** Quiet enough to group the words without competing with the column rules. */
+internal const val HEX_MID_RULE_ALPHA = 0.4f
+
 /**
  * The eight cells of the byte column, spread edge to edge: each cell takes an equal
  * share of the width and centres its text, so the bytes fill the column between the
  * rules instead of bunching against the left one, and the ruler above them lines up
  * digit for byte. A short last row keeps its empty cells, so its bytes stay under
  * their own digits.
+ *
+ * [midRule] paints a hairline on the left edge of byte 4 behind the text, so it takes
+ * no width and cannot push a byte off its ruler digit.
  */
 @Composable
 internal fun HexByteCells(
     text: String,
     color: Color,
     fontSize: TextUnit = HEX_TABLE_FONT_SIZE,
-    fontWeight: FontWeight = FontWeight.Normal
+    fontWeight: FontWeight = FontWeight.Normal,
+    midRule: Boolean = false
 ) {
     val cells = remember(text) { text.split(' ').filter { it.isNotEmpty() } }
+    val midRuleColor = LocalELFTraceColors.current.border.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(modifier = Modifier.fillMaxWidth()) {
         for (i in 0 until HEX_BYTES_PER_ROW) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            val midLine = if (midRule && i == HEX_BYTES_PER_ROW / 2) {
+                Modifier.drawBehind {
+                    drawRect(midRuleColor, size = Size(HEX_MID_RULE_WIDTH.toPx(), size.height))
+                }
+            } else {
+                Modifier
+            }
+            Box(modifier = Modifier.weight(1f).then(midLine), contentAlignment = Alignment.Center) {
                 Text(
                     text = cells.getOrElse(i) { "" },
                     color = color,
@@ -708,14 +728,20 @@ internal fun HexByteCells(
 /**
  * The three-column hex table shared by the ELF and Hermes panes: the offset, the
  * bytes and the ASCII gutter, separated by 1 dp rules that run the full height of
- * every row so they read as two continuous lines down the table. Cells pad
- * vertically inside the row, never outside it, so consecutive rows touch.
+ * every row so they read as continuous lines down the table. The byte and ASCII
+ * panes are split by a double rule, as in MT Manager. Cells pad vertically inside
+ * the row, never outside it, so consecutive rows touch.
+ *
+ * [columnRules] is false for the ruler: the rules keep their width but are not
+ * painted, so the header shows one clean rule under it and the digits stay over
+ * their columns.
  */
 @Composable
 internal fun HexRowLayout(
     metrics: HexTableMetrics,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
+    columnRules: Boolean = true,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
@@ -738,11 +764,7 @@ internal fun HexRowLayout(
             addressContent()
         }
 
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = rule
-        )
+        HexColumnRule(rule = rule, painted = columnRules)
 
         Box(
             modifier = Modifier
@@ -753,11 +775,10 @@ internal fun HexRowLayout(
             hexContent()
         }
 
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = rule
-        )
+        // MT Manager splits the byte pane from the text pane with a double rule.
+        HexColumnRule(rule = rule, painted = columnRules)
+        Spacer(modifier = Modifier.width(HEX_PANE_GAP))
+        HexColumnRule(rule = rule, painted = columnRules)
 
         Box(
             modifier = Modifier
@@ -770,10 +791,30 @@ internal fun HexRowLayout(
     }
 }
 
+/** Transparent space between the two rules that separate the byte and ASCII panes. */
+internal val HEX_PANE_GAP = 2.dp
+
+/**
+ * A column rule that keeps its width when it is not painted, so the ruler and the
+ * rows share one set of column positions either way.
+ */
+@Composable
+private fun HexColumnRule(rule: Color, painted: Boolean) {
+    if (painted) {
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = rule
+        )
+    } else {
+        Spacer(modifier = Modifier.fillMaxHeight().width(1.dp))
+    }
+}
+
 /**
  * The hex table's ruler: the byte digits over their bytes and `01234567` over the
  * gutter, closed off from the rows by a hairline. The cell over the offsets stays
- * blank, as in MT Manager.
+ * blank and the ruler carries no vertical rules, as in MT Manager.
  */
 @Composable
 internal fun HexColumnHeader(
@@ -791,6 +832,8 @@ internal fun HexColumnHeader(
     Column(modifier = modifier) {
         HexRowLayout(
             metrics = metrics,
+            // Only the rule under the ruler: the columns start on the rows below it.
+            columnRules = false,
             // MT Manager leaves the cell above the offsets blank.
             addressContent = {},
             hexContent = { HexByteCells(HEX_RULER, colors.textSecondary, fontSize, FontWeight.Bold) },

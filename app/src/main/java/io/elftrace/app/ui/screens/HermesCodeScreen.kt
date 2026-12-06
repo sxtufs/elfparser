@@ -1606,7 +1606,7 @@ internal fun HermesHexRowView(
             )
         },
         hexContent = {
-            HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE)
+            HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE, midRule = true)
         },
         asciiContent = {
             Text(

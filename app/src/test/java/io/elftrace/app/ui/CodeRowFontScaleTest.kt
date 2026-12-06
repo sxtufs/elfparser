@@ -200,6 +200,7 @@ class CodeRowFontScaleTest {
                     Column(Modifier.width(column.dp)) {
                         HexByteCells(HEX_RULER, DarkThemeColors.textSecondary, fontWeight = FontWeight.Bold)
                         HexByteCells("41 41 41 41 41 41 41 41", DarkThemeColors.hexBytes)
+                        HexByteCells("42 42 42 42 42 42 42 42", DarkThemeColors.hexBytes, midRule = true)
                     }
                 }
             }
@@ -226,6 +227,17 @@ class CodeRowFontScaleTest {
                 1.0
             )
             assertTrue("byte $i fits its cell", cell.boundsInRoot.width.toDouble() < cellWidth.toDouble())
+        }
+        // The 4-byte mid rule is painted behind the text: it moves no byte.
+        val ruled = compose.onAllNodesWithText("42").fetchSemanticsNodes()
+        assertEquals("one cell per byte in the ruled row", HEX_BYTES_PER_ROW, ruled.size)
+        ruled.forEachIndexed { i, cell ->
+            assertEquals(
+                "the mid rule takes no width at byte $i",
+                cells[i].boundsInRoot.center.x.toDouble(),
+                cell.boundsInRoot.center.x.toDouble(),
+                0.5
+            )
         }
     }
 
@@ -280,5 +292,14 @@ class CodeRowFontScaleTest {
         }
         assertTrue("bytes start after the offset", cells.first().boundsInRoot.left > offset.right)
         assertTrue("the gutter starts after the bytes", ascii.left > cells.last().boundsInRoot.right)
+        // Two 1 dp rules with a 2 dp gap, plus the 4 dp padding on each side of them.
+        val cellWidth = cells[1].boundsInRoot.center.x - cells[0].boundsInRoot.center.x
+        val byteRight = cells.last().boundsInRoot.center.x + cellWidth / 2
+        assertEquals(
+            "the double pane rule separates the panes",
+            (12f * pxPerDp).toDouble(),
+            (ascii.left - byteRight).toDouble(),
+            1.5
+        )
     }
 }
