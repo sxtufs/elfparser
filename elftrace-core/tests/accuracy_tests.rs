@@ -2141,3 +2141,92 @@ fn test_many_opens_through_one_path() {
     }
     let _ = std::fs::remove_file(&shared);
 }
+
+/// A callee-saved register that is saved from a parameter *and* reassigned
+/// elsewhere is not a pure copy. Aliasing it globally rewrites every use, so a
+/// compare of the parameter against the reused register rendered as `a1 == a1`
+/// (a tautological compare that `-Werror` rejects). Seen on `hbcFunctions0`,
+/// where `mov x21, x1` in one arm aliased the `mov x21, #imm` / `cmp x1, x21`
+/// in another.
+#[test]
+fn callee_saved_register_written_twice_is_not_aliased_to_a_param() {
+    use elftrace::decompiler::arch::ArchKind;
+    use elftrace::decompiler::codegen::CodeGenerator;
+    use elftrace::decompiler::ir::{BinaryOp, IrBlock, IrFunction, IrStmt, ParamInfo};
+
+    let ctx = ElfContext::open("tests/fixtures/emu_sample.so").unwrap();
+    let x21 = || IrExpr::reg("x21", IrType::Int64);
+    let x1 = || IrExpr::reg("x1", IrType::Int64);
+    let eq = || IrExpr::Binary(BinaryOp::Eq, Box::new(x1()), Box::new(x21()), IrType::Int32);
+    let func = IrFunction {
+        name: "reused_callee_saved".to_string(),
+        start_address: 0x1000,
+        size: 0x40,
+        blocks: vec![
+            IrBlock {
+                id: 0,
+                start_address: 0x1000,
+                end_address: 0x1020,
+                stmts: vec![
+                    IrStmt::Assign {
+                        dst: x21(),
+                        src: IrExpr::Const(0x8000_0000_0000_0000),
+                    },
+                    IrStmt::Branch {
+                        cond: Some(eq()),
+                        target: 0x1020,
+                    },
+                    IrStmt::Assign {
+                        dst: x21(),
+                        src: x1(),
+                    },
+                    IrStmt::Branch {
+                        cond: None,
+                        target: 0x1020,
+                    },
+                ],
+            },
+            IrBlock {
+                id: 1,
+                start_address: 0x1020,
+                end_address: 0x1040,
+                stmts: vec![IrStmt::Branch {
+                    cond: Some(IrExpr::Binary(
+                        BinaryOp::Ne,
+                        Box::new(x1()),
+                        Box::new(IrExpr::Const(0)),
+                        IrType::Int32,
+                    )),
+                    target: 0x1040,
+                }],
+            },
+        ],
+        ret_type: IrType::Int64,
+        ret_reg: "x0".to_string(),
+        base_stack_offset: 0,
+        inferred_params: vec![
+            ParamInfo {
+                name: "a0".to_string(),
+                ty: IrType::Int64,
+                is_ptr: false,
+                is_fn_ptr: false,
+            },
+            ParamInfo {
+                name: "a1".to_string(),
+                ty: IrType::Int64,
+                is_ptr: false,
+                is_fn_ptr: false,
+            },
+        ],
+    };
+
+    let c = CodeGenerator::new(&ctx, ArchKind::AArch64).generate_c_pseudocode(&func);
+    assert!(
+        c.contains("a1 == x21"),
+        "reused callee-saved register must keep its own name:\n{c}"
+    );
+    assert!(
+        !c.contains("a1 == a1"),
+        "tautological compare from a global alias:\n{c}"
+    );
+}

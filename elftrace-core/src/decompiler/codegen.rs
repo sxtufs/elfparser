@@ -138,8 +138,15 @@ impl<'a> CodeGenerator<'a> {
             }
         }
 
-        // Propagate aliases where a register is saved from an incoming argument register
-        let mut reg_aliases: HashMap<String, String> = HashMap::new();
+        // Propagate aliases where a register is saved from an incoming argument register.
+        // A register only aliases a parameter when it is written EXACTLY ONCE in the
+        // whole function and that write copies a parameter register. Callee-saved
+        // registers are spilled and reused (e.g. `mov x21, x1` in one arm, `mov x21,
+        // #imm` in another); aliasing them globally rewrites every use, so a compare
+        // of the parameter with a reused register renders as `a1 == a1`.
+        let norm_reg = |r: &str| self.arch.normalize_sub_register(&r.to_lowercase());
+        let mut write_counts: HashMap<String, usize> = HashMap::new();
+        let mut copies: HashMap<String, String> = HashMap::new();
         for block in &func.blocks {
             for stmt in &block.stmts {
                 if let IrStmt::Assign {
@@ -147,40 +154,42 @@ impl<'a> CodeGenerator<'a> {
                     src,
                 } = stmt
                 {
-                    let d_lower = d.to_lowercase();
-                    if matches!(d_lower.as_str(), "rax" | "eax" | "x0" | "w0" | "r0") {
-                        continue;
-                    }
-                    // Only track aliases for CALLEE-SAVED registers (AArch64 x19-x30,
-                    // x86-64 rbx/rbp/r12-r15, ARM32 r4-r11/lr). Caller-saved registers
-                    // (x0-x18 for AArch64, rax/rcx/rdx/rsi/rdi/r8-r11 for x86-64) are
-                    // reused across calls; aliasing them to a parameter name produces
-                    // WRONG output at call sites because the parameter's backing
-                    // register may be reassigned before the alias is consumed.
-                    //
-                    // Example that motivates this: `x3 = x0` (alias x3 -> a0) followed
-                    // by `x0 = malloc(...)` followed by `bl pthread_create(x0,...,x3)`.
-                    // Without the fix, arg 4 renders as `a0` (malloc's value), not
-                    // x3's actual value (the ORIGINAL a0 param).
-                    if !self.arch.is_callee_saved(&d_lower) {
-                        continue;
-                    }
-                    // Second check: drop the alias if the destination is reassigned
-                    // anywhere else in the function. Callee-saved registers CAN be
-                    // reassigned legitimately; when they are, they are no longer a
-                    // pure copy of the parameter.
-                    let already_aliased = reg_aliases.contains_key(&d_lower);
-                    if already_aliased {
-                        reg_aliases.remove(&d_lower);
-                        continue;
-                    }
+                    let d_norm = norm_reg(d);
+                    *write_counts.entry(d_norm.clone()).or_insert(0) += 1;
                     if let IrExpr::Reg(s, _) = src {
-                        let s_lower = s.to_lowercase();
-                        if let Some(p) = param_reg_map.get(&s_lower) {
-                            reg_aliases.insert(d_lower.clone(), p.clone());
-                        }
+                        copies.insert(d_norm, s.to_lowercase());
                     }
                 }
+            }
+        }
+
+        let mut reg_aliases: HashMap<String, String> = HashMap::new();
+        for (d_norm, src_reg) in &copies {
+            if write_counts.get(d_norm).copied().unwrap_or(0) != 1 {
+                continue;
+            }
+            if matches!(d_norm.as_str(), "rax" | "eax" | "x0" | "w0" | "r0") {
+                continue;
+            }
+            // Only track aliases for CALLEE-SAVED registers (AArch64 x19-x30,
+            // x86-64 rbx/rbp/r12-r15, ARM32 r4-r11/lr). Caller-saved registers
+            // (x0-x18 for AArch64, rax/rcx/rdx/rsi/rdi/r8-r11 for x86-64) are
+            // reused across calls; aliasing them to a parameter name produces
+            // WRONG output at call sites because the parameter's backing
+            // register may be reassigned before the alias is consumed.
+            //
+            // Example that motivates this: `x3 = x0` (alias x3 -> a0) followed
+            // by `x0 = malloc(...)` followed by `bl pthread_create(x0,...,x3)`.
+            // Without the fix, arg 4 renders as `a0` (malloc's value), not
+            // x3's actual value (the ORIGINAL a0 param).
+            if !self.arch.is_callee_saved(d_norm) {
+                continue;
+            }
+            if let Some(p) = param_reg_map
+                .get(src_reg.as_str())
+                .or_else(|| param_reg_map.get(&norm_reg(src_reg)))
+            {
+                reg_aliases.insert(d_norm.clone(), p.clone());
             }
         }
         param_reg_map.extend(reg_aliases);
