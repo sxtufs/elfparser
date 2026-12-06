@@ -12,7 +12,9 @@ use elftrace::decompiler::generate_flowchart_text;
 use elftrace::decompiler::ir::IrStmt;
 use elftrace::decompiler::structuring::cfgraph::CfGraph;
 use elftrace::decompiler::structuring::jumptable::{recover, JumpTable, MAX_CASES};
+use elftrace::disasm::disassemble;
 use elftrace::elf_parser::ElfContext;
+use elftrace::xref::path_to_offset;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -360,5 +362,111 @@ jump_huge:
         )
         .is_none(),
         "more than MAX_CASES entries must be rejected"
+    );
+}
+
+const BRANCHING: &str = r#"
+    .text
+    .globl path_branch
+    .type path_branch, %function
+path_branch:
+    cmp w0, #1
+    b.eq .Lpb_one
+    cmp w0, #2
+    b.eq .Lpb_two
+    mov w0, #0
+    ret
+.Lpb_one:
+    mov w0, #1
+    ret
+.Lpb_two:
+    mov w0, #2
+    ret
+    .size path_branch, .-path_branch
+"#;
+
+fn instruction_address(
+    ctx: &ElfContext,
+    addr: u64,
+    size: u64,
+    mnemonic: &str,
+    op_prefix: &str,
+) -> u64 {
+    let off = ctx.vaddr_to_offset(addr).expect("function offset") as usize;
+    let e_machine = ctx.get_info().unwrap().e_machine;
+    let code = disassemble(&ctx.raw[off..], addr, size, e_machine, false).expect("disassemble");
+    code.data
+        .iter()
+        .find(|i| i.mnemonic == mnemonic && i.op_str.trim().starts_with(op_prefix))
+        .unwrap_or_else(|| panic!("no `{mnemonic} {op_prefix}` instruction"))
+        .address
+}
+
+#[test]
+fn path_to_offset_reports_true_and_false_branch_decisions() {
+    let fixture = assemble("path_branch", BRANCHING);
+    let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
+    let (addr, size) = symbol(&ctx, "path_branch");
+    let target = instruction_address(&ctx, addr, size, "mov", "w0, #2");
+
+    let found = path_to_offset(&ctx, target);
+    assert_eq!(found.error, None);
+    assert_eq!(found.function_address, addr);
+    assert_eq!(found.block_address, target);
+    assert_eq!(found.function_offset, target - addr);
+    assert_eq!(
+        found
+            .decision_points
+            .iter()
+            .map(|d| d.edge.as_str())
+            .collect::<Vec<_>>(),
+        vec!["FALSE", "TRUE"]
+    );
+    assert!(
+        found.decision_points[0].instruction.contains("cmp w0, #1"),
+        "{:?}",
+        found.decision_points[0]
+    );
+    assert!(
+        found.decision_points[0].instruction.contains("b.eq"),
+        "{:?}",
+        found.decision_points[0]
+    );
+    assert!(
+        found.decision_points[1].instruction.contains("cmp w0, #2"),
+        "{:?}",
+        found.decision_points[1]
+    );
+    for dp in &found.decision_points {
+        assert!(dp.address >= addr && dp.address < addr + size);
+        assert!(dp.target_address >= addr && dp.target_address < addr + size);
+    }
+    assert_eq!(found.decision_points[1].target_address, target);
+}
+
+#[test]
+fn path_to_offset_reports_a_recovered_jump_table_case() {
+    let fixture = assemble("jump_relative", RELATIVE);
+    let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
+    let (addr, size) = symbol(&ctx, "jump_relative");
+    let (_, _, jt) = dispatch_block(&ctx, addr, size);
+    let (_, case_one) = jt
+        .cases
+        .iter()
+        .find(|(value, _)| *value == 1)
+        .expect("case 1");
+
+    let found = path_to_offset(&ctx, *case_one);
+    assert_eq!(found.error, None);
+    let decision = found
+        .decision_points
+        .iter()
+        .find(|d| d.edge == "case 1")
+        .unwrap_or_else(|| panic!("no case 1 decision: {:?}", found.decision_points));
+    assert_eq!(decision.target_address, *case_one);
+    assert!(
+        found.decision_points.iter().any(|d| d.edge == "FALSE"),
+        "the bounds check must be reported: {:?}",
+        found.decision_points
     );
 }

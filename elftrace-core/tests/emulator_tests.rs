@@ -1181,3 +1181,43 @@ fn a_call_that_never_returns_stops_the_run_by_name() {
         assert!(note.contains("would have ended"), "{file}: {note}");
     }
 }
+
+#[test]
+fn stop_at_halts_on_the_requested_instruction() {
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_add");
+    let target = address + 4;
+    let options = EmulationOptions {
+        args: vec![2, 3],
+        stop_at: Some(target),
+        ..EmulationOptions::default()
+    };
+    let run = emulate_function(&ctx.raw[..], address, &options)
+        .unwrap_or_else(|e| panic!("emu_add: {e}"));
+    assert!(!run.returned, "stop_at must not report a normal return");
+    assert_eq!(run.stop_reason, format!("reached target 0x{target:x}"));
+    assert!(
+        run.trace.iter().any(|step| step.address == address),
+        "the trace must show the block that was running: {:?}",
+        run.trace
+    );
+    // The trace names block starts, not every instruction: a target inside the
+    // first block is named by stop_reason, not by a row of its own.
+    assert_eq!(run.trace.first().map(|step| step.address), Some(address));
+}
+
+#[test]
+fn stop_at_outside_an_executable_segment_is_refused() {
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_add");
+    let options = EmulationOptions {
+        stop_at: Some(address + 0x10_0000),
+        ..EmulationOptions::default()
+    };
+    let error = emulate_function(&ctx.raw[..], address, &options)
+        .expect_err("a stop address in no executable segment must be refused");
+    assert!(
+        error.contains("not inside an executable segment"),
+        "{error}"
+    );
+}

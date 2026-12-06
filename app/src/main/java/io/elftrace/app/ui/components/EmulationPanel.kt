@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.EmuTraceStep
+import io.elftrace.app.core.models.PathDecisionPoint
+import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 
@@ -46,6 +48,8 @@ fun EmulationPanel(
     onClose: (() -> Unit)? = null,
     /** Jump to a trace row's address in Code > Disasm. Absent = rows not tappable. */
     onOpenTrace: ((Long, String?) -> Unit)? = null,
+    /** Static decision-point path to an offset. Absent = no Target field. */
+    pathToOffset: ((Long, (PathToOffsetReport) -> Unit) -> Unit)? = null,
     /** Draw the `symbol · address` line under the result title. Off when the
      *  screen above already shows both in its back-bar. */
     showContext: Boolean = true,
@@ -58,6 +62,9 @@ fun EmulationPanel(
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
+    var targetInput by remember(address) { mutableStateOf("") }
+    var pathLoading by remember(address) { mutableStateOf(false) }
+    var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
     var running by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
     var traceExpanded by remember(address) { mutableStateOf(false) }
@@ -140,6 +147,92 @@ fun EmulationPanel(
                 color = colors.textSecondary,
                 fontSize = 10.sp
             )
+            if (pathToOffset != null) {
+                Spacer(Modifier.height(12.dp))
+                PanelLabel("TARGET", colors)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = targetInput,
+                        onValueChange = {
+                            targetInput = it
+                            pathReport = null
+                        },
+                        label = { Text("Offset") },
+                        placeholder = { Text("0x6bc98") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val target = parseOffset(targetInput) ?: return@OutlinedButton
+                            pathLoading = true
+                            pathToOffset(target) { found ->
+                                pathLoading = false
+                                pathReport = found
+                            }
+                        },
+                        enabled = !pathLoading && parseOffset(targetInput) != null,
+                        modifier = Modifier.height(44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Text(
+                            text = if (pathLoading) "…" else "Path",
+                            color = colors.primary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Paste a crash or backtrace offset: Path lists the branch decisions, Run stops there.",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+                val found = pathReport
+                if (found != null) {
+                    Spacer(Modifier.height(8.dp))
+                    if (found.error != null) {
+                        Text(found.error, color = colors.fault, fontSize = 10.sp)
+                    } else {
+                        Text(
+                            text = "PATH  " +
+                                (found.function_name.ifBlank { "function" }) +
+                                " + 0x" + found.function_offset.toString(16) +
+                                "  →  0x" + "%08X".format(found.target_address),
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (found.decision_points.isEmpty()) {
+                            Text(
+                                text = "No branch decisions before this offset.",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        } else {
+                            found.decision_points.forEach { point ->
+                                EmuPathRow(point, colors, onOpenTrace)
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(18.dp))
             val start: (Boolean) -> Unit = { withObject ->
                 running = true
@@ -153,6 +246,7 @@ fun EmulationPanel(
                 if (stringInput.isNotBlank()) {
                     obj.put("stack_string", stringInput)
                 }
+                parseOffset(targetInput)?.let { obj.put("stop_at", it) }
                 if (withObject) {
                     obj.put("construct_this", true)
                 }
@@ -540,6 +634,62 @@ private fun EmuResultRow(label: String, value: String, colors: ELFTraceColors) {
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp
+        )
+    }
+}
+
+/** Accept `0x6bc98`, decimal `441496`, or bare hex `6bc98`. */
+private fun parseOffset(input: String): Long? {
+    val text = input.trim()
+    if (text.isEmpty()) return null
+    return try {
+        val value = when {
+            text.startsWith("0x", ignoreCase = true) -> text.substring(2).toLong(16)
+            text.all { it.isDigit() } -> text.toLong()
+            else -> text.toLong(16)
+        }
+        value.takeIf { it >= 0 }
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
+
+/** One flat decision row: edge, branch address, then `cmp ...; b...`. */
+@Composable
+private fun EmuPathRow(
+    point: PathDecisionPoint,
+    colors: ELFTraceColors,
+    onOpen: ((Long, String?) -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onOpen != null) Modifier.clickable { onOpen(point.address, point.instruction) } else Modifier)
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = point.edge,
+            color = colors.primary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            modifier = Modifier.width(52.dp)
+        )
+        Text(
+            text = "0x" + "%08X".format(point.address),
+            color = colors.address,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            modifier = Modifier.width(88.dp)
+        )
+        Text(
+            text = point.instruction,
+            color = colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }

@@ -364,3 +364,24 @@ data class EmulationReport(
     val summary: String = "",
     val error: String? = null
 )
+
+/** One branch on the static path from a function entry to a target offset. */
+data class PathDecisionPoint(
+    val address: Long = 0,
+    /** Condition plus branch, e.g. `cmp w8, #1; b.ne #0x6bc98`. */
+    val instruction: String = "",
+    /** `TRUE`, `FALSE`, `case N` or `default`. */
+    val edge: String = "",
+    val target_address: Long = 0
+)
+
+/** Static decision-point path to a virtual address inside one function. */
+data class PathToOffsetReport(
+    val target_address: Long = 0,
+    val function_address: Long = 0,
+    val function_name: String = "",
+    val block_address: Long = 0,
+    val function_offset: Long = 0,
+    val decision_points: List<PathDecisionPoint> = emptyList(),
+    val error: String? = null
+)

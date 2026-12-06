@@ -83,6 +83,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Native Cross-References (XREF) & Call Hierarchy
         @JvmStatic private external fun getXrefs(handle: Long, address: Long): String
         @JvmStatic private external fun getHierarchy(handle: Long, address: Long): String
+        @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         // Quick Patcher
         @JvmStatic private external fun quickPatch(handle: Long, address: Long, patchType: Int, thumb: Boolean): String
@@ -254,6 +255,25 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             gson.fromJson(json, CallHierarchy::class.java) ?: CallHierarchy()
         } catch (e: Exception) {
             CallHierarchy()
+        }
+    }
+
+    /** Static branch decisions on the path from the function entry to [address]. */
+    fun pathToOffset(address: Long): PathToOffsetReport {
+        val json = try {
+            pathToOffset0(handle, address)
+        } catch (e: Exception) {
+            return PathToOffsetReport(error = e.message ?: "Path lookup failed")
+        }
+        return try {
+            val report = gson.fromJson(json, PathToOffsetReport::class.java)
+                ?: return PathToOffsetReport(error = "Empty path response")
+            report.copy(
+                function_name = report.function_name.orEmpty(),
+                decision_points = report.decision_points.orEmpty()
+            )
+        } catch (e: Exception) {
+            PathToOffsetReport(error = e.message ?: "Bad path response")
         }
     }
 

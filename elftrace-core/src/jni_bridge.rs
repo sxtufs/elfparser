@@ -636,6 +636,31 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getHierarchy(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_pathToOffset0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+) -> jstring {
+    if handle == 0 {
+        return env
+            .new_string("{\"error\":\"Invalid handle\"}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    let ctx = &*(handle as *const ElfContext);
+    guard_jstring(
+        &mut env,
+        "{\"error\":\"panic while resolving the path\"}",
+        |env| {
+            let found = crate::xref::path_to_offset(ctx, address as u64);
+            let json = serde_json::to_string(&found).unwrap_or_else(|_| "{}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
     mut env: JNIEnv,
     _class: JClass,
@@ -690,6 +715,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             .get("synthetic_this")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
         let json = match crate::emulator::emulate_function(&ctx.raw[..], address as u64, &options) {
             Ok(run) => {
                 let mut warnings: Vec<serde_json::Value> = Vec::new();

@@ -336,6 +336,7 @@ const TOOL_NAMES: &[&str] = &[
     "undo",
     "save",
     "emulate_function",
+    "path_to_offset",
     "build_signatures",
     "identify_functions",
     "triage_constant",
@@ -606,8 +607,17 @@ fn tool_definitions() -> Value {
                 "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
-                "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)")
+                "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)"),
+                "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'")
             }), &["path"])
+        },
+        {
+            "name": "path_to_offset",
+            "description": "Static path to a target address: find the function and basic block that contain it, walk the CFG backwards from the function entry, and list every branch decision on the shortest path (branch address, condition + branch, TRUE/FALSE/case N/default, and the edge's target). Use it on a crash offset or backtrace address to see which checks select that path. Addresses are image-relative.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Target virtual address (hex or decimal), e.g. from a crash log or backtrace")
+            }), &["path", "address"])
         },
         {
             "name": "apk_list",
@@ -1066,6 +1076,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
         "emulate_function" => tool_emulate_function(host, args),
+        "path_to_offset" => tool_path_to_offset(host, args),
         "build_signatures" => tool_build_signatures(host, args),
         "identify_functions" => tool_identify_functions(host, args),
         "triage_constant" => tool_triage_constant(host, args),
@@ -1894,6 +1905,10 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         capture_writes: optional_bool(args, "capture_writes", true),
         construct_this: optional_bool(args, "construct_this", false),
         synthetic_this: optional_bool(args, "synthetic_this", false),
+        stop_at: match args.get("stop_at") {
+            None | Some(Value::Null) => None,
+            _ => Some(address_arg(args, "stop_at")?),
+        },
     };
 
     let ctx = host.context(&path)?;
@@ -2015,6 +2030,19 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "summary": run.summary(),
     })
     .to_string())
+}
+
+/// Static path to a crash offset: function, block and the branch decisions on
+/// the shortest entry-to-target path.
+fn tool_path_to_offset(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx = host.context(&path)?;
+    let found = crate::xref::path_to_offset(ctx, address);
+    if let Some(error) = &found.error {
+        return Err(error.clone());
+    }
+    serde_json::to_string(&found).map_err(|e| format!("Failed to encode path: {}", e))
 }
 
 fn tool_elf_info(host: &mut Host, args: &Value) -> Result<String, String> {
