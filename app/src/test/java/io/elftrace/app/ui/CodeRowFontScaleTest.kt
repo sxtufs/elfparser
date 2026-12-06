@@ -12,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -33,12 +35,15 @@ import io.elftrace.app.ui.screens.HermesHexRowView
 import io.elftrace.app.ui.screens.HexByteCells
 import io.elftrace.app.ui.screens.HexColumnHeader
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
+import io.elftrace.app.ui.screens.HEX_COLUMN_RULE_ALPHA
+import io.elftrace.app.ui.screens.HEX_MID_RULE_ALPHA
 import io.elftrace.app.ui.screens.HEX_RULER
 import io.elftrace.app.ui.screens.HEX_TABLE_FONT_SCALE_CAP
 import io.elftrace.app.ui.screens.HEX_TABLE_FONT_SIZE
 import io.elftrace.app.ui.screens.hexRows
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
+import io.elftrace.app.ui.theme.LightThemeColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -301,5 +306,52 @@ class CodeRowFontScaleTest {
             (ascii.left - byteRight).toDouble(),
             1.5
         )
+    }
+
+    /**
+     * The rules are chrome the eye has to read: `textSecondary` at
+     * [HEX_COLUMN_RULE_ALPHA] is about 1.6:1 on the day row and 1.9:1 at night,
+     * where the old `border` at 0.6 was ~1.1:1 and 1.3:1. The 4-byte mid rule is
+     * visible too, but stays quieter than the rules it divides.
+     */
+    @Test
+    fun hex_table_rules_stay_visible_in_both_palettes() {
+        listOf(DarkThemeColors, LightThemeColors).forEach { palette ->
+            val mode = if (palette.isDark) "night" else "day"
+            val rule = palette.textSecondary
+                .copy(alpha = HEX_COLUMN_RULE_ALPHA)
+                .compositeOver(palette.surface)
+            val mid = palette.textSecondary
+                .copy(alpha = HEX_MID_RULE_ALPHA)
+                .compositeOver(palette.surface)
+            val ruleContrast = contrastRatio(rule, palette.surface)
+            val midContrast = contrastRatio(mid, palette.surface)
+            assertTrue(
+                "$mode column rule reads (${"%.2f".format(ruleContrast)}:1)",
+                ruleContrast >= 1.5
+            )
+            assertTrue(
+                "$mode 4-byte rule reads (${"%.2f".format(midContrast)}:1)",
+                midContrast >= 1.3
+            )
+            assertTrue(
+                "$mode 4-byte rule stays quieter than the column rule",
+                midContrast < ruleContrast
+            )
+        }
+    }
+
+    private fun contrastRatio(a: Color, b: Color): Double {
+        val la = relativeLuminance(a)
+        val lb = relativeLuminance(b)
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    private fun relativeLuminance(color: Color): Double {
+        fun channel(v: Float): Double {
+            val s = v.toDouble()
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
     }
 }

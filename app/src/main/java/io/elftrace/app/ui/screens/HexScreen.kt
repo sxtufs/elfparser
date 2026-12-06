@@ -678,8 +678,15 @@ internal const val HEX_ASCII_RULER = "01234567"
 /** Hairline between byte 3 and byte 4, grouping a row into its two 4-byte words. */
 internal val HEX_MID_RULE_WIDTH = 0.5.dp
 
+/**
+ * Alpha of the column rules and the ruler's bottom hairline, over [HEX_COLUMN_RULE].
+ * `textSecondary` at this alpha is a crisp line on the row background in both
+ * palettes, where the old `border` at 0.6 blended almost into the surface.
+ */
+internal const val HEX_COLUMN_RULE_ALPHA = 0.35f
+
 /** Quiet enough to group the words without competing with the column rules. */
-internal const val HEX_MID_RULE_ALPHA = 0.4f
+internal const val HEX_MID_RULE_ALPHA = 0.22f
 
 /**
  * The eight cells of the byte column, spread edge to edge: each cell takes an equal
@@ -700,7 +707,7 @@ internal fun HexByteCells(
     midRule: Boolean = false
 ) {
     val cells = remember(text) { text.split(' ').filter { it.isNotEmpty() } }
-    val midRuleColor = LocalELFTraceColors.current.border.copy(alpha = HEX_MID_RULE_ALPHA)
+    val midRuleColor = LocalELFTraceColors.current.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(modifier = Modifier.fillMaxWidth()) {
         for (i in 0 until HEX_BYTES_PER_ROW) {
             val midLine = if (midRule && i == HEX_BYTES_PER_ROW / 2) {
@@ -747,7 +754,7 @@ internal fun HexRowLayout(
     asciiContent: @Composable () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
-    val rule = colors.border.copy(alpha = 0.6f)
+    val rule = colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -843,7 +850,7 @@ internal fun HexColumnHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(colors.border.copy(alpha = 0.6f))
+                .background(colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA))
         )
     }
 }
