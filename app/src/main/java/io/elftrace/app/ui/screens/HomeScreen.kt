@@ -801,15 +801,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 registerNatives.filter { q.isBlank() || it.label.contains(q, ignoreCase = true) }
             }
 
-            if (symFilter == "rn" && registerNatives.isNotEmpty()) {
-                Text(
-                    text = "Registered in JNI_OnLoad; the table carries no Java class.",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            }
-
             // Symbol list.
             LazyColumn(
                 modifier = if (windowLayout.isShort) {
