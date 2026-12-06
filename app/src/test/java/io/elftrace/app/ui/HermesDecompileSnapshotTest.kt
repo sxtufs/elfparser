@@ -465,9 +465,9 @@ class HermesDecompileSnapshotTest {
         val lines = hexLines(page)
 
         assertEquals(3, lines.size)
-        // Uppercase, one space between bytes, ASCII padded and unpiped: the shared hex table's format.
-        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1000, "00 01 02 03 04 05 06 07"), lines[0])
-        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ........".format(0x1008, "08 09 0A 0B 0C 0D 0E 0F"), lines[1])
+        // Uppercase, one space between bytes, ASCII unpiped and blanks for non-printables.
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ${" ".repeat(8)}".format(0x1000, "00 01 02 03 04 05 06 07"), lines[0])
+        assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ${" ".repeat(8)}".format(0x1008, "08 09 0A 0B 0C 0D 0E 0F"), lines[1])
         assertEquals("%08X  %-${HEX_COLUMN_WIDTH}s  ABCD    ".format(0x1010, "41 42 43 44"), lines[2])
         assertTrue(lines.all { it.substring(10, 10 + HEX_COLUMN_WIDTH).isNotBlank() })
     }
