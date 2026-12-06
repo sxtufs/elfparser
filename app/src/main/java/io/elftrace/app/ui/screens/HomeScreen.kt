@@ -801,7 +801,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 registerNatives.filter { q.isBlank() || it.label.contains(q, ignoreCase = true) }
             }
 
-            if (symFilter == "rn") {
+            if (symFilter == "rn" && registerNatives.isNotEmpty()) {
                 Text(
                     text = "Registered in JNI_OnLoad; the table carries no Java class.",
                     color = colors.textSecondary,
