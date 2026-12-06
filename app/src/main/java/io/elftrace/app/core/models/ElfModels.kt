@@ -312,6 +312,19 @@ data class EmuFault(
     val address: Long = 0
 )
 
+/** One control-flow target an emulated run reached.
+ *
+ *  [kind] is `block` for a basic-block start and `call` for a call into an
+ *  import stub; [address] is image-relative and jumpable in both cases.
+ *  [count] is how many times the target was hit again, so a loop stays a few
+ *  rows instead of one row per pass. */
+data class EmuTraceStep(
+    val address: Long = 0,
+    val symbol: String? = null,
+    val kind: String = "",
+    val count: Long = 1
+)
+
 data class EmulationReport(
     val function: Long = 0,
     val returned: Boolean = false,
@@ -322,6 +335,9 @@ data class EmulationReport(
     val imports_called: List<EmuImportCall> = emptyList(),
     val writes: List<EmuWrite> = emptyList(),
     val write_bytes: Long = 0,
+    val trace: List<EmuTraceStep> = emptyList(),
+    /** Targets that found no room left in the 200-entry trace. */
+    val trace_dropped: Long = 0,
     val strings: List<String> = emptyList(),
     val return_string: String? = null,
     /** Object the class constructor built and passed as this/self, when asked for. */

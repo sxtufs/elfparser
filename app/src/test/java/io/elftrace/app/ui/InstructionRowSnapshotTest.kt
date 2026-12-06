@@ -30,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.ui.components.EmulationPanel
@@ -225,6 +226,74 @@ class InstructionRowSnapshotTest {
             again.bottom - again.top <= 44.dp
         )
         snapshot("emulation-panel-phone")
+    }
+
+    /**
+     * A run's control-flow trace: one flat row per target with its repeat count,
+     * a `Show all` toggle past the preview, and a tap that hands the address to
+     * the caller so the app can open it in Disasm.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun traceListsTargetsWithCountsAndOpensOnTap() {
+        val trace = listOf(
+            EmuTraceStep(address = 0x1000, symbol = "emu_fill", kind = "block", count = 1),
+            EmuTraceStep(address = 0x1004, symbol = "emu_fill+0x4", kind = "block", count = 9)
+        ) + (0 until 10).map { index ->
+            EmuTraceStep(
+                address = 0x1100 + index * 4L,
+                symbol = "emu_fill+0x${(0x100 + index * 4).toString(16)}",
+                kind = "block",
+                count = 1
+            )
+        } + EmuTraceStep(address = 0x3c0, symbol = "memcpy", kind = "call", count = 1)
+
+        var opened: Pair<Long, String?>? = null
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    EmulationPanel(
+                        address = 0x1000,
+                        name = "emu_fill",
+                        emulate = { _, _, done ->
+                            done(
+                                EmulationReport(
+                                    function = 0x1000,
+                                    returned = true,
+                                    stop_reason = "returned",
+                                    trace = trace,
+                                    trace_dropped = 3
+                                )
+                            )
+                        },
+                        showContext = false,
+                        onOpenTrace = { address, symbol -> opened = address to symbol },
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Run").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("TRACE").assertIsDisplayed()
+        compose.onNodeWithText("13 targets").assertIsDisplayed()
+        compose.onNodeWithText("×9").assertIsDisplayed()
+        assertEquals(
+            "the preview shows eight rows before Show all",
+            1,
+            compose.onAllNodesWithText("Show all 13").fetchSemanticsNodes().size
+        )
+        assertTrue(
+            "rows past the preview stay hidden",
+            compose.onAllNodesWithText("memcpy").fetchSemanticsNodes().isEmpty()
+        )
+        compose.onNodeWithText("Show all 13").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("memcpy").performClick()
+        assertEquals(0x3c0L to "memcpy", opened)
+        compose.onNodeWithText("3 more not shown (200-entry cap)").assertIsDisplayed()
+        snapshot("emulation-trace-phone")
     }
 
     private fun snapshot(name: String) {

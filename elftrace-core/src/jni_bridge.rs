@@ -710,6 +710,17 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         .map(|(addr, end)| serde_json::json!({"address": addr, "size": end - addr}))
                         .collect::<Vec<_>>(),
                     "write_bytes": run.write_bytes,
+                    "trace": run
+                        .trace
+                        .iter()
+                        .map(|step| serde_json::json!({
+                            "address": step.address,
+                            "symbol": step.symbol,
+                            "kind": step.kind,
+                            "count": step.count,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "trace_dropped": run.trace_dropped,
                     "strings": run.strings,
                     "return_string": run.return_string,
                     "constructed": run.constructed,

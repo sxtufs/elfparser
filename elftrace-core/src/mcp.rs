@@ -1973,6 +1973,17 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             .map(|(addr, end)| json!({"address": hex(*addr), "size": end - addr}))
             .collect::<Vec<_>>(),
         "write_bytes": run.write_bytes,
+        "trace": run
+            .trace
+            .iter()
+            .map(|step| json!({
+                "address": hex(step.address),
+                "symbol": step.symbol,
+                "kind": step.kind,
+                "count": step.count,
+            }))
+            .collect::<Vec<_>>(),
+        "trace_dropped": run.trace_dropped,
         "strings": run.strings,
         "buffer_address": run.buffer_address.map(hex),
         "output": run

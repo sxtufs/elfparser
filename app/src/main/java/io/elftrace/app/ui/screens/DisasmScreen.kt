@@ -950,6 +950,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         emulate = viewModel::emulateFunction,
                         onRunningChange = { emulateRunning = it },
                         onClose = { showEmulateDialog = false },
+                        onOpenTrace = { addr, sym ->
+                            showEmulateDialog = false
+                            viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
+                            viewModel.codeSubTab.value = 0
+                        },
                         modifier = Modifier
                             .padding(16.dp)
                             .heightIn(max = dialogMaxHeight(0.66f, 460.dp))
