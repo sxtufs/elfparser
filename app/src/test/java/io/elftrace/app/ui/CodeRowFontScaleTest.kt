@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -34,6 +35,9 @@ import io.elftrace.app.ui.screens.HermesCodeActionRow
 import io.elftrace.app.ui.screens.HermesHexRowView
 import io.elftrace.app.ui.screens.HexByteCells
 import io.elftrace.app.ui.screens.HexColumnHeader
+import io.elftrace.app.ui.screens.HexRowLayout
+import io.elftrace.app.ui.screens.HEX_MID_RULE_CELL_TAG
+import io.elftrace.app.ui.screens.rememberHexTableMetrics
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
 import io.elftrace.app.ui.screens.HEX_COLUMN_RULE_ALPHA
 import io.elftrace.app.ui.screens.HEX_MID_RULE_ALPHA
@@ -205,7 +209,6 @@ class CodeRowFontScaleTest {
                     Column(Modifier.width(column.dp)) {
                         HexByteCells(HEX_RULER, DarkThemeColors.textSecondary, fontWeight = FontWeight.Bold)
                         HexByteCells("41 41 41 41 41 41 41 41", DarkThemeColors.hexBytes)
-                        HexByteCells("42 42 42 42 42 42 42 42", DarkThemeColors.hexBytes, midRule = true)
                     }
                 }
             }
@@ -233,17 +236,66 @@ class CodeRowFontScaleTest {
             )
             assertTrue("byte $i fits its cell", cell.boundsInRoot.width.toDouble() < cellWidth.toDouble())
         }
-        // The 4-byte mid rule is painted behind the text: it moves no byte.
-        val ruled = compose.onAllNodesWithText("42").fetchSemanticsNodes()
-        assertEquals("one cell per byte in the ruled row", HEX_BYTES_PER_ROW, ruled.size)
-        ruled.forEachIndexed { i, cell ->
-            assertEquals(
-                "the mid rule takes no width at byte $i",
-                cells[i].boundsInRoot.center.x.toDouble(),
-                cell.boundsInRoot.center.x.toDouble(),
-                0.5
-            )
+    }
+
+    /**
+     * The 4-byte rule must read as one line down the table, the way the two column
+     * rules do: the row draws it over its whole height and stacked rows touch, so
+     * nothing paints a gap between one row's stroke and the next. It is drawn, not
+     * laid out, so the eight bytes keep their even spacing.
+     */
+    @Test
+    fun hex_mid_rule_runs_from_row_to_row() {
+        val column = 360f
+        var pxPerDp by mutableFloatStateOf(2f)
+        compose.setContent {
+            val density = LocalDensity.current
+            pxPerDp = density.density
+            CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
+                ELFTraceTheme {
+                    Column(Modifier.width(column.dp)) {
+                        repeat(2) {
+                            HexRowLayout(
+                                metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE),
+                                midRule = true,
+                                addressContent = {
+                                    Text("00209470", color = DarkThemeColors.address, fontFamily = FontFamily.Monospace)
+                                },
+                                hexContent = {
+                                    HexByteCells("41 41 41 41 41 41 41 41", DarkThemeColors.hexBytes)
+                                },
+                                asciiContent = {
+                                    Text("AAAAAAAA", color = DarkThemeColors.operands, fontFamily = FontFamily.Monospace)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
+        compose.waitForIdle()
+
+        val panes = compose.onAllNodesWithTag(HEX_MID_RULE_CELL_TAG).fetchSemanticsNodes()
+        assertEquals("one ruled byte pane per row", 2, panes.size)
+        assertEquals(
+            "the rows' mid rules meet with no gap",
+            panes[0].boundsInRoot.bottom.toDouble(),
+            panes[1].boundsInRoot.top.toDouble(),
+            0.5
+        )
+        val glyph = compose.onAllNodesWithText("41").fetchSemanticsNodes().first()
+        assertTrue(
+            "the rule spans past the glyph band (pane ${panes[0].boundsInRoot.height}px, " +
+                "glyph ${glyph.boundsInRoot.height}px)",
+            panes[0].boundsInRoot.height > glyph.boundsInRoot.height + 5f * pxPerDp
+        )
+        val bytes = compose.onAllNodesWithText("41").fetchSemanticsNodes()
+        val pitch = bytes[1].boundsInRoot.center.x - bytes[0].boundsInRoot.center.x
+        val atRule = bytes[HEX_BYTES_PER_ROW / 2].boundsInRoot.center.x -
+            bytes[HEX_BYTES_PER_ROW / 2 - 1].boundsInRoot.center.x
+        // A real divider would take layout width and widen this gap by its dp width;
+        // the 1 px slack is the cell boundaries rounding to whole pixels.
+        assertEquals("the rule takes no width between bytes 3 and 4", pitch.toDouble(), atRule.toDouble(), 1.5)
     }
 
     /**

@@ -1594,6 +1594,7 @@ internal fun HermesHexRowView(
     HexRowLayout(
         metrics = metrics,
         background = if (zebra) colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA) else Color.Transparent,
+        midRule = true,
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
@@ -1606,7 +1607,7 @@ internal fun HermesHexRowView(
             )
         },
         hexContent = {
-            HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE, midRule = true)
+            HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE)
         },
         asciiContent = {
             Text(

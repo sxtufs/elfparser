@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -199,6 +201,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 modifier = Modifier.clickable {
                                     selectedRow = if (isSelected) null else row
                                 },
+                                midRule = true,
                                 addressContent = {
                                     Text(
                                         text = "%08X".format(row.address),
@@ -211,7 +214,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     )
                                 },
                                 hexContent = {
-                                    HexByteCells(hexFormatted, colors.hexBytes, midRule = true)
+                                    HexByteCells(hexFormatted, colors.hexBytes)
                                 },
                                 asciiContent = {
                                     Text(
@@ -656,6 +659,9 @@ private val HEX_CELL_PADDING = 4.dp
 /** Vertical breathing room inside a cell; the dividers span it, so rows stay flush. */
 private val HEX_CELL_VERTICAL_PADDING = 3.dp
 
+/** Test handle on the byte pane that carries the 4-byte mid rule. */
+internal const val HEX_MID_RULE_CELL_TAG = "hexMidRulePane"
+
 /** Table type size: wide enough that the eight byte cells reach both column rules. */
 internal val HEX_TABLE_FONT_SIZE: TextUnit = 13.5.sp
 
@@ -695,29 +701,32 @@ internal const val HEX_MID_RULE_ALPHA = 0.22f
  * digit for byte. A short last row keeps its empty cells, so its bytes stay under
  * their own digits.
  *
- * [midRule] paints a hairline on the left edge of byte 4 behind the text, so it takes
- * no width and cannot push a byte off its ruler digit.
+ * The 4-byte rule belongs to [HexRowLayout], not to a cell: the row draws it, so it
+ * spans the row's whole height and consecutive rows meet with no gap.
  */
 @Composable
 internal fun HexByteCells(
     text: String,
     color: Color,
     fontSize: TextUnit = HEX_TABLE_FONT_SIZE,
-    fontWeight: FontWeight = FontWeight.Normal,
-    midRule: Boolean = false
+    fontWeight: FontWeight = FontWeight.Normal
 ) {
     val cells = remember(text) { text.split(' ').filter { it.isNotEmpty() } }
-    val midRuleColor = LocalELFTraceColors.current.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // Its own intrinsic height, so it never eats the parent's free height in
+            // an unbounded column; the cells then fill exactly that height.
+            .height(IntrinsicSize.Min)
+    ) {
         for (i in 0 until HEX_BYTES_PER_ROW) {
-            val midLine = if (midRule && i == HEX_BYTES_PER_ROW / 2) {
-                Modifier.drawBehind {
-                    drawRect(midRuleColor, size = Size(HEX_MID_RULE_WIDTH.toPx(), size.height))
-                }
-            } else {
-                Modifier
-            }
-            Box(modifier = Modifier.weight(1f).then(midLine), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(vertical = HEX_CELL_VERTICAL_PADDING),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
                     text = cells.getOrElse(i) { "" },
                     color = color,
@@ -742,6 +751,10 @@ internal fun HexByteCells(
  * [columnRules] is false for the ruler: the rules keep their width but are not
  * painted, so the header shows one clean rule under it and the digits stay over
  * their columns.
+ *
+ * [midRule] adds the quieter 4-byte line down the middle of the byte pane. It is drawn
+ * by the row, not by a cell, so it spans the row's whole height and the lines of
+ * consecutive rows meet: the rule reads as one stroke, never a dashed one.
  */
 @Composable
 internal fun HexRowLayout(
@@ -749,12 +762,14 @@ internal fun HexRowLayout(
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
     columnRules: Boolean = true,
+    midRule: Boolean = false,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     val rule = colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA)
+    val midRuleColor = colors.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -773,10 +788,28 @@ internal fun HexRowLayout(
 
         HexColumnRule(rule = rule, painted = columnRules)
 
+        // The pane fills the row and carries its own padding, so the 4-byte rule
+        // drawn here spans the row edge to edge instead of stopping at the glyphs.
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
+                .fillMaxHeight()
+                .then(if (midRule) Modifier.testTag(HEX_MID_RULE_CELL_TAG) else Modifier)
+                .then(
+                    if (midRule) {
+                        Modifier.drawBehind {
+                            val width = HEX_MID_RULE_WIDTH.toPx()
+                            drawRect(
+                                midRuleColor,
+                                topLeft = Offset((size.width - width) / 2f, 0f),
+                                size = Size(width, size.height)
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = HEX_CELL_PADDING),
             contentAlignment = Alignment.CenterStart
         ) {
             hexContent()
