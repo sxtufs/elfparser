@@ -404,6 +404,36 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         }
     }
 
+    // Recover jump tables before partitioning so case bodies become block
+    // starts and a `br xN` block gets its real outgoing edges, not just a
+    // fall-through line.
+    let mut switch_edges: HashMap<u64, structuring::jumptable::JumpTable> = HashMap::new();
+    if e_machine == 183 && !fn_range.thumb {
+        for ins in &insns {
+            if ins.mnemonic != "br" || ins.op_str.trim().is_empty() {
+                continue;
+            }
+            let block_start = block_starts
+                .iter()
+                .copied()
+                .filter(|a| *a <= ins.address)
+                .max()
+                .unwrap_or(fn_range.start);
+            if let Some(jt) = structuring::jumptable::recover(
+                ctx,
+                block_start,
+                ins.address + 4,
+                fn_range.start,
+                fn_range.start.saturating_add(fn_range.size),
+            ) {
+                for target in jt.targets() {
+                    block_starts.insert(target);
+                }
+                switch_edges.insert(ins.address, jt);
+            }
+        }
+    }
+
     let mut blocks = Vec::new();
     let mut current_block = Vec::new();
 
@@ -488,6 +518,27 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
 
         if is_ret {
             out.push_str("       ▼ [EXIT / RETURN]\n\n");
+        } else if let Some(jt) = switch_edges.get(&last_ins.address) {
+            out.push_str(&format!(
+                "       ├─► [SWITCH] {} cases on {}\n",
+                jt.cases.len(),
+                jt.selector_reg
+            ));
+            for (val, target) in &jt.cases {
+                let label = block_map
+                    .get(target)
+                    .map(|i| format!("Block {} (0x{:08x})", i, target))
+                    .unwrap_or_else(|| format!("0x{:08x}", target));
+                out.push_str(&format!("       │   case {} -> {}\n", val, label));
+            }
+            if let Some(target) = jt.default_target {
+                let label = block_map
+                    .get(&target)
+                    .map(|i| format!("Block {} (0x{:08x})", i, target))
+                    .unwrap_or_else(|| format!("0x{:08x}", target));
+                out.push_str(&format!("       └─► [DEFAULT] -> {}\n", label));
+            }
+            out.push('\n');
         } else if is_uncond_jump {
             if let Some(target) = parse_target_addr(&last_ins.op_str) {
                 let target_label = block_map

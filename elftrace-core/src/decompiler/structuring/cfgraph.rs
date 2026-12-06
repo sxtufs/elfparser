@@ -86,4 +86,25 @@ impl CfGraph {
             has_indirect_branch: has_indirect,
         }
     }
+
+    /// Add jump-table case edges for the block starting at `from`. Targets
+    /// outside the function (not present as blocks) are ignored, which keeps
+    /// the CFG as closed as the recovered table allows.
+    pub fn connect_indirect_targets(&mut self, from: u64, targets: &[u64]) {
+        let Some(&i) = self.address_to_idx.get(&from) else {
+            return;
+        };
+        for &tgt in targets {
+            let Some(&j) = self.address_to_idx.get(&tgt) else {
+                continue;
+            };
+            if !self.succ[i].contains(&j) {
+                self.succ[i].push(j);
+            }
+            if !self.pred[j].contains(&i) {
+                self.pred[j].push(i);
+            }
+        }
+        self.succ[i].sort_unstable();
+    }
 }
