@@ -100,12 +100,28 @@ data class SymsDTO(
     val jni_class: String? = null,
     val jni_method: String? = null
 ) {
+    /** `Class -> method` for a `Java_*` export; a registration row has no class. */
     val displayName: String
-        get() = demangled ?: jni_method?.let { "$jni_class -> $it" } ?: sym
+        get() = demangled
+            ?: jni_method?.let { method -> jni_class?.let { "$it -> $method" } ?: method }
+            ?: sym
 
     val isJni: Boolean
         get() = jni_method != null || sym.startsWith("Java_") || sym.contains("JNI_OnLoad")
 }
+
+/** A `JNINativeMethod` row from `JNI_OnLoad`: what it registers and where. */
+data class RegisterNative(
+    val name: String = "",
+    val signature: String = "",
+    val address: Long = 0
+) {
+    /** The name with its signature, e.g. `probe()V`: all the table records. */
+    val label: String
+        get() = name + signature
+}
+
+data class RegisterNativeList(val data: List<RegisterNative> = emptyList())
 
 /** Result of a stripped-binary function discovery pass. */
 data class StringXref(

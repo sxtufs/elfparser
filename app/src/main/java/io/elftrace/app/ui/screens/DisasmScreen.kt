@@ -955,10 +955,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
                             viewModel.codeSubTab.value = 0
                         },
+                        pinnedChrome = true,
                         modifier = Modifier
                             .padding(16.dp)
                             .heightIn(max = dialogMaxHeight(0.66f, 460.dp))
-                            .verticalScroll(rememberScrollState())
                     )
                 }
             }

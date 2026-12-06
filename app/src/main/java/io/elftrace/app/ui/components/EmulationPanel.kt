@@ -3,6 +3,8 @@ package io.elftrace.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +49,10 @@ fun EmulationPanel(
     /** Draw the `symbol · address` line under the result title. Off when the
      *  screen above already shows both in its back-bar. */
     showContext: Boolean = true,
+    /** Keep the title and the `Close / Run again` row fixed and scroll only the
+     *  middle body. Needs a height-bounded parent (the Disasm dialog); off in
+     *  the Emulate pane, which already scrolls as a page. */
+    pinnedChrome: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
@@ -198,146 +204,207 @@ fun EmulationPanel(
                 )
             }
         } else {
-            Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            if (showContext) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    maxLines = 1
+            EmuResultHeader(current, name, showContext, colors)
+            val body: @Composable ColumnScope.() -> Unit = {
+                EmuResultBody(
+                    current = current,
+                    arch = arch,
+                    colors = colors,
+                    traceExpanded = traceExpanded,
+                    onToggleTrace = { traceExpanded = !traceExpanded },
+                    onOpenTrace = onOpenTrace
                 )
             }
-            Spacer(Modifier.height(10.dp))
-            if (current.error != null) {
-                Text(
-                    text = current.error,
-                    color = colors.fault,
-                    fontSize = 11.sp
+            if (pinnedChrome) {
+                // The dialog bounds the panel's height, so the middle takes what
+                // is left and scrolls; the title and the Close / Run again row
+                // stay on screen even with a 200-entry TRACE expanded.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    content = body
                 )
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = colors.border)
+                Spacer(Modifier.height(8.dp))
             } else {
-                EmuStopLine(current.stop_reason, current.fault?.address, colors)
-                Spacer(Modifier.height(4.dp))
-                EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
-                current.constructed?.let {
-                    EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
-                }
-                current.jni?.let { jni ->
-                    val served = jni.served.joinToString(" · ") { "${it.name} ×${it.calls}" }
-                    EmuResultRow(
-                        "JNI ${jni.table}",
-                        (if (served.isEmpty()) "nothing served" else "served $served") +
-                            (if (jni.live_vm) " (live JVM)" else " (stub table)"),
-                        colors
-                    )
-                    jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
-                }
-                current.return_string?.let {
-                    EmuResultRow("Return string", "\"$it\"", colors)
-                }
-                if (current.strings.isNotEmpty()) {
-                    EmuResultRow("Strings", current.strings.joinToString(" · ") { "\"$it\"" }, colors)
-                }
-                if (current.imports_called.isNotEmpty()) {
-                    EmuResultRow(
-                        "Imports",
-                        current.imports_called.joinToString(" · ") { "${it.name} ×${it.calls}" },
-                        colors
-                    )
-                }
-                if (current.writes.isNotEmpty()) {
-                    EmuResultRow(
-                        "Writes",
-                        current.writes.joinToString(" · ") { "0x${"%08X".format(it.address)} +${it.size}" } +
-                            " (${current.write_bytes} bytes)",
-                        colors
-                    )
-                }
-                if (current.trace.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = colors.border)
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PanelLabel("TRACE", colors)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = "${current.trace.size} targets",
-                            color = colors.textSecondary,
-                            fontSize = 10.sp
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    val shown = if (traceExpanded) current.trace else current.trace.take(TRACE_PREVIEW_ROWS)
-                    shown.forEach { step ->
-                        EmuTraceRow(step, colors, onOpen = onOpenTrace)
-                    }
-                    if (current.trace.size > TRACE_PREVIEW_ROWS) {
-                        Text(
-                            text = if (traceExpanded) "Show less" else "Show all ${current.trace.size}",
-                            color = colors.primary,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .padding(top = 6.dp)
-                                .clickable { traceExpanded = !traceExpanded }
-                        )
-                    }
-                    if (current.trace_dropped > 0) {
-                        Text(
-                            text = "${current.trace_dropped} more not shown (200-entry cap)",
-                            color = colors.textSecondary,
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
-                }
-                val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused))
-                if (notes.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = colors.border)
-                    Spacer(Modifier.height(8.dp))
-                    PanelLabel("NOTES", colors)
-                    notes.forEach { note ->
-                        Text(
-                            text = note,
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            modifier = Modifier.padding(top = 5.dp)
-                        )
-                    }
-                }
+                body()
+                Spacer(Modifier.height(14.dp))
             }
-            Spacer(Modifier.height(14.dp))
+            EmuResultFooter(colors, running, onClose) { report = null }
+        }
+    }
+}
+
+/** Title plus the `symbol · address` line the dialog keeps above the scroll. */
+@Composable
+private fun EmuResultHeader(
+    current: EmulationReport,
+    name: String?,
+    showContext: Boolean,
+    colors: ELFTraceColors
+) {
+    Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    if (showContext) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
+            color = colors.textSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            maxLines = 1
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+}
+
+/** Everything between the title and the actions: the scrolling half of the dialog. */
+@Composable
+private fun EmuResultBody(
+    current: EmulationReport,
+    arch: EmuArch,
+    colors: ELFTraceColors,
+    traceExpanded: Boolean,
+    onToggleTrace: () -> Unit,
+    onOpenTrace: ((Long, String?) -> Unit)?
+) {
+    if (current.error != null) {
+        Text(
+            text = current.error,
+            color = colors.fault,
+            fontSize = 11.sp
+        )
+    } else {
+        EmuStopLine(current.stop_reason, current.fault?.address, colors)
+        Spacer(Modifier.height(4.dp))
+        EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
+        current.constructed?.let {
+            EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
+        }
+        current.jni?.let { jni ->
+            val served = jni.served.joinToString(" · ") { "${it.name} ×${it.calls}" }
+            EmuResultRow(
+                "JNI ${jni.table}",
+                (if (served.isEmpty()) "nothing served" else "served $served") +
+                    (if (jni.live_vm) " (live JVM)" else " (stub table)"),
+                colors
+            )
+            jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
+        }
+        current.return_string?.let {
+            EmuResultRow("Return string", "\"$it\"", colors)
+        }
+        if (current.strings.isNotEmpty()) {
+            EmuResultRow("Strings", current.strings.joinToString(" · ") { "\"$it\"" }, colors)
+        }
+        if (current.imports_called.isNotEmpty()) {
+            EmuResultRow(
+                "Imports",
+                current.imports_called.joinToString(" · ") { "${it.name} ×${it.calls}" },
+                colors
+            )
+        }
+        if (current.writes.isNotEmpty()) {
+            EmuResultRow(
+                "Writes",
+                current.writes.joinToString(" · ") { "0x${"%08X".format(it.address)} +${it.size}" } +
+                    " (${current.write_bytes} bytes)",
+                colors
+            )
+        }
+        if (current.trace.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = colors.border)
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (onClose != null) {
-                    OutlinedButton(
-                        onClick = onClose,
-                        modifier = Modifier.height(40.dp),
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
-                        Text("Close", color = colors.textSecondary, fontSize = 12.5.sp)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-                EmuActionButton(
-                    label = if (running) "Running" else "Run again",
-                    colors = colors,
-                    running = running,
-                    enabled = !running,
-                    onClick = { report = null }
+                PanelLabel("TRACE", colors)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${current.trace.size} targets",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            val shown = if (traceExpanded) current.trace else current.trace.take(TRACE_PREVIEW_ROWS)
+            shown.forEach { step ->
+                EmuTraceRow(step, colors, onOpen = onOpenTrace)
+            }
+            if (current.trace.size > TRACE_PREVIEW_ROWS) {
+                Text(
+                    text = if (traceExpanded) "Show less" else "Show all ${current.trace.size}",
+                    color = colors.primary,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .clickable { onToggleTrace() }
+                )
+            }
+            if (current.trace_dropped > 0) {
+                Text(
+                    text = "${current.trace_dropped} more not shown (200-entry cap)",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
         }
+        val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused))
+        if (notes.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = colors.border)
+            Spacer(Modifier.height(8.dp))
+            PanelLabel("NOTES", colors)
+            notes.forEach { note ->
+                Text(
+                    text = note,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.padding(top = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+/** `Close | Run again`: pinned to the dialog's bottom edge, outside the scroll. */
+@Composable
+private fun EmuResultFooter(
+    colors: ELFTraceColors,
+    running: Boolean,
+    onClose: (() -> Unit)?,
+    onRunAgain: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onClose != null) {
+            OutlinedButton(
+                onClick = onClose,
+                modifier = Modifier.height(40.dp),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.dp, colors.border)
+            ) {
+                Text("Close", color = colors.textSecondary, fontSize = 12.5.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        EmuActionButton(
+            label = if (running) "Running" else "Run again",
+            colors = colors,
+            running = running,
+            enabled = !running,
+            onClick = onRunAgain
+        )
     }
 }
 

@@ -350,3 +350,50 @@ fn function_addresses_leave_data_symbols_out() {
         data.value
     );
 }
+
+#[test]
+fn register_native_rows_take_only_jni_onload_registrations() {
+    let sym = |name: &str,
+               value: u64,
+               jni_method: Option<&str>,
+               signature: Option<&str>|
+     -> elftrace::model::SymsDTO {
+        elftrace::model::SymsDTO {
+            sym: name.to_string(),
+            value,
+            size: 0,
+            thumb: false,
+            demangled: None,
+            jni_class: None,
+            jni_method: jni_method.map(str::to_string),
+            json: signature.map(str::to_string),
+        }
+    };
+    let syms = vec![
+        // The shape scan_dynamic_jni records for JNINativeMethod entries.
+        sym("probe [Dynamic JNI]", 0x1010, Some("probe"), Some("()V")),
+        sym(
+            "tick [Dynamic JNI]",
+            0x1020,
+            Some("tick"),
+            Some("(JLjava/lang/String;)V"),
+        ),
+        // A Java_* export: parsed class and method, but not a registration.
+        sym("Java_com_example_Foo_bar", 0x1030, Some("bar"), None),
+        sym("plain_function", 0x1040, None, None),
+        // A registration row that lost its signature cannot name a mapping.
+        sym("nameless [Dynamic JNI]", 0x1050, Some("nameless"), None),
+    ];
+    let rows = elftrace::elf_parser::register_native_rows(&syms);
+    assert_eq!(
+        rows,
+        vec![
+            (0x1010u64, "probe".to_string(), "()V".to_string()),
+            (
+                0x1020,
+                "tick".to_string(),
+                "(JLjava/lang/String;)V".to_string()
+            ),
+        ]
+    );
+}
