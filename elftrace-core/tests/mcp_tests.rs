@@ -96,9 +96,18 @@ fn tools_list_is_well_formed_and_read_only() {
             tool["inputSchema"]["properties"].is_object(),
             "{name} properties"
         );
-        // Write tools are exposed on purpose: patch, undo and save must say so
-        // in their annotations instead of pretending to be read-only.
-        if ["patch", "undo", "save"].contains(&name) {
+        // Write tools are exposed on purpose: they must say so in their
+        // annotations instead of pretending to be read-only.
+        if [
+            "patch",
+            "undo",
+            "save",
+            "hbc_patch_function",
+            "hbc_patch_string",
+            "hbc_save",
+        ]
+        .contains(&name)
+        {
             assert!(
                 tool["annotations"]["readOnlyHint"].as_bool() == Some(false),
                 "{name} writes, so readOnlyHint must be false"
@@ -349,7 +358,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        38
+        48
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -532,7 +541,14 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list"}),
     );
     let tools = response["result"]["tools"].as_array().expect("tools array");
-    let write_tools = ["patch", "undo", "save"];
+    let write_tools = [
+        "patch",
+        "undo",
+        "save",
+        "hbc_patch_function",
+        "hbc_patch_string",
+        "hbc_save",
+    ];
 
     for tool in tools {
         let name = tool["name"].as_str().expect("tool name");
@@ -711,6 +727,9 @@ fn save_with_a_bare_name_goes_through_the_host_sink() {
 
 #[test]
 fn tools_work_without_a_path_when_a_file_is_open() {
+    let _guard = CURRENT_FILE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let elf = std::env::current_exe().expect("test binary path");
     let path = elf.to_string_lossy().into_owned();
     let mut host = Host::new();
@@ -1087,4 +1106,308 @@ fn function_info_and_resolve_import_answer_questions_about_a_real_elf() {
         .as_str()
         .unwrap_or_default()
         .contains("relocation"));
+}
+
+// ---- Hermes bytecode bundles -------------------------------------------------
+
+fn hbc_fixture(name: &str) -> String {
+    let path = format!(
+        "{}/tests/fixtures/hermes/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert!(
+        std::path::Path::new(&path).exists(),
+        "missing fixture {path}"
+    );
+    path
+}
+
+#[test]
+fn hermes_tools_read_a_bundle_and_point_elf_calls_at_them() {
+    let path = hbc_fixture("jsx_cycle_v96.hbc");
+    let mut host = Host::new();
+
+    let (info, is_error) = call_tool(&mut host, "hbc_info", json!({"path": path}));
+    assert!(!is_error, "hbc_info failed: {info}");
+    let info: Value = serde_json::from_str(&info).expect("hbc_info JSON");
+    assert_eq!(info["kind"], "hermes");
+    assert_eq!(info["name"], "jsx_cycle_v96.hbc");
+    assert_eq!(info["version"], 96);
+    assert!(
+        info["function_count"].as_u64().unwrap_or(0) > 0,
+        "fixture reports no functions: {info}"
+    );
+
+    // The ELF tools used to fail with a bare parse error on these bytes; they
+    // must name the HBC set so an agent changes tools instead of giving up.
+    let (elf, is_error) = call_tool(&mut host, "elf_info", json!({"path": path}));
+    assert!(is_error, "elf_info accepted a Hermes bundle: {elf}");
+    assert!(
+        elf.contains("hbc_info"),
+        "elf_info should point at the HBC tools: {elf}"
+    );
+
+    let (page, is_error) = call_tool(
+        &mut host,
+        "hbc_functions",
+        json!({"path": path, "limit": 3}),
+    );
+    assert!(!is_error, "hbc_functions failed: {page}");
+    let page: Value = serde_json::from_str(&page).expect("hbc_functions JSON");
+    assert_eq!(page["returned"], 3);
+    assert_eq!(page["functions"][0]["id"], 0);
+    let first = page["functions"][0]["name"]
+        .as_str()
+        .expect("function name")
+        .to_string();
+    assert!(!first.is_empty());
+
+    let (filtered, is_error) = call_tool(
+        &mut host,
+        "hbc_functions",
+        json!({"path": path, "filter": first.to_uppercase()}),
+    );
+    assert!(!is_error, "hbc_functions filter failed: {filtered}");
+    let filtered: Value = serde_json::from_str(&filtered).expect("filtered JSON");
+    assert!(
+        filtered["functions"]
+            .as_array()
+            .expect("functions array")
+            .iter()
+            .any(|function| function["name"] == first.as_str()),
+        "filter did not match {first}: {filtered}"
+    );
+
+    let (plain, is_error) = call_tool(&mut host, "hbc_disasm", json!({"path": path, "id": 0}));
+    assert!(!is_error, "hbc_disasm failed: {plain}");
+    let plain: Value = serde_json::from_str(&plain).expect("hbc_disasm JSON");
+    assert!(
+        !plain["rows"].as_array().expect("rows array").is_empty(),
+        "no instruction rows: {plain}"
+    );
+    assert!(
+        plain.get("hasm").is_none(),
+        "hasm must be opt-in, it is the whole function body"
+    );
+    let (full, is_error) = call_tool(
+        &mut host,
+        "hbc_disasm",
+        json!({"path": path, "id": 0, "hasm": true}),
+    );
+    assert!(!is_error, "hbc_disasm with hasm failed: {full}");
+    let full: Value = serde_json::from_str(&full).expect("hbc_disasm JSON");
+    assert!(
+        full["hasm"]
+            .as_str()
+            .is_some_and(|text| text.lines().count() >= full["rows"].as_array().unwrap().len()),
+        "HASM text does not cover the rows: {full}"
+    );
+
+    let (code, is_error) = call_tool(&mut host, "hbc_decompile", json!({"path": path, "id": 0}));
+    assert!(!is_error, "hbc_decompile failed: {code}");
+    let code: Value = serde_json::from_str(&code).expect("hbc_decompile JSON");
+    let body = code["code"].as_str().expect("decompiled code");
+    assert!(!body.trim().is_empty(), "empty decompilation");
+    assert!(
+        !body.starts_with("// Error"),
+        "decompiler reported an error:\n{body}"
+    );
+
+    // Find a string the code actually loads, and follow it to its function.
+    let (strings, is_error) = call_tool(
+        &mut host,
+        "hbc_strings",
+        json!({"path": path, "limit": 200}),
+    );
+    assert!(!is_error, "hbc_strings failed: {strings}");
+    let strings: Value = serde_json::from_str(&strings).expect("hbc_strings JSON");
+    let mut referenced = None;
+    for entry in strings["strings"].as_array().expect("strings array") {
+        let id = entry["id"].as_u64().expect("string id");
+        let (xrefs, is_error) = call_tool(
+            &mut host,
+            "hbc_string_xrefs",
+            json!({"path": path, "id": id}),
+        );
+        assert!(!is_error, "hbc_string_xrefs failed: {xrefs}");
+        let xrefs: Value = serde_json::from_str(&xrefs).expect("xrefs JSON");
+        if xrefs["total"].as_u64().unwrap_or(0) > 0 {
+            assert_eq!(xrefs["value"], entry["value"]);
+            referenced = Some(xrefs);
+            break;
+        }
+    }
+    let referenced = referenced.expect("no string in the fixture is referenced by code");
+    let xref = &referenced["xrefs"][0];
+    assert!(
+        xref["name"].as_str().is_some_and(|name| !name.is_empty()),
+        "xref has no function name: {xref}"
+    );
+
+    let (calls, is_error) = call_tool(
+        &mut host,
+        "hbc_function_calls",
+        json!({"path": path, "id": 0}),
+    );
+    assert!(!is_error, "hbc_function_calls failed: {calls}");
+    let calls: Value = serde_json::from_str(&calls).expect("calls JSON");
+    assert_eq!(calls["id"], 0);
+    assert!(calls["callers"].is_array() && calls["closures"].is_array());
+
+    // Ids that are not in the table are errors, not empty answers.
+    let (missing, is_error) = call_tool(&mut host, "hbc_disasm", json!({"path": path, "id": 9999}));
+    assert!(is_error, "an unknown function id was accepted: {missing}");
+    let (no_string, is_error) = call_tool(
+        &mut host,
+        "hbc_string_xrefs",
+        json!({"path": path, "id": 9999}),
+    );
+    assert!(is_error, "an unknown string id was accepted: {no_string}");
+    assert!(no_string.contains("no string 9999"), "{no_string}");
+}
+
+#[test]
+fn hermes_patch_and_save_keep_the_input_and_write_a_new_bundle() {
+    let path = hbc_fixture("jsx_cycle_v96.hbc");
+    let original = std::fs::read(&path).expect("fixture bytes");
+    let mut host = Host::new();
+
+    // The disassembly's own HASM round-trips: the server re-assembles the whole
+    // body and re-parses the bundle before it accepts anything.
+    let (disasm, is_error) = call_tool(
+        &mut host,
+        "hbc_disasm",
+        json!({"path": path, "id": 0, "hasm": true}),
+    );
+    assert!(!is_error, "hbc_disasm failed: {disasm}");
+    let disasm: Value = serde_json::from_str(&disasm).expect("disasm JSON");
+    let hasm = disasm["hasm"].as_str().expect("hasm text").to_string();
+    let (report, is_error) = call_tool(
+        &mut host,
+        "hbc_patch_function",
+        json!({"path": path, "id": 0, "hasm": hasm}),
+    );
+    assert!(!is_error, "hbc_patch_function failed: {report}");
+    let report: Value = serde_json::from_str(&report).expect("patch report");
+    assert_eq!(report["patches"], 1);
+
+    // Text that is not HASM is refused and leaves the session as it was.
+    let (bad, is_error) = call_tool(
+        &mut host,
+        "hbc_patch_function",
+        json!({"path": path, "id": 0, "hasm": "this is not hermes assembly"}),
+    );
+    assert!(is_error, "garbage HASM was accepted: {bad}");
+    assert_eq!(
+        host.bundle(&path).expect("bundle").summary().patches,
+        1,
+        "a rejected patch changed the session"
+    );
+
+    let (strings, is_error) =
+        call_tool(&mut host, "hbc_strings", json!({"path": path, "limit": 1}));
+    assert!(!is_error, "hbc_strings failed: {strings}");
+    let strings: Value = serde_json::from_str(&strings).expect("strings JSON");
+    let id = strings["strings"][0]["id"].as_u64().expect("string id");
+    let replacement = "patched-by-the-mcp-test";
+    let (report, is_error) = call_tool(
+        &mut host,
+        "hbc_patch_string",
+        json!({"path": path, "id": id, "text": replacement}),
+    );
+    assert!(!is_error, "hbc_patch_string failed: {report}");
+    let report: Value = serde_json::from_str(&report).expect("string report");
+    assert_eq!(report["to"], replacement);
+    assert_eq!(host.bundle(&path).expect("bundle").summary().patches, 2);
+
+    // Save to a new file: the input keeps its bytes on disk, the copy carries
+    // both patches and re-opens with the new string in its table.
+    let out = std::env::temp_dir().join(format!("elftrace-hbc-save-{}.bundle", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let (saved, is_error) = call_tool(
+        &mut host,
+        "hbc_save",
+        json!({"path": path, "output": out.to_string_lossy()}),
+    );
+    assert!(!is_error, "hbc_save failed: {saved}");
+    let saved: Value = serde_json::from_str(&saved).expect("save JSON");
+    assert_eq!(saved["output"], out.to_string_lossy().as_ref());
+    assert_eq!(saved["patches"], 2);
+    assert_eq!(
+        std::fs::read(&path).expect("input bytes"),
+        original,
+        "hbc_save wrote over the input"
+    );
+    let written = std::fs::read(&out).expect("saved bundle");
+    assert_eq!(
+        written,
+        host.bundle(&path).expect("bundle").export(),
+        "the saved file is not the patched session"
+    );
+
+    let reopened = elftrace::hermes::HermesBundle::open(written, "saved.bundle").expect("reopen");
+    assert_eq!(
+        reopened.summary().patches,
+        0,
+        "patches are baked into the bytes"
+    );
+    assert_eq!(
+        reopened.strings(id as usize, 1, "").items[0].value,
+        replacement
+    );
+    let _ = std::fs::remove_file(&out);
+
+    // The input name cannot be used as an output name.
+    let (refused, is_error) = call_tool(
+        &mut host,
+        "hbc_save",
+        json!({"path": path, "output": "jsx_cycle_v96.hbc"}),
+    );
+    assert!(is_error, "hbc_save accepted the input name: {refused}");
+    assert!(refused.contains("refusing to overwrite"), "{refused}");
+}
+
+/// `current_file` is process-wide state, so the two tests that change it take
+/// this lock; without it one test's open file can answer the other's call.
+static CURRENT_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn hbc_tools_follow_the_open_bundle_without_a_path() {
+    let _guard = CURRENT_FILE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = hbc_fixture("jsx_cycle_v96.hbc");
+    let mut host = Host::new();
+    mcp::set_current_file_named(Some(path.clone()), Some("jsx_cycle_v96.hbc".to_string()));
+
+    let (current, is_error) = call_tool(&mut host, "current_file", json!({}));
+    assert!(!is_error, "current_file failed: {current}");
+    let current: Value = serde_json::from_str(&current).expect("current_file JSON");
+    assert_eq!(current["kind"], "hermes", "{current}");
+    assert_eq!(current["name"], "jsx_cycle_v96.hbc");
+
+    let (info, is_error) = call_tool(&mut host, "hbc_info", json!({}));
+    assert!(!is_error, "hbc_info without a path failed: {info}");
+    let info: Value = serde_json::from_str(&info).expect("hbc_info JSON");
+    assert_eq!(info["version"], 96);
+
+    // An ELF on screen reports itself as one, and an HBC tool says why it
+    // cannot read it instead of leaking a parser error.
+    let elf = std::env::current_exe().expect("test binary path");
+    mcp::set_current_file_named(Some(elf.to_string_lossy().into_owned()), None);
+    let (current, _) = call_tool(&mut host, "current_file", json!({}));
+    let current: Value = serde_json::from_str(&current).expect("current_file JSON");
+    assert_eq!(current["kind"], "elf", "{current}");
+    let (refused, is_error) = call_tool(&mut host, "hbc_info", json!({}));
+    assert!(is_error, "hbc_info opened an ELF: {refused}");
+    assert!(
+        refused.contains("not a Hermes bytecode bundle"),
+        "{refused}"
+    );
+
+    mcp::set_current_file(None);
+    let (closed, _) = call_tool(&mut host, "current_file", json!({}));
+    let closed: Value = serde_json::from_str(&closed).expect("current_file JSON");
+    assert_eq!(closed["open"], false);
+    assert!(closed["kind"].is_null(), "{closed}");
 }

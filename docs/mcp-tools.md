@@ -29,7 +29,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `current_file` | — | The open binary as `{name, path, open}`; `name` is the file name the user sees |
+| `current_file` | — | The open file as `{name, path, kind, open}`; `name` is the file name the user sees and `kind` is `elf` or `hermes` (read from the HBC magic), so the caller knows which tool set applies |
 | `list_imports` | — | `open` (the open binary under its real name), the inbox folder `dir` on shared app storage, and its files newest first |
 | `elf_info` | `path`? | Header, machine, soname, `DT_NEEDED`, segments, sections, symbol count |
 | `list_symbols` | `path`?, `filter`, `limit` | Function symbols with addresses |
@@ -65,6 +65,18 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `apk_icon` | `path` | The launcher icon bytes: `path` (the zip member chosen), `mime`, `size`, `density` bucket, intrinsic `width`/`height`, `declared` (the manifest's own value), `adaptive` (true when the manifest points at an `<adaptive-icon>` XML, so `path` is the bitmap layer a pre-API-26 launcher uses), `candidates` (every raster sharing that name, highest density first) and `data_base64` — the image itself, omitted above 1 MiB |
 | `apk_components` | `path`, `kind`?, `filter`?, `exported_only`?, `limit`? | Declared components with who can reach them: `kind` (`activity`, `activity-alias`, `service`, `receiver`, `provider`), `name`, `exported` (as declared, `null` when the manifest is silent), `effective_exported` (what Android applies: declared, else exported when the component has an intent filter), `permission`, `process`, provider `authorities`, `intent_filters` (actions, categories, `data` joined per scheme/host), `deep_links` and `concerns` — plain-language review leads (exported without a permission, reachable from a link, `android:exported` undeclared). `surface` lists app-level flags (`debuggable`, `allowBackup`, cleartext). Concerns are leads, not a vulnerability verdict |
 
+| `hbc_info` | `path`? | A Hermes bytecode bundle (`.hbc`, `index.android.bundle`) as `{name, version, function_count, string_count, size_bytes, opened_bytes, patches, source_hash}` |
+| `hbc_functions` | `path`?, `offset`?, `limit`?, `filter`? | The function table, paged: `{total, items:[{id, name, param_count, registers, offset, size}]}`; unnamed bodies are `func_<id>` |
+| `hbc_strings` | `path`?, `offset`?, `limit`?, `filter`? | The string table, paged: `{total, items:[{id, value, utf16, identifier}]}` |
+| `hbc_disasm` | `path`?, `id`, `hasm`? | One function's rows (`offset`, `size`, `mnemonic`, `operands`); with `hasm` also the whole body as HASM text |
+| `hbc_decompile` | `path`?, `id` | One function as pseudo-C: `{id, name, code}` |
+| `hbc_string_xrefs` | `path`?, `id` | Which functions load that string, from one static scan: `{value, total, xrefs:[{function_id, name, offset, function_offset, opcode}]}` |
+| `hbc_function_calls` | `path`?, `id` | `{callers, closures}` off `CreateClosure` and the class forms, each entry a function ref |
+
+Hermes tools take an id from `hbc_functions` / `hbc_strings`, not an address. An
+unknown id is an error. The ELF tools refuse a bundle with a message naming
+`hbc_info` instead of a parser error, and `hbc_*` refuses an ELF the same way.
+
 `resolve_import` tries, in order: a PLT stub, a GOT slot, the pointer the slot
 holds, then a plain symbol — so a `bl` target and a `ldr` slot both name their
 import. `function_info` reports `source` as `symbol`, `eh_frame` or `scan` so the
@@ -81,8 +93,14 @@ write.
 | `undo` | `count` (default 1) | Restores the most recent patches, returns the addresses |
 | `save` | `path`?, `output`? | Writes the patched copy to public `Download/` in the app (a bare name, `Download/<name>`, or no name for `<real name>_patched.<ext>`). An absolute path in the app keeps only its file name there, so it cannot land in app-private storage; a desktop build writes it as given. Refuses to overwrite the input |
 
+| `hbc_patch_function` | `path`?, `id`, `hasm` | Replaces one function body with edited HASM in the session only. The whole body is re-assembled and the bundle re-parsed before the patch is accepted, so bad text changes nothing |
+| `hbc_patch_string` | `path`?, `id`, `text` | Rewrites one string-table entry in the session only; the rewritten buffer is re-parsed before it is accepted |
+| `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same Download/ rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
+
 `patch` and `undo` change memory only. The client sees the result through later
 `disassemble`/`read_bytes` calls; `save` is the only step that touches the disk.
+The same holds for a bundle: `hbc_patch_*` edit the server's copy, and only
+`hbc_save` writes bytes.
 
 ## Deliberately absent
 

@@ -3,13 +3,15 @@
 //! Exposes the same analysis the Android app uses to an AI agent: ELF metadata,
 //! symbols, disassembly, decompilation, xrefs, call hierarchy, the security
 //! scanner, entropy, string extraction, function discovery and the JSON plugin
-//! runtime. Transport is newline-delimited JSON-RPC 2.0 on stdio (what desktop
-//! clients spawn) or Streamable HTTP (`elftrace-mcp --http`).
+//! runtime, plus the Hermes bytecode set (`hbc_*`) for React Native bundles.
+//! Transport is newline-delimited JSON-RPC 2.0 on stdio (what desktop clients
+//! spawn) or Streamable HTTP (`elftrace-mcp --http`).
 //!
-//! Most tools only parse the target ELF and return text. The patch set
-//! (`patch`, `undo`, `save`) changes an in-memory copy and, for `save`, writes a
-//! new file — never the input. `tools/list` marks those with
-//! `readOnlyHint: false` so a client can gate them before calling.
+//! Most tools only parse the target and return text. The patch set
+//! (`patch`, `undo`, `save` and their `hbc_` twins) changes an in-memory copy
+//! and, for `save`/`hbc_save`, writes a new file — never the input. `tools/list`
+//! marks those with `readOnlyHint: false` so a client can gate them before
+//! calling.
 
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::elf_parser::{arch_name, ElfContext};
 use crate::emulator::{self, EmulationOptions};
+use crate::hermes::HermesBundle;
 use crate::model::{CodeIns, SymsDTO};
 
 /// Newest protocol revision this server implements.
@@ -46,13 +49,16 @@ const MAX_CACHED_FILES: usize = 8;
 
 const MAX_HTTP_BODY: usize = 16 * 1024 * 1024;
 
-/// Holds the parsed ELFs for the lifetime of the server.
+/// Holds the parsed ELFs and Hermes bundles for the lifetime of the server.
 ///
 /// A small front-loaded `Vec` is used instead of a `HashMap` so the most
 /// recently used file is always at index 0 and eviction is a `truncate`.
 #[derive(Default)]
 pub struct Host {
     files: Vec<(String, ElfContext)>,
+    /// Parsed Hermes bundles. They carry their own patch session, so a second
+    /// `hbc_*` call must find this value rather than re-parse the file.
+    bundles: Vec<(String, HermesBundle)>,
 }
 
 impl Host {
@@ -70,6 +76,12 @@ impl Host {
             self.files.insert(0, entry);
             return Ok(&self.files[0].1);
         }
+        if is_hermes_bundle(&key) {
+            return Err(format!(
+                "'{path}' is a Hermes bytecode bundle, not an ELF: use hbc_info, then \
+                 hbc_functions or hbc_strings, then hbc_decompile or hbc_disasm"
+            ));
+        }
         let ctx = ElfContext::open(&key)?;
         self.files.insert(0, (key, ctx));
         self.files.truncate(MAX_CACHED_FILES);
@@ -81,6 +93,61 @@ impl Host {
         self.context(path)?;
         Ok(&mut self.files[0].1)
     }
+
+    /// Parse `path` as a Hermes bundle once and return the cached session.
+    pub fn bundle(&mut self, path: &str) -> Result<&HermesBundle, String> {
+        let canonical =
+            std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
+        let key = canonical.to_string_lossy().into_owned();
+        if let Some(pos) = self.bundles.iter().position(|(p, _)| *p == key) {
+            let entry = self.bundles.remove(pos);
+            self.bundles.insert(0, entry);
+            return Ok(&self.bundles[0].1);
+        }
+        let bytes = std::fs::read(&key).map_err(|e| format!("cannot open '{path}': {e}"))?;
+        let hermes = bytes.len() >= 8 && {
+            let mut head = [0u8; 8];
+            head.copy_from_slice(&bytes[..8]);
+            u64::from_le_bytes(head) == HBC_MAGIC
+        };
+        if !hermes {
+            return Err(format!(
+                "'{path}' is not a Hermes bytecode bundle (no HBC magic): for an ELF use \
+                 elf_info, disassemble and decompile"
+            ));
+        }
+        let name = open_file_name(&key).unwrap_or_else(|| {
+            std::path::Path::new(&key)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| key.clone())
+        });
+        let bundle = HermesBundle::open(bytes, &name)?;
+        self.bundles.insert(0, (key, bundle));
+        self.bundles.truncate(MAX_CACHED_FILES);
+        Ok(&self.bundles[0].1)
+    }
+
+    /// Same cache, mutable: `hbc_patch_*` rewrite the session buffer.
+    pub fn bundle_mut(&mut self, path: &str) -> Result<&mut HermesBundle, String> {
+        self.bundle(path)?;
+        Ok(&mut self.bundles[0].1)
+    }
+}
+
+/// Hermes bytecode header magic: the first eight bytes of every `.hbc` and
+/// `index.android.bundle`, little-endian.
+const HBC_MAGIC: u64 = 0x1F19_03C1_03BC_1FC6;
+
+/// Whether the file at `path` starts with the Hermes bytecode magic. The
+/// extension is not enough (`index.android.bundle` has none) and a wrong guess
+/// turns "this is a bundle" into a parse error.
+fn is_hermes_bundle(path: &str) -> bool {
+    let mut head = [0u8; 8];
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+        .is_ok()
+        && u64::from_le_bytes(head) == HBC_MAGIC
 }
 
 struct RpcError {
@@ -174,12 +241,17 @@ fn initialize_result(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "elftrace-mcp", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Static analysis for Android/iOS native binaries (.so, .dylib). \
-    Call elf_info first to learn the architecture, then list_symbols, then decompile \
-    or disassemble a specific address. Most tools are read-only; patch, undo and save \
-    change things: patch edits the in-memory image and records an undo entry, undo \
-    reverts the newest entry, and save writes a new copy to disk. The input file is \
-    never overwritten.",
+        "instructions": "Static analysis for Android/iOS native binaries (.so, .dylib) and \
+    React Native Hermes bytecode bundles (.hbc, index.android.bundle). \
+    Call current_file first: its 'kind' says which tool set applies, and its 'path' \
+    lets every other tool work without one. For an ELF call elf_info, then \
+    list_symbols, then decompile or disassemble a specific address. For a bundle call \
+    hbc_info, then hbc_functions or hbc_strings, then hbc_decompile, hbc_disasm, \
+    hbc_string_xrefs or hbc_function_calls on an id. Most tools are read-only. \
+    patch, undo, save and their hbc_ twins change things: patch and hbc_patch_* edit \
+    the in-memory image (an HBC patch is reassembled and re-parsed before it is \
+    accepted), undo reverts the newest ELF patch, and save / hbc_save write a new \
+    copy to disk. The input file is never overwritten.",
     })
 }
 
@@ -275,17 +347,34 @@ const TOOL_NAMES: &[&str] = &[
     "apk_components",
     "apk_icon",
     "apk_batch",
+    "hbc_info",
+    "hbc_functions",
+    "hbc_strings",
+    "hbc_disasm",
+    "hbc_decompile",
+    "hbc_string_xrefs",
+    "hbc_function_calls",
+    "hbc_patch_function",
+    "hbc_patch_string",
+    "hbc_save",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-const WRITE_TOOLS: [&str; 3] = ["patch", "undo", "save"];
+const WRITE_TOOLS: [&str; 6] = [
+    "patch",
+    "undo",
+    "save",
+    "hbc_patch_function",
+    "hbc_patch_string",
+    "hbc_save",
+];
 
 fn tool_definitions() -> Value {
     let defs = json!([
         {
             "name": "current_file",
-            "description": "The binary ELFTrace currently has open: {name, path, open}, where 'name' is the file name the user sees (the path itself is a sandbox copy). Call this first when you do not know which file is on screen.",
+            "description": "The binary ELFTrace currently has open: {name, path, kind, open}, where 'name' is the file name the user sees (the path itself is a sandbox copy) and 'kind' is 'elf' or 'hermes'. Call this first when you do not know which file is on screen.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -624,6 +713,92 @@ fn tool_definitions() -> Value {
                 "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
                 "limit": int_prop("Most matches to return (default 200, max 5000)")
             }), &["path", "signatures"])
+        },
+        {
+            "name": "hbc_info",
+            "description": "Open a Hermes bytecode bundle (.hbc, or an unpacked index.android.bundle) and return its header: {file, version, function_count, string_count, size_bytes, opened_bytes, patches, source_hash}. Use it first for a React Native bundle: the ELF tools reject these files. 'path' may be omitted when the app has a bundle open (current_file reports kind 'hermes').",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle")
+            }), &[])
+        },
+        {
+            "name": "hbc_functions",
+            "description": "List a bundle's functions, paged: {total, items:[{id, name, param_count, registers, offset, size}]}. Unnamed functions are 'func_<id>'. 'filter' matches the name or id text case-insensitively. Pass a returned id to hbc_disasm, hbc_decompile or hbc_function_calls.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "offset": int_prop("First row to return (default 0, for paging)"),
+                "limit": int_prop("Rows to return (default 200, max 5000)"),
+                "filter": string_prop("Case-insensitive substring of the function name or id")
+            }), &[])
+        },
+        {
+            "name": "hbc_strings",
+            "description": "List a bundle's string table, paged: {total, items:[{id, value, utf16, identifier}]}. 'identifier' marks a property name held in the hash table. 'filter' matches the value case-insensitively. Pass an id to hbc_string_xrefs to see which functions load it.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "offset": int_prop("First row to return (default 0, for paging)"),
+                "limit": int_prop("Rows to return (default 200, max 5000)"),
+                "filter": string_prop("Case-insensitive substring of the string value")
+            }), &[])
+        },
+        {
+            "name": "hbc_disasm",
+            "description": "Disassemble one function by id: {id, name, base_offset, rows:[{offset, size, mnemonic, operands}]}. Set 'hasm' to true to also get the whole function as HASM text, which is the input hbc_patch_function expects.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("Function id from hbc_functions"),
+                "hasm": bool_prop("Include the whole-function HASM text (default false)")
+            }), &["id"])
+        },
+        {
+            "name": "hbc_decompile",
+            "description": "Decompile one function by id to pseudo-C: {id, name, code}. The whole function is returned; use hbc_functions first to find the id.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("Function id from hbc_functions")
+            }), &["id"])
+        },
+        {
+            "name": "hbc_string_xrefs",
+            "description": "Which functions load one string, from one static scan of every body: {id, value, total, xrefs:[{function_id, name, offset, function_offset, opcode}]}. A string that looks like a license key, URL or API host leads straight to the code that reads it; take function_id to hbc_decompile.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("String id from hbc_strings")
+            }), &["id"])
+        },
+        {
+            "name": "hbc_function_calls",
+            "description": "Callers and closures of one function, read off CreateClosure/CreateAsyncClosure/CreateGeneratorClosure and the class forms: {id, name, callers:[{function_id, name, offset, function_offset, opcode}], closures:[same]}. 'callers' instantiate this function as a closure; 'closures' are the nested bodies this function creates.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("Function id from hbc_functions")
+            }), &["id"])
+        },
+        {
+            "name": "hbc_patch_function",
+            "description": "Replace one function body with edited HASM and keep it in the server's copy of the bundle. The full function is reassembled and the result re-parsed before the patch is accepted, so a syntax error changes nothing and returns the assembler message. Nothing reaches disk until hbc_save.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("Function id to replace"),
+                "hasm": string_prop("The whole function as HASM text, as returned by hbc_disasm with hasm=true")
+            }), &["id", "hasm"])
+        },
+        {
+            "name": "hbc_patch_string",
+            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "id": int_prop("String id from hbc_strings"),
+                "text": string_prop("The replacement string")
+            }), &["id", "text"])
+        },
+        {
+            "name": "hbc_save",
+            "description": "Write the current, patched bundle to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ folder: a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name. A desktop build writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .hbc / index.android.bundle"),
+                "output": string_prop("Optional file name saved to Download/ (e.g. 'index.android_patched.bundle'); a full path is reduced to its file name in the app")
+            }), &[])
         }
     ]);
 
@@ -902,6 +1077,16 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
         "apk_batch" => tool_apk_batch(host, args),
+        "hbc_info" => tool_hbc_info(host, args),
+        "hbc_functions" => tool_hbc_functions(host, args),
+        "hbc_strings" => tool_hbc_strings(host, args),
+        "hbc_disasm" => tool_hbc_disasm(host, args),
+        "hbc_decompile" => tool_hbc_decompile(host, args),
+        "hbc_string_xrefs" => tool_hbc_string_xrefs(host, args),
+        "hbc_function_calls" => tool_hbc_function_calls(host, args),
+        "hbc_patch_function" => tool_hbc_patch_function(host, args),
+        "hbc_patch_string" => tool_hbc_patch_string(host, args),
+        "hbc_save" => tool_hbc_save(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -917,6 +1102,7 @@ fn tool_current_file(_host: &mut Host, _args: &Value) -> Result<String, String> 
     Ok(json!({
         "name": name,
         "path": path,
+        "kind": current_file_kind(),
         "open": path.is_some(),
     })
     .to_string())
@@ -1427,8 +1613,15 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx = host.context(&path)?;
     let output = optional_string(args, "output").unwrap_or_default();
+    save_output(&path, &ctx.raw, &output)
+}
+
+/// Write `bytes` (the patched image of the file at `path`) to a new file. Shared
+/// by `save` and `hbc_save` so both follow the same Download/ rule on Android and
+/// the same absolute-path rule on desktop, and neither can overwrite the input.
+fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String> {
     let output = output.trim();
-    let input_name = std::path::Path::new(&path)
+    let input_name = std::path::Path::new(path)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
 
@@ -1445,17 +1638,17 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
                     "refusing to overwrite the input file; pass a different name than '{name}'"
                 ));
             }
-            let saved = publish_file(&name, &ctx.raw)?;
+            let saved = publish_file(&name, bytes)?;
             return Ok(json!({
                 "output": saved,
                 "name": name,
-                "bytes": ctx.raw.len(),
+                "bytes": bytes.len(),
                 "where": "Download/",
                 "requested": output,
             })
             .to_string());
         }
-        let same = match (std::fs::canonicalize(&path), std::fs::canonicalize(output)) {
+        let same = match (std::fs::canonicalize(path), std::fs::canonicalize(output)) {
             (Ok(a), Ok(b)) => a == b,
             _ => path == output,
         };
@@ -1464,12 +1657,12 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
                 "refusing to overwrite the input file; choose another output path".to_string(),
             );
         }
-        std::fs::write(output, &ctx.raw[..]).map_err(|e| format!("cannot write {output}: {e}"))?;
-        return Ok(json!({"output": output, "bytes": ctx.raw.len()}).to_string());
+        std::fs::write(output, bytes).map_err(|e| format!("cannot write {output}: {e}"))?;
+        return Ok(json!({"output": output, "bytes": bytes.len()}).to_string());
     }
 
     let name = if output.is_empty() {
-        default_output_name(&open_file_name(&path).unwrap_or_else(|| path.clone()))
+        default_output_name(&open_file_name(path).unwrap_or_else(|| path.to_string()))
     } else {
         export_name(output)?
     };
@@ -1478,14 +1671,193 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
             "refusing to overwrite the input file; pass a different name than '{name}'"
         ));
     }
-    let saved = publish_file(&name, &ctx.raw)?;
+    let saved = publish_file(&name, bytes)?;
     Ok(json!({
         "output": saved,
         "name": name,
-        "bytes": ctx.raw.len(),
+        "bytes": bytes.len(),
         "where": "Download/"
     })
     .to_string())
+}
+
+/// The function or string id a Hermes tool works on: an integer, or the same
+/// number as a string (agents tend to copy ids out of JSON either way).
+fn hbc_id_arg(args: &Value) -> Result<u32, String> {
+    let value = args
+        .get("id")
+        .ok_or_else(|| "missing required argument 'id' (integer)".to_string())?;
+    let id = match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("'id' must be a non-negative integer, got {value}"))?;
+    u32::try_from(id).map_err(|_| format!("'id' {id} does not fit in 32 bits"))
+}
+
+/// Display name of one function, read before a patch takes the mutable borrow.
+fn hbc_function_name(bundle: &HermesBundle, id: u32) -> String {
+    bundle
+        .functions(id as usize, 1, "")
+        .items
+        .first()
+        .map(|function| function.name.clone())
+        .unwrap_or_else(|| format!("func_{id}"))
+}
+
+fn tool_hbc_info(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let summary = host.bundle(&path)?.summary();
+    Ok(json!({
+        "path": summary.file,
+        "kind": "hermes",
+        "name": summary.file,
+        "version": summary.version,
+        "function_count": summary.function_count,
+        "string_count": summary.string_count,
+        "size_bytes": summary.size_bytes,
+        "opened_bytes": summary.opened_bytes,
+        "patches": summary.patches,
+        "source_hash": summary.source_hash,
+    })
+    .to_string())
+}
+
+fn hbc_page_args(args: &Value) -> Result<(usize, usize, String), String> {
+    let offset = optional_usize(args, "offset", 0)?;
+    let limit = optional_usize(args, "limit", 200)?.clamp(1, 5000);
+    let filter = optional_string(args, "filter").unwrap_or_default();
+    Ok((offset, limit, filter))
+}
+
+fn tool_hbc_functions(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (offset, limit, filter) = hbc_page_args(args)?;
+    let page = host.bundle(&path)?.functions(offset, limit, &filter);
+    Ok(json!({
+        "total": page.total,
+        "offset": offset,
+        "returned": page.items.len(),
+        "functions": page.items,
+    })
+    .to_string())
+}
+
+fn tool_hbc_strings(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (offset, limit, filter) = hbc_page_args(args)?;
+    let page = host.bundle(&path)?.strings(offset, limit, &filter);
+    Ok(json!({
+        "total": page.total,
+        "offset": offset,
+        "returned": page.items.len(),
+        "strings": page.items,
+    })
+    .to_string())
+}
+
+fn tool_hbc_disasm(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let with_hasm = optional_bool(args, "hasm", false);
+    let disassembly = host.bundle(&path)?.disasm(id)?;
+    let mut out = json!({
+        "id": disassembly.id,
+        "name": disassembly.name,
+        "base_offset": disassembly.base_offset,
+        "rows": disassembly.rows,
+    });
+    if with_hasm {
+        out["hasm"] = json!(disassembly.hasm);
+    }
+    Ok(out.to_string())
+}
+
+fn tool_hbc_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let bundle = host.bundle(&path)?;
+    let name = hbc_function_name(bundle, id);
+    let code = bundle.decompile(id)?;
+    Ok(json!({"id": id, "name": name, "code": code}).to_string())
+}
+
+fn tool_hbc_string_xrefs(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let bundle = host.bundle(&path)?;
+    let page = bundle.strings(id as usize, 1, "");
+    let value = page
+        .items
+        .first()
+        .map(|string| string.value.clone())
+        .ok_or_else(|| format!("no string {id} in this bundle"))?;
+    let xrefs = bundle.string_xrefs(id);
+    Ok(json!({
+        "id": id,
+        "value": value,
+        "total": xrefs.len(),
+        "xrefs": xrefs,
+    })
+    .to_string())
+}
+
+fn tool_hbc_function_calls(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let calls = host.bundle(&path)?.function_calls(id)?;
+    Ok(json!(calls).to_string())
+}
+
+fn tool_hbc_patch_function(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let hasm = string_arg(args, "hasm")?;
+    let name = hbc_function_name(host.bundle(&path)?, id);
+    let report = host.bundle_mut(&path)?.patch_function(id, &hasm)?;
+    Ok(json!({
+        "id": id,
+        "name": name,
+        "patches": report.patches,
+        "size_bytes": report.size_bytes,
+        "opened_bytes": report.opened_bytes,
+    })
+    .to_string())
+}
+
+fn tool_hbc_patch_string(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let id = hbc_id_arg(args)?;
+    let text = string_arg(args, "text")?;
+    let from = host
+        .bundle(&path)?
+        .strings(id as usize, 1, "")
+        .items
+        .first()
+        .map(|string| string.value.clone())
+        .ok_or_else(|| format!("no string {id} in this bundle"))?;
+    let report = host.bundle_mut(&path)?.patch_string(id, &text)?;
+    Ok(json!({
+        "id": id,
+        "from": from,
+        "to": text,
+        "patches": report.patches,
+        "size_bytes": report.size_bytes,
+        "opened_bytes": report.opened_bytes,
+    })
+    .to_string())
+}
+
+fn tool_hbc_save(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let output = optional_string(args, "output").unwrap_or_default();
+    let bytes = host.bundle(&path)?.export().to_vec();
+    let patches = host.bundle(&path)?.summary().patches;
+    let mut saved: Value = serde_json::from_str(&save_output(&path, &bytes, &output)?)
+        .map_err(|e| format!("internal: save result is not JSON: {e}"))?;
+    saved["patches"] = json!(patches);
+    Ok(saved.to_string())
 }
 
 /// Run one function in the emulator. This is the only tool that executes the
@@ -2568,15 +2940,42 @@ static CURRENT_FILE: Mutex<Option<String>> = Mutex::new(None);
 /// nothing about which binary it is looking at.
 static CURRENT_NAME: Mutex<Option<String>> = Mutex::new(None);
 
+/// Whether the open file is an ELF or a Hermes bundle, decided once when it
+/// opens. `current_file` reports it so an agent picks the right tool set, and so
+/// an HBC tool called with no `path` can say why the open ELF is not one.
+static CURRENT_KIND: Mutex<Option<&'static str>> = Mutex::new(None);
+
 /// Record (or clear, with `None`) the file the app has open.
 pub fn set_current_file(path: Option<String>) {
     let mut current = match CURRENT_FILE.lock() {
         Ok(current) => current,
         Err(poisoned) => poisoned.into_inner(),
     };
-    *current = path.filter(|path| !path.trim().is_empty());
+    let path = path.filter(|path| !path.trim().is_empty());
+    let kind = path.as_deref().map(|path| {
+        if is_hermes_bundle(path) {
+            "hermes"
+        } else {
+            "elf"
+        }
+    });
+    *current = path;
     if current.is_none() {
         set_current_name(None);
+    }
+    drop(current);
+    let mut current_kind = match CURRENT_KIND.lock() {
+        Ok(kind) => kind,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    *current_kind = kind;
+}
+
+/// `"elf"` or `"hermes"` for the open file, `None` when nothing is open.
+pub fn current_file_kind() -> Option<&'static str> {
+    match CURRENT_KIND.lock() {
+        Ok(kind) => *kind,
+        Err(poisoned) => *poisoned.into_inner(),
     }
 }
 

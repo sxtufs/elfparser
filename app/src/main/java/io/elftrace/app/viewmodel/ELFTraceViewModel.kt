@@ -582,7 +582,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val elf = _bridge.value
             _bridge.value = null
             try { elf?.close() } catch (_: Throwable) {}
-            try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
+            // The MCP server tracks the open file: with the bundle path a
+            // `hbc_*` call works without one, just like the ELF tools do.
+            try { JNIBridge.setCurrentFile(path, name) } catch (_: Throwable) {}
             _elfInfo.value = null
             _instructions.value = emptyList()
             _decompileText.value = ""
