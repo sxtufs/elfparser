@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,9 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
@@ -27,8 +30,12 @@ import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.screens.HermesCodeActionRow
 import io.elftrace.app.ui.screens.HermesHexRowView
+import io.elftrace.app.ui.screens.HexByteCells
 import io.elftrace.app.ui.screens.HexColumnHeader
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
+import io.elftrace.app.ui.screens.HEX_RULER
+import io.elftrace.app.ui.screens.HEX_TABLE_FONT_SCALE_CAP
+import io.elftrace.app.ui.screens.HEX_TABLE_FONT_SIZE
 import io.elftrace.app.ui.screens.hexRows
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
@@ -134,10 +141,11 @@ class CodeRowFontScaleTest {
     }
 
     /**
-     * At the capped 1.15x font scale a whole hex row still fits a 360 dp phone.
-     * The offset and ASCII columns are sized to eight characters, the byte column
-     * takes the rest, and the only overhead is the two 4 dp cell paddings and the
-     * two 1 dp rules. A sixteen-byte row did not fit.
+     * At the capped 1.05x font scale one byte cell still fits its share of a 360 dp
+     * phone. The offset and ASCII columns are sized to eight characters, the byte
+     * column takes the rest split into eight equal cells, and the only overhead is
+     * the three 4 dp side paddings and the two 1 dp rules. A sixteen-byte row did
+     * not fit.
      */
     @Test
     fun hermes_hex_row_fits_a_phone_at_the_capped_font_scale() {
@@ -145,20 +153,20 @@ class CodeRowFontScaleTest {
         // Three cells with 4 dp each side, plus the two 1 dp column rules.
         val rowOverhead = 3 * 8f + 2f
         var offsetWidth by mutableFloatStateOf(0f)
-        var hexWidth by mutableFloatStateOf(0f)
+        var byteWidth by mutableFloatStateOf(0f)
         var asciiWidth by mutableFloatStateOf(0f)
         var sixteenWidth by mutableFloatStateOf(0f)
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, HEX_TABLE_FONT_SCALE_CAP)) {
                 val measurer = rememberTextMeasurer()
-                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = HEX_TABLE_FONT_SIZE)
                 val row = hexRows(HermesHexPage(offset = 0, hex = "a5".repeat(32))).first()
                 fun measure(text: String) = with(density) {
                     measurer.measure(text, style, softWrap = false).size.width.toDp().value
                 }
                 offsetWidth = measure("%08X".format(row.address))
-                hexWidth = measure(row.hex)
+                byteWidth = measure("a5")
                 asciiWidth = measure(row.ascii.padEnd(HEX_BYTES_PER_ROW))
                 // The row shape this test replaced: 16 bytes in the same column.
                 sixteenWidth = measure("a5 ".repeat(16).trimEnd())
@@ -166,17 +174,65 @@ class CodeRowFontScaleTest {
         }
         compose.waitForIdle()
 
-        val needed = offsetWidth + hexWidth + asciiWidth + rowOverhead
-        assertTrue("row needs ${needed}dp of ${phoneWidth}dp", needed <= phoneWidth)
-        val byteRoom = phoneWidth - offsetWidth - asciiWidth - rowOverhead
-        assertTrue("the old sixteen-byte cell was ${sixteenWidth}dp, room ${byteRoom}dp", sixteenWidth > byteRoom)
+        val byteRoom = (phoneWidth - offsetWidth - asciiWidth - rowOverhead) / HEX_BYTES_PER_ROW
+        assertTrue("byte cell needs ${byteWidth}dp of ${byteRoom}dp", byteWidth <= byteRoom)
+        assertTrue(
+            "the old sixteen-byte cell was ${sixteenWidth}dp, the column is ${phoneWidth - offsetWidth - asciiWidth - rowOverhead}dp",
+            sixteenWidth > phoneWidth - offsetWidth - asciiWidth - rowOverhead
+        )
     }
 
     /**
-     * The ruler sits exactly over the bytes it labels: one digit per byte, two
-     * characters a column, and `01234567` over the gutter, so a digit is centred
-     * over its byte at any width. Both outer columns are fixed, so the ruler and
-     * the row start their byte column at the same x.
+     * The byte cells fill the column between the rules instead of bunching against
+     * the left one: eight equal cells, spread edge to edge, so the bytes reach the
+     * right rule the way MT Manager's do. Each ruler digit takes a cell of its own,
+     * so it is centred over its byte even though a digit is half a byte's width.
+     */
+    @Test
+    fun hex_byte_cells_fill_their_column_under_the_ruler() {
+        val column = 240f
+        var pxPerDp by mutableFloatStateOf(2f)
+        compose.setContent {
+            val density = LocalDensity.current
+            pxPerDp = density.density
+            CompositionLocalProvider(LocalDensity provides Density(density.density, CODE_FONT_SCALE_CAP)) {
+                ELFTraceTheme {
+                    Column(Modifier.width(column.dp)) {
+                        HexByteCells(HEX_RULER, DarkThemeColors.textSecondary, fontWeight = FontWeight.Bold)
+                        HexByteCells("41 41 41 41 41 41 41 41", DarkThemeColors.hexBytes)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val cellWidth = column * pxPerDp / HEX_BYTES_PER_ROW
+        val cells = compose.onAllNodesWithText("41").fetchSemanticsNodes()
+        val digits = (0 until HEX_BYTES_PER_ROW).map {
+            compose.onNodeWithText(it.toString()).fetchSemanticsNode().boundsInRoot
+        }
+        assertEquals("one cell per byte", HEX_BYTES_PER_ROW, cells.size)
+        cells.forEachIndexed { i, cell ->
+            assertEquals(
+                "byte $i fills its eighth of the column",
+                (i + 0.5f) * cellWidth.toDouble(),
+                cell.boundsInRoot.center.x.toDouble(),
+                1.0
+            )
+            assertEquals(
+                "ruler digit $i is centred over byte $i",
+                cell.boundsInRoot.center.x.toDouble(),
+                digits[i].center.x.toDouble(),
+                1.0
+            )
+            assertTrue("byte $i fits its cell", cell.boundsInRoot.width.toDouble() < cellWidth.toDouble())
+        }
+    }
+
+    /**
+     * The ruler and the row agree: both are built from the same three columns, so a
+     * ruler digit is centred over its byte, `01234567` sits over the gutter, and
+     * neither the bytes nor the gutter overlaps its neighbour.
      */
     @Test
     fun hex_table_ruler_sits_over_the_row_columns() {
@@ -189,7 +245,7 @@ class CodeRowFontScaleTest {
                     Surface(color = DarkThemeColors.bg, modifier = Modifier.fillMaxWidth()) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                             Column {
-                                HexColumnHeader(fontSize = 11.sp)
+                                HexColumnHeader()
                                 HermesHexRowView(
                                     hexRows(HermesHexPage(offset = 0, hex = "41".repeat(32))).first()
                                 )
@@ -204,16 +260,25 @@ class CodeRowFontScaleTest {
         // 6 dp page padding plus the 4 dp cell padding.
         val pad = 10f * pxPerDp
         val offset = compose.onNodeWithText("00000000").fetchSemanticsNode().boundsInRoot
-        val bytes = compose.onNodeWithText("41 41 41 41 41 41 41 41").fetchSemanticsNode().boundsInRoot
+        val cells = compose.onAllNodesWithText("41").fetchSemanticsNodes()
         val ascii = compose.onNodeWithText("AAAAAAAA").fetchSemanticsNode().boundsInRoot
-        val ruler = compose.onNodeWithText(" 0  1  2  3  4  5  6  7").fetchSemanticsNode().boundsInRoot
         val asciiRuler = compose.onNodeWithText("01234567").fetchSemanticsNode().boundsInRoot
+        val digits = (0 until HEX_BYTES_PER_ROW).map {
+            compose.onNodeWithText(it.toString()).fetchSemanticsNode().boundsInRoot
+        }
 
         assertEquals("the offset sits at the cell's left edge", pad.toDouble(), offset.left.toDouble(), 1.0)
-        assertEquals("byte ruler starts over the first byte", bytes.left.toDouble(), ruler.left.toDouble(), 1.0)
-        assertEquals("ruler is as wide as the byte row", bytes.width.toDouble(), ruler.width.toDouble(), 1.0)
+        assertEquals("one cell per byte", HEX_BYTES_PER_ROW, cells.size)
         assertEquals("ASCII ruler starts over the first character", ascii.left.toDouble(), asciiRuler.left.toDouble(), 1.0)
-        assertTrue("bytes start after the offset: ${offset.right} -> ${bytes.left}", bytes.left > offset.right)
-        assertTrue("ASCII starts after the bytes: ${bytes.right} -> ${ascii.left}", ascii.left > bytes.right)
+        cells.forEachIndexed { i, cell ->
+            assertEquals(
+                "ruler digit $i is centred over byte $i",
+                cell.boundsInRoot.center.x.toDouble(),
+                digits[i].center.x.toDouble(),
+                1.0
+            )
+        }
+        assertTrue("bytes start after the offset", cells.first().boundsInRoot.left > offset.right)
+        assertTrue("the gutter starts after the bytes", ascii.left > cells.last().boundsInRoot.right)
     }
 }

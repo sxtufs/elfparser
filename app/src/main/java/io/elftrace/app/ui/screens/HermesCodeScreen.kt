@@ -1527,15 +1527,15 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            ClampedCodeFontScale {
-                val metrics = rememberHexTableMetrics(11.sp)
+            ClampedCodeFontScale(max = HEX_TABLE_FONT_SCALE_CAP) {
+                val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
                 SelectionContainer {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         flingBehavior = rememberMomentumFlingBehavior()
                     ) {
                         item(key = "hex_header") {
-                            HexColumnHeader(metrics = metrics, fontSize = 11.sp)
+                            HexColumnHeader(metrics = metrics)
                         }
                         itemsIndexed(rows) { index, row ->
                             HermesHexRowView(row, metrics = metrics, zebra = index % 2 == 1)
@@ -1587,7 +1587,7 @@ internal fun hexLines(page: HermesHexPage): List<String> =
 @Composable
 internal fun HermesHexRowView(
     row: HermesHexRow,
-    metrics: HexTableMetrics = rememberHexTableMetrics(11.sp),
+    metrics: HexTableMetrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE),
     zebra: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
@@ -1599,28 +1599,21 @@ internal fun HermesHexRowView(
                 text = "%08X".format(row.address),
                 color = colors.primary,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                fontSize = HEX_TABLE_FONT_SIZE,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
         },
         hexContent = {
-            Text(
-                text = row.hex,
-                color = colors.hexBytes,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                maxLines = 1,
-                softWrap = false
-            )
+            HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE)
         },
         asciiContent = {
             Text(
                 text = row.ascii.padEnd(HEX_BYTES_PER_ROW),
                 color = colors.operands,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                fontSize = HEX_TABLE_FONT_SIZE,
                 maxLines = 1,
                 softWrap = false
             )
