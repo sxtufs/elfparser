@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.EmulationReport
@@ -294,6 +295,67 @@ class InstructionRowSnapshotTest {
         assertEquals(0x3c0L to "memcpy", opened)
         compose.onNodeWithText("3 more not shown (200-entry cap)").assertIsDisplayed()
         snapshot("emulation-trace-phone")
+    }
+
+    /**
+     * The Disasm dialog bounds the panel's height: once a full TRACE is expanded
+     * the middle scrolls and the `Close / Run again` row must stay inside the
+     * dialog instead of sinking below the fold.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun pinnedChromeKeepsFooterInsideTheBoundedDialog() {
+        val trace = (0 until 40).map { index ->
+            EmuTraceStep(
+                address = 0x2000 + index * 4L,
+                symbol = "trace_target_$index",
+                kind = "block",
+                count = 1
+            )
+        }
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg, modifier = Modifier.height(360.dp)) {
+                    EmulationPanel(
+                        address = 0x1000,
+                        name = "emu_fill",
+                        emulate = { _, _, done ->
+                            done(
+                                EmulationReport(
+                                    function = 0x1000,
+                                    returned = true,
+                                    stop_reason = "returned",
+                                    trace = trace
+                                )
+                            )
+                        },
+                        onClose = {},
+                        showContext = false,
+                        pinnedChrome = true
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Run").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Show all 40").performClick()
+        compose.waitForIdle()
+
+        val footer = compose.onNodeWithText("Run again").getUnclippedBoundsInRoot()
+        assertTrue(
+            "the footer stays inside the 360 dp dialog, bottom=${footer.bottom}",
+            footer.bottom <= 360.dp
+        )
+        compose.onNodeWithText("trace_target_39").performScrollTo()
+        compose.waitForIdle()
+        assertEquals(
+            "scrolling the trace leaves the pinned footer where it was",
+            footer.bottom,
+            compose.onNodeWithText("Run again").getUnclippedBoundsInRoot().bottom
+        )
+        compose.onNodeWithText("Emulation Result").assertIsDisplayed()
+        compose.onNodeWithText("Close").assertIsDisplayed()
+        snapshot("emulation-result-pinned-chrome")
     }
 
     private fun snapshot(name: String) {
