@@ -158,8 +158,8 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            ClampedCodeFontScale {
-                val metrics = rememberHexTableMetrics(11.5.sp)
+            ClampedCodeFontScale(max = HEX_TABLE_FONT_SCALE_CAP) {
+                val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
@@ -202,28 +202,21 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         text = "%08X".format(row.address),
                                         color = colors.primary,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
+                                        fontSize = HEX_TABLE_FONT_SIZE,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 },
                                 hexContent = {
-                                    Text(
-                                        text = hexFormatted,
-                                        color = colors.hexBytes,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    HexByteCells(hexFormatted, colors.hexBytes)
                                 },
                                 asciiContent = {
                                     Text(
                                         text = ascii,
                                         color = colors.operands,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
+                                        fontSize = HEX_TABLE_FONT_SIZE,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -661,20 +654,56 @@ private val HEX_CELL_PADDING = 4.dp
 /** Vertical breathing room inside a cell; the dividers span it, so rows stay flush. */
 private val HEX_CELL_VERTICAL_PADDING = 3.dp
 
+/** Table type size: wide enough that the eight byte cells reach both column rules. */
+internal val HEX_TABLE_FONT_SIZE: TextUnit = 13.5.sp
+
 /**
- * One digit per byte, two characters a column: `0` sits over the second character
- * of `00`, `1` over the second character of the next byte, and so on. Built from
- * [HEX_BYTES_PER_ROW] so the ruler cannot drift from the byte count.
+ * Largest system font scale the table is laid out at. Tighter than the code lists'
+ * 1.15x: at that scale the wider monospace type no longer fits the byte cells on a
+ * 360 dp screen, while 1.05x still does.
  */
-internal val HEX_RULER: String = buildString {
-    for (i in 0 until HEX_BYTES_PER_ROW) {
-        append(' ')
-        append(if (i < 10) ('0' + i) else '?')
-        append(' ')
-    }
-}.trimEnd()
+internal const val HEX_TABLE_FONT_SCALE_CAP = 1.05f
+
+/**
+ * One digit per byte, one space apart. [HexByteCells] gives the digits the same
+ * eight cells as the bytes, so a digit is centred over its byte at any width.
+ * Built from [HEX_BYTES_PER_ROW] so the ruler cannot drift from the byte count.
+ */
+internal val HEX_RULER: String = (0 until HEX_BYTES_PER_ROW).joinToString(" ")
 
 internal const val HEX_ASCII_RULER = "01234567"
+
+/**
+ * The eight cells of the byte column, spread edge to edge: each cell takes an equal
+ * share of the width and centres its text, so the bytes fill the column between the
+ * rules instead of bunching against the left one, and the ruler above them lines up
+ * digit for byte. A short last row keeps its empty cells, so its bytes stay under
+ * their own digits.
+ */
+@Composable
+internal fun HexByteCells(
+    text: String,
+    color: Color,
+    fontSize: TextUnit = HEX_TABLE_FONT_SIZE,
+    fontWeight: FontWeight = FontWeight.Normal
+) {
+    val cells = remember(text) { text.split(' ').filter { it.isNotEmpty() } }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        for (i in 0 until HEX_BYTES_PER_ROW) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    text = cells.getOrElse(i) { "" },
+                    color = color,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSize,
+                    fontWeight = fontWeight,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
 
 /**
  * The three-column hex table shared by the ELF and Hermes panes: the offset, the
@@ -743,12 +772,13 @@ internal fun HexRowLayout(
 
 /**
  * The hex table's ruler: the byte digits over their bytes and `01234567` over the
- * gutter, closed off from the rows by a hairline.
+ * gutter, closed off from the rows by a hairline. The cell over the offsets stays
+ * blank, as in MT Manager.
  */
 @Composable
 internal fun HexColumnHeader(
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 11.5.sp,
+    fontSize: TextUnit = HEX_TABLE_FONT_SIZE,
     metrics: HexTableMetrics = rememberHexTableMetrics(fontSize)
 ) {
     val colors = LocalELFTraceColors.current
@@ -761,8 +791,9 @@ internal fun HexColumnHeader(
     Column(modifier = modifier) {
         HexRowLayout(
             metrics = metrics,
-            addressContent = { Text("OFFSET", style = style, maxLines = 1, softWrap = false) },
-            hexContent = { Text(HEX_RULER, style = style, maxLines = 1, softWrap = false) },
+            // MT Manager leaves the cell above the offsets blank.
+            addressContent = {},
+            hexContent = { HexByteCells(HEX_RULER, colors.textSecondary, fontSize, FontWeight.Bold) },
             asciiContent = { Text(HEX_ASCII_RULER, style = style, maxLines = 1, softWrap = false) }
         )
         Box(
