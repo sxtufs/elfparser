@@ -217,6 +217,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Static branch decisions from the function entry to [address]. */
+    fun pathToOffset(address: Long, onResult: (PathToOffsetReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value
+            val report = b?.pathToOffset(address)
+                ?: PathToOffsetReport(error = "No file is open")
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
     fun toggleTheme() {
         isDarkMode.value = !isDarkMode.value
         prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode.value).apply()

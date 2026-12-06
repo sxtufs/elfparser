@@ -948,6 +948,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         arch = elfInfo?.emuArch ?: EmuArch.UNKNOWN,
                         constructorName = elfInfo?.constructorFor(currentAddr)?.displayName,
                         emulate = viewModel::emulateFunction,
+                        pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },
                         onClose = { showEmulateDialog = false },
                         onOpenTrace = { addr, sym ->

@@ -264,6 +264,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     arch = info?.emuArch ?: EmuArch.UNKNOWN,
                     constructorName = info?.constructorFor(target.value)?.displayName,
                     emulate = viewModel::emulateFunction,
+                    pathToOffset = viewModel::pathToOffset,
                     showContext = false,
                     onOpenTrace = { addr, sym ->
                         viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")

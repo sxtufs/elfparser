@@ -221,6 +221,9 @@ pub struct EmulationOptions {
     /// Pass a zeroed 4 KiB block as this/self when no arguments are given.
     /// The object is not what the program would build: the report says so.
     pub synthetic_this: bool,
+    /// Stop cleanly when execution reaches this image-relative address, which
+    /// is how a crash offset becomes a breakpoint without a debugger.
+    pub stop_at: Option<u64>,
 }
 
 impl Default for EmulationOptions {
@@ -235,6 +238,7 @@ impl Default for EmulationOptions {
             capture_writes: true,
             construct_this: false,
             synthetic_this: false,
+            stop_at: None,
         }
     }
 }
@@ -380,6 +384,8 @@ struct HookState {
     trace_dropped: u64,
     /// Image-relative address of the block being executed, for call attribution.
     last_block: u64,
+    /// The `stop_at` address when execution reached it.
+    target_hit: Option<u64>,
 }
 
 /// One control-flow target the guest reached, and how often it was hit again.
@@ -3319,6 +3325,33 @@ pub fn emulate_function(
         .map_err(|e| format!("Failed to hook the code trace: {}", e))?;
     }
 
+    // Targeted stop: a code hook on the one instruction keeps `stop_at` exact
+    // even when the target sits in the middle of a basic block.
+    if let Some(target) = opts.stop_at {
+        let guest = target.wrapping_add(bias);
+        let stop_bias = bias;
+        let mut hooked = false;
+        for (start, end, prot) in &runs {
+            if prot.0 & PF_X == 0 || guest < *start || guest >= *end {
+                continue;
+            }
+            let hit = Rc::clone(&state);
+            emu.add_code_hook(guest, guest + 4, move |uc, addr, _size| {
+                hit.borrow_mut().target_hit = Some(addr.wrapping_sub(stop_bias));
+                let _ = uc.emu_stop();
+            })
+            .map_err(|e| format!("Failed to hook stop_at: {}", e))?;
+            hooked = true;
+            break;
+        }
+        if !hooked {
+            return Err(format!(
+                "stop_at 0x{:x} is not inside an executable segment",
+                target
+            ));
+        }
+    }
+
     // Construct-then-call: run the class's argument-less constructor first and
     // hand the object it returns to the function as this/self. The constructor
     // is real code from this image allocating from the same heap, so the
@@ -3547,7 +3580,9 @@ pub fn emulate_function(
 
     let (stop_reason, returned) = match result {
         Ok(()) => {
-            if jni_refused {
+            if let Some(target) = state.borrow().target_hit {
+                (format!("reached target 0x{:x}", target), false)
+            } else if jni_refused {
                 ("jni_unsupported".to_string(), false)
             } else if st_fault.is_some() {
                 ("unmapped_access".to_string(), false)

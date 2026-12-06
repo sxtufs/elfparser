@@ -1,7 +1,7 @@
 use crate::disasm::disassemble;
 use crate::elf_parser::ElfContext;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XRefItem {
@@ -460,4 +460,387 @@ fn parse_imm_addr(s: &str) -> Option<u64> {
         }
     }
     None
+}
+
+/// One branch on the static path from a function entry to a target offset.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DecisionPoint {
+    /// Address of the branch instruction that makes the decision.
+    pub address: u64,
+    /// Condition plus branch, e.g. `cmp w8, #1; b.ne #0x6bc98`.
+    pub instruction: String,
+    /// `TRUE`, `FALSE`, `case N` or `default`.
+    pub edge: String,
+    /// The block this edge leads to.
+    pub target_address: u64,
+}
+
+/// Static decision-point path to a virtual address inside one function.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathToOffset {
+    pub target_address: u64,
+    pub function_address: u64,
+    pub function_name: String,
+    /// Start of the basic block that contains `target_address`.
+    pub block_address: u64,
+    /// `target_address - function_address`.
+    pub function_offset: u64,
+    pub decision_points: Vec<DecisionPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathEdge {
+    True,
+    False,
+    Case(usize),
+    Default,
+    Fallthrough,
+    Unconditional,
+}
+
+impl PathEdge {
+    fn label(self) -> String {
+        match self {
+            PathEdge::True => "TRUE".to_string(),
+            PathEdge::False => "FALSE".to_string(),
+            PathEdge::Case(n) => format!("case {}", n),
+            PathEdge::Default => "default".to_string(),
+            PathEdge::Fallthrough => "fallthrough".to_string(),
+            PathEdge::Unconditional => "unconditional".to_string(),
+        }
+    }
+
+    fn is_decision(self) -> bool {
+        matches!(
+            self,
+            PathEdge::True | PathEdge::False | PathEdge::Case(_) | PathEdge::Default
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathTerm {
+    Return,
+    Indirect,
+    Call,
+    Unconditional,
+    Conditional,
+    Other,
+}
+
+/// Classify a block terminator across AArch64, ARM32 and x86-64.
+fn path_term(mnemonic: &str, op_str: &str) -> PathTerm {
+    let m = mnemonic.trim().to_ascii_lowercase();
+    let base = m.split('.').next().unwrap_or(m.as_str());
+    match base {
+        "ret" | "eret" | "retaa" | "retab" | "eretaa" | "eretab" => PathTerm::Return,
+        "br" | "braa" | "braaz" | "brab" | "brabz" | "brx" => PathTerm::Indirect,
+        "bx" => {
+            if op_str.trim().eq_ignore_ascii_case("lr") {
+                PathTerm::Return
+            } else {
+                PathTerm::Indirect
+            }
+        }
+        "bl" | "blx" | "blr" | "blraa" | "call" | "callq" => PathTerm::Call,
+        "cbz" | "cbnz" | "tbz" | "tbnz" => PathTerm::Conditional,
+        "b" => {
+            if m == "b" || m == "b.w" || m == "b.n" {
+                PathTerm::Unconditional
+            } else {
+                // `b.eq`, `b.ne`, ...
+                PathTerm::Conditional
+            }
+        }
+        "jmp" => PathTerm::Unconditional,
+        _ => {
+            const ARM_CONDS: [&str; 17] = [
+                "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt",
+                "gt", "le", "al",
+            ];
+            if m.starts_with('j') {
+                // x86-64 `je`, `jne`, `jae`, ... (jmp handled above).
+                PathTerm::Conditional
+            } else if let Some(cond) = m.strip_prefix('b') {
+                if ARM_CONDS.contains(&cond) {
+                    PathTerm::Conditional
+                } else {
+                    PathTerm::Other
+                }
+            } else {
+                PathTerm::Other
+            }
+        }
+    }
+}
+
+struct PathBlock {
+    start: u64,
+    end: u64,
+    first: usize,
+    last: usize,
+    succs: Vec<(u64, PathEdge)>,
+}
+
+fn is_condition_setter(mnemonic: &str) -> bool {
+    let m = mnemonic.trim().to_ascii_lowercase();
+    matches!(
+        m.as_str(),
+        "cmp" | "cmn" | "tst" | "ccmp" | "ccmn" | "subs" | "ands"
+    )
+}
+
+fn decision_instruction(insns: &[crate::model::CodeInsItem], block: &PathBlock) -> String {
+    let last = &insns[block.last];
+    let branch = format!("{} {}", last.mnemonic, last.op_str)
+        .trim()
+        .to_string();
+    if block.last > block.first {
+        let prev = &insns[block.last - 1];
+        if is_condition_setter(&prev.mnemonic) {
+            return format!("{} {}; {}", prev.mnemonic, prev.op_str.trim(), branch);
+        }
+    }
+    branch
+}
+
+fn path_block_of(blocks: &[PathBlock], address: u64) -> Option<usize> {
+    blocks
+        .iter()
+        .position(|b| address >= b.start && address < b.end)
+}
+
+/// Find the function that contains `target`, rebuild its basic-block CFG from
+/// the disassembly, and walk it backwards from the entry block to report every
+/// branch decision that selects the path to `target`.
+pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
+    let range = crate::decompiler::find_function_range(ctx, target);
+    let func_start = range.start;
+    let func_end = range.start.saturating_add(range.size);
+    let mut out = PathToOffset {
+        target_address: target,
+        function_address: func_start,
+        function_name: range.name.clone(),
+        block_address: 0,
+        function_offset: target.saturating_sub(func_start),
+        decision_points: Vec::new(),
+        error: None,
+    };
+    if range.size == 0 || target < func_start || target >= func_end {
+        out.error = Some(format!(
+            "0x{:x} is outside the function at 0x{:x} ({:#x} bytes)",
+            target, func_start, range.size
+        ));
+        return out;
+    }
+    let Some(off) = ctx.vaddr_to_offset(func_start) else {
+        out.error = Some(format!("0x{:x} does not map to a file offset", func_start));
+        return out;
+    };
+    let off = off as usize;
+    if off >= ctx.raw.len() {
+        out.error = Some("function starts past the end of the file".to_string());
+        return out;
+    }
+    let size = range.size.min((ctx.raw.len() - off) as u64);
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let code = match disassemble(&ctx.raw[off..], func_start, size, e_machine, range.thumb) {
+        Ok(code) => code,
+        Err(e) => {
+            out.error = Some(format!("Disassembly error: {}", e));
+            return out;
+        }
+    };
+    let insns = code.data;
+    if insns.is_empty() {
+        out.error = Some("the function has no decodable instructions".to_string());
+        return out;
+    }
+    let addr_to_idx: HashMap<u64, usize> = insns
+        .iter()
+        .enumerate()
+        .map(|(i, ins)| (ins.address, i))
+        .collect();
+
+    // Leaders: the entry, every branch target, and the instruction after every
+    // control-flow terminator (calls fall through, so they do not split).
+    let mut leaders: BTreeSet<u64> = BTreeSet::new();
+    leaders.insert(insns[0].address);
+    for (i, ins) in insns.iter().enumerate() {
+        let kind = path_term(&ins.mnemonic, &ins.op_str);
+        if kind != PathTerm::Other && kind != PathTerm::Call {
+            if let Some(next) = insns.get(i + 1) {
+                leaders.insert(next.address);
+            }
+        }
+        if matches!(kind, PathTerm::Conditional | PathTerm::Unconditional) {
+            if let Some(t) = parse_imm_addr(&ins.op_str) {
+                if t >= func_start && t < func_end {
+                    leaders.insert(t);
+                }
+            }
+        }
+    }
+    let mut starts: Vec<usize> = leaders
+        .iter()
+        .filter_map(|a| addr_to_idx.get(a).copied())
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+
+    let mut blocks: Vec<PathBlock> = Vec::with_capacity(starts.len());
+    for (n, &first) in starts.iter().enumerate() {
+        let last = starts
+            .get(n + 1)
+            .map(|&next| next.saturating_sub(1))
+            .unwrap_or(insns.len() - 1);
+        if last < first {
+            continue;
+        }
+        let block_start = insns[first].address;
+        let block_end = starts
+            .get(n + 1)
+            .map(|&next| insns[next].address)
+            .unwrap_or(func_end)
+            .min(func_end);
+        let last_ins = &insns[last];
+        let kind = path_term(&last_ins.mnemonic, &last_ins.op_str);
+        let fallthrough = insns
+            .get(last + 1)
+            .map(|i| i.address)
+            .filter(|a| *a < func_end);
+        let mut succs: Vec<(u64, PathEdge)> = Vec::new();
+        match kind {
+            PathTerm::Conditional => {
+                if let Some(t) = parse_imm_addr(&last_ins.op_str) {
+                    if t >= func_start && t < func_end {
+                        succs.push((t, PathEdge::True));
+                    }
+                }
+                if let Some(f) = fallthrough {
+                    succs.push((f, PathEdge::False));
+                }
+            }
+            PathTerm::Unconditional => {
+                if let Some(t) = parse_imm_addr(&last_ins.op_str) {
+                    if t >= func_start && t < func_end {
+                        succs.push((t, PathEdge::Unconditional));
+                    }
+                }
+            }
+            PathTerm::Indirect => {
+                if let Some(table) = crate::decompiler::structuring::jumptable::recover(
+                    ctx,
+                    block_start,
+                    block_end,
+                    func_start,
+                    func_end,
+                ) {
+                    for (n, (_, target)) in table.cases.iter().enumerate() {
+                        if *target >= func_start && *target < func_end {
+                            succs.push((*target, PathEdge::Case(n)));
+                        }
+                    }
+                    if let Some(d) = table.default_target {
+                        if d >= func_start && d < func_end {
+                            succs.push((d, PathEdge::Default));
+                        }
+                    }
+                }
+            }
+            PathTerm::Call | PathTerm::Other => {
+                if let Some(f) = fallthrough {
+                    succs.push((f, PathEdge::Fallthrough));
+                }
+            }
+            PathTerm::Return => {}
+        }
+        blocks.push(PathBlock {
+            start: block_start,
+            end: block_end.max(block_start + 4),
+            first,
+            last,
+            succs,
+        });
+    }
+    if blocks.is_empty() {
+        out.error = Some("the CFG has no blocks".to_string());
+        return out;
+    }
+
+    let target_block = match path_block_of(&blocks, target) {
+        Some(b) => b,
+        None => {
+            out.error = Some(format!(
+                "no basic block contains 0x{:x} (the target may be in data)",
+                target
+            ));
+            return out;
+        }
+    };
+    out.block_address = blocks[target_block].start;
+    if target_block == 0 {
+        return out;
+    }
+
+    // Shortest path (BFS) from the entry block to the target block.
+    let mut prev: Vec<Option<(usize, PathEdge, u64)>> = vec![None; blocks.len()];
+    let mut visited = vec![false; blocks.len()];
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    visited[0] = true;
+    queue.push_back(0);
+    while let Some(from) = queue.pop_front() {
+        if from == target_block {
+            break;
+        }
+        for (raw, edge) in &blocks[from].succs {
+            let Some(to) = path_block_of(&blocks, *raw) else {
+                continue;
+            };
+            if !visited[to] {
+                visited[to] = true;
+                prev[to] = Some((from, *edge, *raw));
+                queue.push_back(to);
+            }
+        }
+    }
+    if !visited[target_block] {
+        out.error = Some(format!(
+            "no path from the entry of {} to 0x{:x}",
+            range.name, target
+        ));
+        return out;
+    }
+
+    let mut path: Vec<usize> = Vec::new();
+    let mut cur = target_block;
+    loop {
+        path.push(cur);
+        match prev[cur] {
+            Some((from, _, _)) => cur = from,
+            None => break,
+        }
+    }
+    path.reverse();
+
+    for pair in path.windows(2) {
+        let from = pair[0];
+        let to = pair[1];
+        let Some((_, edge, raw_target)) = prev[to] else {
+            continue;
+        };
+        if !edge.is_decision() {
+            continue;
+        }
+        let block = &blocks[from];
+        out.decision_points.push(DecisionPoint {
+            address: insns[block.last].address,
+            instruction: decision_instruction(&insns, block),
+            edge: edge.label(),
+            target_address: raw_target,
+        });
+    }
+    out
 }
