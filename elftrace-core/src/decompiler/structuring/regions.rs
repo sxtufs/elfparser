@@ -13,14 +13,26 @@ pub fn structure_function(
     graph: &CfGraph,
     loop_info: &LoopInfo,
 ) -> Vec<StructuredNode> {
-    // Attempt jump-table recovery for every indirect-branch block. If the
-    // function has indirect branches but ALL of them resolve to real tables,
-    // we can structure it like any other function (switches become `switch`
-    // statements) instead of bailing to goto-soup for the whole body. If any
-    // indirect branch is unresolved, keep the exact conservative fallback.
     let jump_tables = recover_jump_tables(ctx, func);
+    structure_with_tables(func, graph, loop_info, &jump_tables)
+}
+
+/// Structure a function with an already-recovered jump-table map so callers
+/// can use the same tables for CFG edges (`CfGraph::connect_indirect_targets`)
+/// without recovering them twice.
+pub(crate) fn structure_with_tables(
+    func: &IrFunction,
+    graph: &CfGraph,
+    loop_info: &LoopInfo,
+    jump_tables: &std::collections::HashMap<u64, super::jumptable::JumpTable>,
+) -> Vec<StructuredNode> {
+    // If the function has indirect branches but ALL of them resolve to real
+    // tables, we can structure it like any other function (switches become
+    // `switch` statements) instead of bailing to goto-soup for the whole body.
+    // If any indirect branch is unresolved, keep the exact conservative
+    // fallback.
     let all_indirect_resolved =
-        !graph.has_indirect_branch || indirect_all_resolved(func, &jump_tables);
+        !graph.has_indirect_branch || indirect_all_resolved(func, jump_tables);
 
     if !loop_info.is_reducible || !all_indirect_resolved {
         return fallback_to_gotos(func, graph);
@@ -37,19 +49,26 @@ pub fn structure_function(
         graph.blocks.len(),
         None,
         &mut visited,
-        &jump_tables,
+        jump_tables,
     )
 }
 
 /// Recover jump tables for blocks whose last statement is an `IndirectBranch`.
-fn recover_jump_tables(
+pub(crate) fn recover_jump_tables(
     ctx: &crate::elf_parser::ElfContext,
     func: &IrFunction,
 ) -> std::collections::HashMap<u64, super::jumptable::JumpTable> {
+    let func_end = func.start_address.saturating_add(func.size.max(1));
     let mut out = std::collections::HashMap::new();
     for b in &func.blocks {
         if matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })) {
-            if let Some(jt) = super::jumptable::recover(ctx, b.start_address, b.end_address) {
+            if let Some(jt) = super::jumptable::recover(
+                ctx,
+                b.start_address,
+                b.end_address,
+                func.start_address,
+                func_end,
+            ) {
                 out.insert(b.start_address, jt);
             }
         }

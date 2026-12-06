@@ -10,7 +10,6 @@ pub mod regions;
 use self::cfgraph::CfGraph;
 use self::emit::emit_structured_c;
 use self::loops::detect_loops;
-use self::regions::structure_function;
 use crate::decompiler::codegen::CodeGenerator;
 use crate::decompiler::ir::{IrBlock, IrExpr, IrFunction};
 use crate::elf_parser::ElfContext;
@@ -47,8 +46,13 @@ pub enum StructuredNode {
 }
 
 pub fn structure(ctx: &ElfContext, func: &IrFunction, graph: &CfGraph) -> Vec<StructuredNode> {
-    let loop_info = detect_loops(graph);
-    structure_function(ctx, func, graph, &loop_info)
+    let jump_tables = regions::recover_jump_tables(ctx, func);
+    let mut graph = graph.clone();
+    for (addr, jt) in &jump_tables {
+        graph.connect_indirect_targets(*addr, &jt.targets());
+    }
+    let loop_info = detect_loops(&graph);
+    regions::structure_with_tables(func, &graph, &loop_info, &jump_tables)
 }
 
 pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
