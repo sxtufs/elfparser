@@ -369,6 +369,35 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_info0(
     )
 }
 
+/// `RegisterNatives` mappings found in `JNI_OnLoad`:
+/// `{"data":[{"name","signature","address"}]}`. The table has no class name.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_registerNatives0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"data":[]}"#, |env| {
+        let rows: Vec<serde_json::Value> = if handle == 0 {
+            Vec::new()
+        } else {
+            let ctx = &*(handle as *const ElfContext);
+            ctx.register_natives()
+                .into_iter()
+                .map(|(address, name, signature)| {
+                    serde_json::json!({
+                        "name": name,
+                        "signature": signature,
+                        "address": address,
+                    })
+                })
+                .collect()
+        };
+        let json = serde_json::json!({ "data": rows }).to_string();
+        env.new_string(json).unwrap().as_raw() as jstring
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_disasm0(
     mut env: JNIEnv,

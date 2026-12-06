@@ -236,6 +236,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
     val elfInfo: StateFlow<ElfInfo?> = _elfInfo.asStateFlow()
 
+    /// `RegisterNatives` rows of the open ELF: a Java `native` method name with
+    /// its signature and the native address it runs at. Empty when there is no
+    /// `JNI_OnLoad` table.
+    private val _registerNatives = MutableStateFlow<List<RegisterNative>>(emptyList())
+    val registerNatives: StateFlow<List<RegisterNative>> = _registerNatives.asStateFlow()
+
     private val _instructions = MutableStateFlow<List<Instruction>>(emptyList())
     val instructions: StateFlow<List<Instruction>> = _instructions.asStateFlow()
 
@@ -365,6 +371,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 ?: firstSym?.displayName ?: "entry"
             selectFunction(firstAddr, firstName, pushHistory = false)
             _stringsList.value = b.getStrings()
+            _registerNatives.value = b.registerNatives()
         }
     }
 
@@ -589,6 +596,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             // `hbc_*` call works without one, just like the ELF tools do.
             try { JNIBridge.setCurrentFile(path, name) } catch (_: Throwable) {}
             _elfInfo.value = null
+            _registerNatives.value = emptyList()
             _instructions.value = emptyList()
             _decompileText.value = ""
             _flowchartText.value = ""

@@ -940,6 +940,16 @@ impl ElfContext {
         Ok(ctx)
     }
 
+    /// `RegisterNatives` entries found in `JNI_OnLoad`, as
+    /// `(address, method name, signature)`. The table carries no class name, so
+    /// this is a native-side registration, not proof of which Java class owns it.
+    pub fn register_natives(&self) -> Vec<(u64, String, String)> {
+        match self.get_info() {
+            Ok(info) => register_native_rows(&info.syms),
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub fn get_info(&self) -> Result<ElfInfo, String> {
         // Fast path: return the memoized result instead of re-parsing the ELF.
         if let Ok(guard) = self.info_cache.read() {
@@ -1721,6 +1731,20 @@ fn parse_jni_name(sym: &str) -> (Option<String>, Option<String>) {
     } else {
         (None, None)
     }
+}
+
+/// The `JNI_OnLoad` registration rows in [syms]: `(address, name, signature)`.
+/// Rows are the entries `scan_dynamic_jni` added, marked by the display suffix;
+/// a `Java_*` export or an ordinary symbol is not a registration.
+pub fn register_native_rows(syms: &[SymsDTO]) -> Vec<(u64, String, String)> {
+    syms.iter()
+        .filter(|s| s.sym.ends_with(" [Dynamic JNI]"))
+        .filter_map(|s| {
+            let name = s.jni_method.clone()?;
+            let signature = s.json.clone()?;
+            Some((s.value, name, signature))
+        })
+        .collect()
 }
 
 fn demangle_name(sym: &str) -> Option<String> {

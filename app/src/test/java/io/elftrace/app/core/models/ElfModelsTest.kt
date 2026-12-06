@@ -29,6 +29,23 @@ class ElfModelsTest {
     }
 
     @Test
+    fun `displayName of a registration row has no class prefix`() {
+        assertEquals(
+            "probe",
+            SymsDTO(sym = "probe [Dynamic JNI]", jni_method = "probe").displayName
+        )
+    }
+
+    @Test
+    fun `register natives parse with name signature and address`() {
+        val json = """{"data":[{"name":"probe","signature":"()V","address":4112}]}"""
+        val rows = gson.fromJson(json, RegisterNativeList::class.java).data
+        assertEquals(1, rows.size)
+        assertEquals("probe()V", rows[0].label)
+        assertEquals(4112L, rows[0].address)
+    }
+
+    @Test
     fun `isJni recognises jni methods and java entry points`() {
         assertTrue(SymsDTO(sym = "x", jni_method = "m").isJni)
         assertTrue(SymsDTO(sym = "Java_io_elftrace_app_MainActivity_nativeInit").isJni)
