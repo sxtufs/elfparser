@@ -375,6 +375,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private var hermesBridge: HermesBridge? = null
 
+    // The filter the Files list shows, so a patch can re-read the same page.
+    private var hermesFunctionQuery = ""
+
     /** Non-null while a Hermes bundle is the open document. */
     private val _hermesSummary = MutableStateFlow<HermesSummary?>(null)
     val hermesSummary: StateFlow<HermesSummary?> = _hermesSummary.asStateFlow()
@@ -605,6 +608,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesHex.value = null
             _hermesNavHistory.value = emptyList()
 
+            hermesFunctionQuery = ""
             val page = b.functions(limit = HERMES_FUNCTION_PAGE)
             if (page.error != null) _hermesError.value = page.error
             _hermesFunctions.value = page.items
@@ -683,6 +687,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-read the function list with [query] applied by the native side. */
     fun searchHermesFunctions(query: String) {
         viewModelScope.launch(nativeDispatcher) {
+            hermesFunctionQuery = query
             val b = hermesBridge ?: return@launch
             val page = b.functions(limit = HERMES_FUNCTION_PAGE, filter = query)
             if (page.error != null) {
@@ -692,6 +697,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesFunctions.value = page.items
             _hermesFunctionTotal.value = page.total
         }
+    }
+
+    /**
+     * Re-read the list and the open function from the bundle after a patch. A
+     * function patch rewrites that function's body, and a string patch moves
+     * every body after the string table, so the record the Code tab opened with
+     * carries a stale size and offset — the Disasm header, `Edit HASM` and the
+     * Hex window all read them off `hermesSelected`.
+     */
+    private fun refreshHermesAfterPatch(b: HermesBridge, disasm: HermesDisassembly?) {
+        val page = b.functions(limit = HERMES_FUNCTION_PAGE, filter = hermesFunctionQuery)
+        if (page.error == null) {
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+        }
+        val current = _hermesSelected.value ?: return
+        // A function reached by an xref jump is not on the loaded page, so the
+        // native lookup by name gives its record instead; a blank name falls
+        // back to the disassembly, which is where the name came from.
+        val fresh = _hermesFunctions.value.firstOrNull { it.id == current.id }
+            ?: current.name.trim().takeIf { it.isNotEmpty() }
+                ?.let { hermesFunctionNamed(b, it, current.id) }
+            ?: disasm?.takeIf { it.error == null }?.let { hermesFunctionFromDisassembly(it) }
+            ?: return
+        _hermesSelected.value = fresh
+        _selectedSymbolName.value = fresh.name.ifBlank { "fn_${current.id}" }
+        _currentAddress.value = fresh.offset
     }
 
     /**
@@ -713,7 +745,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
-                b.disassembly(id).takeIf { it.error == null }?.let { _hermesDisasm.value = it }
+                val dis = b.disassembly(id).takeIf { it.error == null }
+                dis?.let { _hermesDisasm.value = it }
+                refreshHermesAfterPatch(b, dis)
                 _hermesJs.value = b.decompile(id)
             } else {
                 _hermesError.value = error
@@ -738,6 +772,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
+                refreshHermesAfterPatch(b, null)
             } else {
                 _hermesError.value = error
             }
