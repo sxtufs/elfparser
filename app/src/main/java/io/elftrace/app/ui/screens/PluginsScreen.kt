@@ -341,10 +341,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Text("Type", color = colors.textSecondary, fontSize = 11.5.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("symbol" to "Symbol", "string" to "String", "byte_pattern" to "Bytes").forEach { (key, label) ->
-                            FilterChip(
+                            SelectableChip(
+                                label = label,
                                 selected = ruleType == key,
-                                onClick = { ruleType = key },
-                                label = { Text(label, fontSize = 11.sp) }
+                                onClick = { ruleType = key }
                             )
                         }
                     }
@@ -368,10 +368,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Text("Optional Patch", color = colors.textSecondary, fontSize = 11.5.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("none" to "None", "ret_true" to "True", "ret_false" to "False", "nop" to "NOP").forEach { (key, label) ->
-                            FilterChip(
+                            SelectableChip(
+                                label = label,
                                 selected = rulePatch == key,
-                                onClick = { rulePatch = key },
-                                label = { Text(label, fontSize = 11.sp) }
+                                onClick = { rulePatch = key }
                             )
                         }
                     }

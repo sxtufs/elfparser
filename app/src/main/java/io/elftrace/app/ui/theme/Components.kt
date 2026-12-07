@@ -226,8 +226,9 @@ fun DialogTextButton(
  * The one selectable chip look, matching the `Files` / `Strings` choice chips.
  *
  * Material's `FilterChip` defaults to a purple selected tint; every filter chip
- * in a dialog goes through here instead, so a selected chip is the primary
- * tint at the same 16 % fill and 55 % border `ChoiceChip` uses.
+ * in a dialog goes through here instead. A selected chip is border + text only
+ * (`colors.primary` on both, surface fill) so it reads as a quiet outline, not a
+ * filled button.
  */
 @Composable
 fun SelectableChip(
@@ -244,22 +245,22 @@ fun SelectableChip(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        label = { Text(label, fontSize = fontSize) },
+        label = { Text(label, fontSize = fontSize, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal) },
         shape = RoundedCornerShape(8.dp),
         colors = FilterChipDefaults.filterChipColors(
             containerColor = colors.card,
             labelColor = colors.textSecondary,
             disabledContainerColor = colors.card,
             disabledLabelColor = colors.textSecondary.copy(alpha = 0.45f),
-            selectedContainerColor = colors.primary.copy(alpha = 0.16f),
-            disabledSelectedContainerColor = colors.primary.copy(alpha = 0.08f),
+            selectedContainerColor = Color.Transparent,
+            disabledSelectedContainerColor = Color.Transparent,
             selectedLabelColor = colors.primary
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
             selected = selected,
             borderColor = colors.border,
-            selectedBorderColor = colors.primary.copy(alpha = 0.55f),
+            selectedBorderColor = colors.primary,
             borderWidth = 1.dp,
             selectedBorderWidth = 1.dp
         )

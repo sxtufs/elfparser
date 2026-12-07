@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
@@ -308,19 +310,22 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             val instructionLine = "0x${"%08X".format(ins.address)}  ${ins.mnemonic} ${ins.op_str}".trim()
             val branchTarget = parseBranchTarget(ins.mnemonic, ins.op_str)
 
-            ModalBottomSheet(
+            Dialog(
                 onDismissRequest = { selectedInsn = null },
-                containerColor = colors.surface,
-                tonalElevation = 0.dp,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
-                dragHandle = null
+                properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 24.dp)
+                        .heightIn(max = dialogMaxHeight(0.74f, 460.dp))
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 440.dp)
                         .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
                 ) {
                     // Header: the address over the decoded text, one tap to copy
@@ -475,12 +480,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.height(10.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SheetActionGroup("NAVIGATE", navigateActions)
-                        SheetActionGroup("EDIT", editActions)
-                        SheetActionGroup("GLOBAL", globalActions)
-                        SheetActionGroup("DOCUMENT", documentActions)
+                        SheetActionGrid(
+                            actions = navigateActions + editActions + globalActions,
+                            columns = 3
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        SheetActionGrid(actions = documentActions, columns = 2)
                     }
 
                     Spacer(Modifier.height(6.dp))
@@ -1057,26 +1064,27 @@ internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
     listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")
 
 /** One item in the instruction sheet's action grid. */
-/** A small grey group label over one row of equal-width action tiles. */
+/** A 3-column (or 2-column) grid of equal-width action tiles in the sheet. */
 @Composable
-private fun SheetActionGroup(label: String, actions: List<SheetAction>) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Eyebrow(label)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            actions.forEach { action ->
-                SheetActionTile(
-                    label = action.label,
-                    icon = action.icon,
-                    onClick = action.onClick,
-                    modifier = Modifier.weight(1f),
-                    tint = action.tint,
-                    enabled = action.enabled
-                )
+private fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.chunked(columns).forEach { rowActions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowActions.forEach { action ->
+                    SheetActionTile(
+                        label = action.label,
+                        icon = action.icon,
+                        onClick = action.onClick,
+                        modifier = Modifier.weight(1f),
+                        tint = action.tint,
+                        enabled = action.enabled
+                    )
+                }
+                repeat(columns - rowActions.size) { Spacer(Modifier.weight(1f)) }
             }
-            repeat(2 - actions.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
