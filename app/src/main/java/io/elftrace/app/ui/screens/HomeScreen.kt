@@ -1885,6 +1885,41 @@ internal fun NativeLinksSheet(
         }
 }
 
+/** The class path is wider than the row, so the package prefix is cut and the class name is kept. */
+internal const val CLASS_PATH_MAX_CHARS = 40
+
+/** `arm64-v8a` -> `arm64`: the ABI tag is a hint next to the library, not the folder name. */
+internal fun compactAbi(abi: String): String = when (abi) {
+    "arm64-v8a" -> "arm64"
+    "armeabi-v7a", "armeabi" -> "arm32"
+    else -> abi
+}
+
+/**
+ * Keeps the class name at the end of a slash-separated class path visible while the
+ * package in between is elided: `com/applovin/impl/sdk/NativeCrashReporter` becomes
+ * `com/.../NativeCrashReporter`. Paths that already fit are returned unchanged.
+ */
+internal fun compactClassName(path: String, maxChars: Int = CLASS_PATH_MAX_CHARS): String {
+    if (path.length <= maxChars) return path
+    val segments = path.split('/')
+    val name = segments.last()
+    if (segments.size == 1) return middleEllipsis(name, maxChars)
+    val prefix = "${segments.first()}/.../"
+    val room = (maxChars - prefix.length).coerceAtLeast(6)
+    return prefix + if (name.length <= room) name else middleEllipsis(name, room)
+}
+
+/** Both ends of [text] kept, the middle replaced by `...`, so the tail never silently disappears. */
+internal fun middleEllipsis(text: String, maxChars: Int): String {
+    if (text.length <= maxChars) return text
+    if (maxChars <= 3) return text.take(maxChars)
+    val keep = maxChars - 3
+    val head = (keep + 1) / 2
+    val tail = keep - head
+    return text.take(head) + "..." + if (tail > 0) text.takeLast(tail) else ""
+}
+
 @Composable
 private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () -> Unit) {
     val colors = LocalELFTraceColors.current
@@ -1904,12 +1939,13 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = row.className,
+                text = compactClassName(row.className),
                 color = colors.textSecondary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = TextOverflow.StartEllipsis
             )
             if (row.implemented) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1918,15 +1954,20 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                         color = colors.annotation,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = row.abi,
+                        text = compactAbi(row.abi),
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -1934,7 +1975,9 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible
                     )
                 }
             } else {
