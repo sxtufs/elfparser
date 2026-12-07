@@ -341,29 +341,29 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            DialogTextButton(label = "Cancel", onClick = { editingRow = null })
-                            DialogTextButton(
+                            DialogSecondaryButton(label = "Cancel", onClick = { editingRow = null })
+                            Spacer(Modifier.width(8.dp))
+                            DialogPrimaryButton(
                                 label = "Apply",
-                                tint = colors.primary,
-                                bold = true,
                                 onClick = {
-                                val clean = editHexInput.replace(" ", "").replace(",", "").trim()
-                                if (clean.isEmpty() || clean.length % 2 != 0 || !clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-                                    Toast.makeText(context, "Invalid hex bytes", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val newBytes = ByteArray(clean.length / 2) { idx ->
-                                        clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
-                                    }
-                                    viewModel.patchHexBytes(row.address, newBytes) { ok ->
-                                        if (ok) {
-                                            Toast.makeText(context, "Patched ${newBytes.size} bytes", Toast.LENGTH_SHORT).show()
-                                            editingRow = null
-                                        } else {
-                                            Toast.makeText(context, "Patch failed", Toast.LENGTH_SHORT).show()
+                                    val clean = editHexInput.replace(" ", "").replace(",", "").trim()
+                                    if (clean.isEmpty() || clean.length % 2 != 0 || !clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
+                                        Toast.makeText(context, "Invalid hex bytes", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val newBytes = ByteArray(clean.length / 2) { idx ->
+                                            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+                                        }
+                                        viewModel.patchHexBytes(row.address, newBytes) { ok ->
+                                            if (ok) {
+                                                Toast.makeText(context, "Patched ${newBytes.size} bytes", Toast.LENGTH_SHORT).show()
+                                                editingRow = null
+                                            } else {
+                                                Toast.makeText(context, "Patch failed", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     }
                                 }
-                            })
+                            )
                         }
                     }
                 }
@@ -508,9 +508,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            DialogTextButton(label = "Cancel", onClick = { showGotoDialog = false })
+                            DialogSecondaryButton(label = "Cancel", onClick = { showGotoDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = if (dialogMode == "search") "Find" else "Jump",
                                 onClick = {
                                     if (dialogMode == "goto") {
                                         val clean = gotoAddressInput.trim().removePrefix("0x").removePrefix("0X")
@@ -532,7 +533,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         val query = gotoAddressInput.trim()
                                         if (query.isEmpty()) {
                                             Toast.makeText(context, "Enter hex bytes or text", Toast.LENGTH_SHORT).show()
-                                            return@Button
+                                            return@DialogPrimaryButton
                                         }
                                         val hexClean = query.replace(" ", "")
                                         val isHex = hexClean.length >= 2 && hexClean.length % 2 == 0 &&
@@ -572,12 +573,8 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                             Toast.makeText(context, "Not found in current 2 KB window", Toast.LENGTH_SHORT).show()
                                         }
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(if (dialogMode == "search") "Find" else "Jump", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
+                                }
+                            )
                         }
                     }
                 }
