@@ -171,7 +171,8 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                         viewModel.navigateTo(Screen.Code)
                     },
                     onClickLabel = "Open ${fn.name.ifBlank { "function ${fn.id}" }}",
-                    selected = selected?.id == fn.id
+                    selected = selected?.id == fn.id,
+                    selectionBar = false
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

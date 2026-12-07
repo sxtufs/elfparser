@@ -384,9 +384,11 @@ fun DialogFooter(
 
 /**
  * A row in a long list: no border, no card, one 44 dp line of content on the
- * page background. Selection is a tinted fill plus a 3 dp leading accent bar,
- * so the eye lands on the row without a second outline competing with the
- * payload text that has to stay readable.
+ * page background. Selection is a tinted fill plus, by default, a 3 dp leading
+ * accent bar, so the eye lands on the row without a second outline competing
+ * with the payload text that has to stay readable. Lists whose rows carry their
+ * own payload marker (Hermes functions) pass [selectionBar] off and keep only
+ * the tint.
  */
 @Composable
 fun FlatRow(
@@ -394,6 +396,7 @@ fun FlatRow(
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     selected: Boolean = false,
+    selectionBar: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = LocalELFTraceColors.current
@@ -417,7 +420,7 @@ fun FlatRow(
             .padding(start = 9.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (selected) {
+        if (selected && selectionBar) {
             Box(
                 Modifier
                     .width(3.dp)
