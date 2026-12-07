@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -46,6 +47,7 @@ import io.elftrace.app.ui.screens.isReturnInstruction
 import io.elftrace.app.ui.screens.patchPresetsFor
 import io.elftrace.app.ui.screens.SheetAction
 import io.elftrace.app.ui.screens.SheetActionGrid
+import io.elftrace.app.ui.theme.ChoiceChip
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
@@ -516,6 +518,43 @@ class InstructionRowSnapshotTest {
             assertTrue("tile label stays inside 284 dp, right=${it.right}", it.right <= 284.5.dp)
         }
         snapshot("instruction-actions-grid")
+    }
+
+    /**
+     * Filter chips are border + text only: selection shows as the accent border
+     * and accent label over whatever sits behind the chip, never a tinted fill
+     * (the Files / Strings / Rhai Editor rule).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun selected_filter_chip_is_outline_only() {
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    Row(Modifier.padding(12.dp)) {
+                        ChoiceChip(label = "All", selected = true, onClick = {})
+                    }
+                }
+            }
+        }
+        val bitmap = compose.onNodeWithText("All").captureToImage().asAndroidBitmap()
+        val border = bitmap.getPixel(bitmap.width / 2, 1)
+        val inner = bitmap.getPixel(bitmap.width / 2, 8)
+
+        fun channelDelta(a: Int, b: Int) = maxOf(
+            abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)),
+            abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)),
+            abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+        )
+
+        assertTrue(
+            "selected chip border is the accent, got #${Integer.toHexString(border)}",
+            channelDelta(border, DarkThemeColors.primary.toArgb()) <= 24
+        )
+        assertTrue(
+            "selected chip keeps the surface showing through, got #${Integer.toHexString(inner)}",
+            channelDelta(inner, DarkThemeColors.bg.toArgb()) <= 24
+        )
     }
 
     private fun snapshot(name: String) {

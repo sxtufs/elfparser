@@ -576,7 +576,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 DialogCloseButton(onClick = { showBookmarksDialog = false })
@@ -1339,7 +1339,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 DialogCloseButton(onClick = { showBinaryDialog = false })
@@ -1390,7 +1390,7 @@ private fun BinaryTabRow(
                         role = Role.Tab,
                         onClick = { onSelect(index) }
                     )
-                    .heightIn(min = 44.dp)
+                    .height(30.dp)
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically

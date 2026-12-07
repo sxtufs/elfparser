@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -287,8 +288,14 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 editHexInput = sel.bytes.joinToString(" ") { "%02X".format(it) }
                                 editingRow = sel
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = colors.textPrimary
+                            ),
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
@@ -299,8 +306,13 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 viewModel.selectFunction(sel.address, "0x${"%08X".format(sel.address)}")
                                 viewModel.codeSubTab.value = 0
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+                            ),
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Text("Disasm", fontSize = 11.sp)
                         }
