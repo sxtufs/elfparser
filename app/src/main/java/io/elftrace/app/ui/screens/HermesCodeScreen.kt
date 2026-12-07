@@ -499,18 +499,11 @@ internal fun HermesPatchEditor(
                         .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    DialogSecondaryButton(
+                        label = "Cancel",
                         onClick = { if (!busy) onDismiss() },
-                        enabled = !busy,
-                        modifier = Modifier.height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = colors.textSecondary,
-                            disabledContentColor = colors.textSecondary.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Text("Cancel", fontSize = 12.5.sp, fontWeight = FontWeight.Normal)
-                    }
+                        enabled = !busy
+                    )
                     Text(
                         text = function.name.ifBlank { "fn_${function.id}" },
                         modifier = Modifier
@@ -524,7 +517,9 @@ internal fun HermesPatchEditor(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Button(
+                    DialogPrimaryButton(
+                        label = "Apply patch",
+                        loading = busy,
                         onClick = {
                             onApply(hasm) { reason ->
                                 if (reason == null) {
@@ -535,21 +530,8 @@ internal fun HermesPatchEditor(
                                 }
                             }
                         },
-                        enabled = !busy && !blocked,
-                        shape = RoundedCornerShape(9.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        if (busy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.bg
-                            )
-                        } else {
-                            Text("Apply patch", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                        enabled = !busy && !blocked
+                    )
                 }
 
                 val errorText = error
@@ -706,16 +688,11 @@ internal fun HermesInstructionEditor(
                     Text(text = errorText, color = colors.fault, fontSize = 12.sp)
                 }
                 DialogFooter {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !busy,
-                        shape = RoundedCornerShape(9.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                    ) {
-                        Text("Close", fontSize = 12.sp)
-                    }
+                    DialogSecondaryButton(label = "Close", onClick = onDismiss, enabled = !busy)
                     Spacer(Modifier.width(8.dp))
-                    Button(
+                    DialogPrimaryButton(
+                        label = "Apply patch",
+                        enabled = !busy && line.isNotBlank(),
                         onClick = {
                             val patched = spliceHasmLine(disassembly.hasm, row.offset, line)
                             if (patched == null) {
@@ -729,13 +706,8 @@ internal fun HermesInstructionEditor(
                                     }
                                 }
                             }
-                        },
-                        enabled = !busy && line.isNotBlank(),
-                        shape = RoundedCornerShape(9.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("Apply patch", fontSize = 12.sp)
-                    }
+                        }
+                    )
                 }
             }
         }
@@ -919,27 +891,20 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                     // XREFs anchors the left so the two dismiss/patch actions
                     // stay together on the right, where the thumb expects them.
                     DialogFooter(horizontalArrangement = Arrangement.SpaceBetween) {
-                        OutlinedButton(
-                            onClick = { picked?.let { viewModel.loadHermesStringXrefs(it) } },
+                        DialogSecondaryButton(
+                            label = "XREFs",
                             enabled = !busy && picked != null,
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("XREFs", fontSize = 12.sp)
-                        }
+                            onClick = { picked?.let { viewModel.loadHermesStringXrefs(it) } }
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(
-                                onClick = onDismiss,
-                                enabled = !busy,
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                            ) {
-                                Text("Close", fontSize = 12.sp)
-                            }
+                            DialogSecondaryButton(label = "Close", onClick = onDismiss, enabled = !busy)
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = "Patch string",
+                                loading = busy,
+                                enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
                                 onClick = {
-                                    val target = picked ?: return@Button
+                                    val target = picked ?: return@DialogPrimaryButton
                                     viewModel.patchHermesString(target.id, text) { reason ->
                                         if (reason == null) {
                                             picked = target.copy(value = text)
@@ -949,17 +914,8 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                                             error = reason
                                         }
                                     }
-                                },
-                                enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                            ) {
-                                if (busy) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.bg)
-                                } else {
-                                    Text("Patch string", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                            }
+                            )
                         }
                     }
                 }

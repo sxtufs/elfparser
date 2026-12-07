@@ -553,7 +553,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     text = "0x%08X".format(bookmark.address),
                                                     fontSize = 10.sp,
                                                     fontFamily = FontFamily.Monospace,
-                                                    color = colors.textSecondary
+                                                    color = colors.address
                                                 )
                                             }
                                             IconButton(
@@ -880,13 +880,23 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "0x${"%08X".format(rn.address)}   native",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "0x${"%08X".format(rn.address)}",
+                                        color = colors.address,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "native",
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -917,13 +927,23 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Spacer(Modifier.height(2.dp))
                                 // Fixed gap, not a dot: the column keeps its width when
                                 // the THUMB chip appears, so the sizes stay in line.
-                                Text(
-                                    text = "0x${"%08X".format(sym.value)}   ${sym.size} B",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "0x${"%08X".format(sym.value)}",
+                                        color = colors.address,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "${sym.size} B",
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                             if (info.e_machine == 40 && sym.thumb) {
                                 Spacer(Modifier.width(10.dp))
@@ -1059,14 +1079,14 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                         DialogFooter {
+                            DialogSecondaryButton(label = "Cancel", onClick = { showApkPicker = false })
                             if (apkSource != null) {
-                                DialogTextButton(
+                                Spacer(Modifier.width(8.dp))
+                                DialogPrimaryButton(
                                     label = "Native Links",
-                                    tint = colors.primary,
                                     onClick = { showNativeLinks = true }
                                 )
                             }
-                            DialogTextButton(label = "Cancel", onClick = { showApkPicker = false })
                         }
                     }
                 }
@@ -1153,7 +1173,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                         DialogFooter {
-                            DialogTextButton(label = "Cancel", onClick = { showInstalledPicker = false })
+                            DialogSecondaryButton(label = "Cancel", onClick = { showInstalledPicker = false })
                         }
                     }
                 }

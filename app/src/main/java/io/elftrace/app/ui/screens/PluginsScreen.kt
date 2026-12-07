@@ -285,9 +285,9 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         fontSize = 12.sp
                     )
                     DialogFooter {
-                        DialogTextButton(label = "Cancel", onClick = { confirmPatchAllFor = null })
-                        Spacer(Modifier.width(4.dp))
-                        DialogTextButton(label = "Patch all", tint = colors.primary, bold = true, onClick = {
+                        DialogSecondaryButton(label = "Cancel", onClick = { confirmPatchAllFor = null })
+                        Spacer(Modifier.width(8.dp))
+                        DialogPrimaryButton(label = "Patch all", onClick = {
                             confirmPatchAllFor = null
                             val patchable = target.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
                             if (patchable.isEmpty()) {
@@ -377,11 +377,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        DialogTextButton(label = "Cancel", onClick = { showAddDialog = false })
-                        DialogTextButton(
+                        DialogSecondaryButton(label = "Cancel", onClick = { showAddDialog = false })
+                        Spacer(Modifier.width(8.dp))
+                        DialogPrimaryButton(
                             label = "Add",
-                            tint = colors.primary,
-                            bold = true,
                             enabled = rulePattern.isNotBlank(),
                             onClick = {
                                 val pat = rulePattern.trim()
@@ -849,7 +848,9 @@ private fun RhaiEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                     DialogCloseButton(onClick = onClose)
-                    Button(
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(
+                        label = "Save & Run",
                         onClick = {
                             val manifest = viewModel.importPluginJson(script.trim()).getOrNull()
                             if (manifest == null) {
@@ -859,17 +860,8 @@ private fun RhaiEditorDialog(
                                 if (autoRun) viewModel.runPlugin(manifest.id)
                                 onClose()
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = colors.primary
-                        ),
-                        border = BorderStroke(1.dp, colors.primary),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text("Save & Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                        }
+                    )
                 }
             }
         }

@@ -559,9 +559,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             )
                         )
                         DialogFooter {
-                            DialogTextButton(label = "Cancel", onClick = { showGotoDialog = false })
+                            DialogSecondaryButton(label = "Cancel", onClick = { showGotoDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = "Jump",
                                 onClick = {
                                     val clean = gotoAddressInput.trim().removePrefix("0x").removePrefix("0X")
                                     val addr = clean.toLongOrNull(16)
@@ -571,12 +572,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     } else {
                                         Toast.makeText(context, "Invalid hex address", Toast.LENGTH_SHORT).show()
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Jump", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -612,17 +609,21 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     color = colors.textSecondary, fontSize = 11.sp
                                 )
                                 DialogFooter(horizontalArrangement = Arrangement.End) {
-                                    DialogTextButton(label = "No", onClick = { confirmPatchAll = false })
-                                    DialogTextButton(label = "Patch all", tint = colors.primary, bold = true, onClick = {
-                                        confirmPatchAll = false
-                                        viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
-                                            Toast.makeText(
-                                                context,
-                                                "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                    DialogSecondaryButton(label = "No", onClick = { confirmPatchAll = false })
+                                    Spacer(Modifier.width(8.dp))
+                                    DialogPrimaryButton(
+                                        label = "Patch all",
+                                        onClick = {
+                                            confirmPatchAll = false
+                                            viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
+                                                Toast.makeText(
+                                                    context,
+                                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
-                                    })
+                                    )
                                 }
                                 Spacer(Modifier.height(8.dp))
                             }
@@ -655,8 +656,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                         DialogFooter {
                             if (callers.isNotEmpty()) {
-                                DialogTextButton(label = "Patch All", tint = colors.annotation, onClick = { confirmPatchAll = true })
-                                Spacer(Modifier.width(4.dp))
+                                DialogPrimaryButton(label = "Patch all", onClick = { confirmPatchAll = true })
+                                Spacer(Modifier.width(8.dp))
                             }
                             DialogCloseButton(onClick = { showXrefDialog = false })
                         }
@@ -722,7 +723,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Text(
                                                         name,
-                                                        color = colors.primary,
+                                                        color = colors.textPrimary,
                                                         fontFamily = FontFamily.Monospace,
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.Bold,
@@ -780,7 +781,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Text(
                                                         callee.target_name,
-                                                        color = if (jni) colors.annotation else colors.primary,
+                                                        color = if (jni) colors.annotation else colors.textPrimary,
                                                         fontFamily = FontFamily.Monospace,
                                                         fontSize = 11.5.sp,
                                                         fontWeight = if (jni) FontWeight.Normal else FontWeight.Bold,
@@ -798,18 +799,39 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         )
                                                     }
                                                 }
-                                                Text(
-                                                    if (reachable) {
-                                                        "0x${"%08X".format(callee.target_address)}  ${callee.instruction}"
-                                                    } else {
-                                                        callee.instruction
-                                                    },
-                                                    color = colors.textSecondary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 10.sp,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                if (reachable) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            "0x${"%08X".format(callee.target_address)}",
+                                                            color = colors.address,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                        Spacer(Modifier.width(10.dp))
+                                                        Text(
+                                                            callee.instruction,
+                                                            color = colors.textSecondary,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        callee.instruction,
+                                                        color = colors.textSecondary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -855,19 +877,16 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                         DialogFooter {
-                            DialogCloseButton(onClick = { showFridaDialog = false })
+                            DialogSecondaryButton(label = "Close", onClick = { showFridaDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = "Copy script",
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(fridaCode))
                                     Toast.makeText(context, "Copied Frida script to clipboard", Toast.LENGTH_SHORT).show()
                                     showFridaDialog = false
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Copy Script", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -901,9 +920,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             )
                         )
                         DialogFooter {
-                            DialogTextButton(label = "Cancel", onClick = { showRenameDialog = false })
+                            DialogSecondaryButton(label = "Cancel", onClick = { showRenameDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = "Save",
                                 onClick = {
                                     val newName = renameInput.trim()
                                     if (newName.isNotEmpty()) {
@@ -912,12 +932,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         }
                                         showRenameDialog = false
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Save", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -1003,9 +1019,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             fontSize = 10.sp
                         )
                         DialogFooter {
-                            DialogTextButton(label = "Cancel", onClick = { showAssembleDialog = false })
+                            DialogSecondaryButton(label = "Cancel", onClick = { showAssembleDialog = false })
                             Spacer(Modifier.width(8.dp))
-                            Button(
+                            DialogPrimaryButton(
+                                label = "Patch",
                                 onClick = {
                                     viewModel.assemblePatch(currentEditInsnAddr, assembleInput) { res ->
                                         if (res.success) {
@@ -1015,12 +1032,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         }
                                     }
                                     showAssembleDialog = false
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text("Patch", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -1290,12 +1303,10 @@ private fun PropagationReviewDialog(
                 // empty gaps when the result was a single short line).
                 Spacer(Modifier.height(12.dp))
                 DialogFooter {
-                    DialogTextButton(label = "Cancel", onClick = onDismiss)
+                    DialogSecondaryButton(label = "Cancel", onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
-                    DialogTextButton(
+                    DialogPrimaryButton(
                         label = "Apply " + selected.size,
-                        tint = colors.primary,
-                        bold = true,
                         enabled = !loading && selected.isNotEmpty(),
                         onClick = {
                             viewModel.propagatePatch(seedAddr, mode, "quick", patchValue, dryRun = false) { applied ->

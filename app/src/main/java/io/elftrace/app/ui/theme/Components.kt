@@ -23,10 +23,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -183,11 +187,10 @@ fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.68f, max: Dp = 520.dp)
     minOf(windowHeight * fraction, max)
 
 /**
- * A footer action inside a dialog. Flat text, 34 dp tall and 12 sp, so a
- * footer costs one row of list rather than the 40 dp band a stock
- * `TextButton` reserves, and it matches the Close button beside it.
- * Primary actions keep their filled `Button`; this is for Cancel / No /
- * Save-style text actions.
+ * A flat text action for places where a boxed button would compete with the
+ * content (inline "Settings" next to a title, a tab action). Dialog footers
+ * use [DialogSecondaryButton] / [DialogPrimaryButton] / [DialogCloseButton]
+ * instead, so every sheet ends in the same 40 dp controls.
  */
 @Composable
 fun DialogTextButton(
@@ -215,19 +218,89 @@ fun DialogTextButton(
 }
 
 /**
- * The dismiss action every dialog ends with. Deliberately quiet and small
- * (34 dp, 12 sp) so the footer costs one row of list instead of a band of
- * empty space; the primary action beside it keeps its own filled/outlined
- * style. Use it instead of a bare `TextButton("Close")` so every sheet's
- * footer matches.
+ * Shared dialog footer metrics: one 40 dp band and one 9 dp corner, matching
+ * the Emulation panel, so a sheet's actions are the same size everywhere.
+ */
+val DialogButtonHeight: Dp = 40.dp
+val DialogButtonShape = RoundedCornerShape(9.dp)
+
+/**
+ * A quiet footer action (Cancel / No) paired with a [DialogPrimaryButton].
+ * Outlined on the dialog border so the pair reads as one row of controls.
+ */
+@Composable
+fun DialogSecondaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val colors = LocalELFTraceColors.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(DialogButtonHeight),
+        shape = DialogButtonShape,
+        border = BorderStroke(1.dp, colors.border),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = colors.textSecondary,
+            disabledContentColor = colors.textSecondary.copy(alpha = 0.45f)
+        )
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** The one filled action in a dialog footer (Jump / Run / Apply / Patch). */
+@Composable
+fun DialogPrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    loading: Boolean = false
+) {
+    val colors = LocalELFTraceColors.current
+    // Same rule the segmented tabs use: the bright dark-theme teal takes the
+    // page background, the darker light-theme blue keeps white.
+    val onPrimary = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(DialogButtonHeight),
+        shape = DialogButtonShape,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.primary,
+            contentColor = onPrimary,
+            disabledContainerColor = colors.primary.copy(alpha = 0.38f),
+            disabledContentColor = onPrimary.copy(alpha = 0.6f)
+        )
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = onPrimary
+            )
+        } else {
+            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * The dismiss action every dialog ends with. Same outlined 40 dp box as a
+ * paired Cancel, so close-only sheets match the ones with a primary action.
  */
 @Composable
 fun DialogCloseButton(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color? = null
+    modifier: Modifier = Modifier
 ) {
-    DialogTextButton(label = "Close", onClick = onClick, modifier = modifier, tint = tint)
+    DialogSecondaryButton(label = "Close", onClick = onClick, modifier = modifier)
 }
 
 /**
