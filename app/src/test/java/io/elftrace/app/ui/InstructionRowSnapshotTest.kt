@@ -47,6 +47,7 @@ import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
 import io.elftrace.app.ui.theme.SheetActionTile
 import java.io.File
+import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -161,7 +162,7 @@ class InstructionRowSnapshotTest {
                         )
                         Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            actions.chunked(3).forEach { rowActions ->
+                            actions.chunked(2).forEach { rowActions ->
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -169,7 +170,7 @@ class InstructionRowSnapshotTest {
                                     rowActions.forEach { (label, icon) ->
                                         SheetActionTile(label, icon, {}, Modifier.weight(1f))
                                     }
-                                    repeat(3 - rowActions.size) { Spacer(Modifier.weight(1f)) }
+                                    repeat(2 - rowActions.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
@@ -186,6 +187,42 @@ class InstructionRowSnapshotTest {
         val lastTile = compose.onNodeWithText("Propagate").getUnclippedBoundsInRoot()
         assertTrue("tile labels must stay inside 360 dp, right=${lastTile.right}", lastTile.right <= 344.dp)
         snapshot("instruction-sheet-phone")
+    }
+
+    /**
+     * The four patch presets are four separate 9 dp semi-boxes with a 6 dp
+     * gutter, not segments of one joined bar: each must keep its own 38 dp
+     * height and never share an edge with its neighbour.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun patch_presets_are_four_separate_boxes() {
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    InstructionPatchBar(
+                        presets = patchPresetsFor(isReturnInstruction("ret", "")),
+                        onPatch = { _, _ -> },
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+        val bounds = listOf("NOP", "False", "True", "Void").map {
+            compose.onNodeWithTag("patch-$it").getUnclippedBoundsInRoot()
+        }
+        bounds.forEach { box ->
+            assertEquals(
+                "each preset is its own 38 dp box, height=${box.bottom - box.top}",
+                38f,
+                (box.bottom - box.top).value,
+                0.5f
+            )
+        }
+        bounds.zipWithNext().forEach { (left, right) ->
+            val gap = right.left - left.right
+            assertTrue("presets must be separate boxes with a 6 dp gutter, gap=$gap", gap >= 6.dp)
+        }
     }
 
     /**

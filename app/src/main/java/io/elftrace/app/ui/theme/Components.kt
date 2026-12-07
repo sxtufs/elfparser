@@ -27,6 +27,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -217,6 +220,50 @@ fun DialogTextButton(
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium
         )
     }
+}
+
+/**
+ * The one selectable chip look, matching the `Files` / `Strings` choice chips.
+ *
+ * Material's `FilterChip` defaults to a purple selected tint; every filter chip
+ * in a dialog goes through here instead, so a selected chip is the primary
+ * tint at the same 16 % fill and 55 % border `ChoiceChip` uses.
+ */
+@Composable
+fun SelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fontSize: TextUnit = 11.sp
+) {
+    val colors = LocalELFTraceColors.current
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        label = { Text(label, fontSize = fontSize) },
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = colors.card,
+            labelColor = colors.textSecondary,
+            disabledContainerColor = colors.card,
+            disabledLabelColor = colors.textSecondary.copy(alpha = 0.45f),
+            selectedContainerColor = colors.primary.copy(alpha = 0.16f),
+            disabledSelectedContainerColor = colors.primary.copy(alpha = 0.08f),
+            selectedLabelColor = colors.primary
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            borderColor = colors.border,
+            selectedBorderColor = colors.primary.copy(alpha = 0.55f),
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.dp
+        )
+    )
 }
 
 /**
@@ -421,9 +468,9 @@ fun SegmentedTabs(
 }
 
 /**
- * One action in a bottom-sheet grid: a small icon over a short label, sized so
- * three fit on a 360 dp row and two rows of them take less height than a single
- * stack of full-width bordered buttons.
+ * One action in a bottom-sheet grid: a small icon over a short label, in the
+ * same 9 dp semi-box the patch presets and dialog footers use. Two fit on a
+ * 360 dp row, so a pair never leaves a gap on the right.
  */
 @Composable
 fun SheetActionTile(
@@ -438,7 +485,7 @@ fun SheetActionTile(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(9.dp),
         color = colors.card,
         border = BorderStroke(1.dp, colors.border),
         modifier = modifier.height(52.dp)

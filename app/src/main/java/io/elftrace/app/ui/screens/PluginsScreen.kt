@@ -797,13 +797,13 @@ private fun RhaiEditorDialog(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(RHAI_TEMPLATES.size) { idx ->
                         val t = RHAI_TEMPLATES[idx]
-                        FilterChip(
+                        SelectableChip(
+                            label = t.title,
                             selected = template == t.title,
                             onClick = {
                                 template = t.title
                                 script = t.script
-                            },
-                            label = { Text(t.title, fontSize = 11.sp) }
+                            }
                         )
                     }
                 }

@@ -532,6 +532,7 @@ private fun EmuResultFooter(
             colors = colors,
             running = running,
             enabled = !running,
+            showIcon = false,
             onClick = onRunAgain
         )
     }
@@ -539,7 +540,9 @@ private fun EmuResultFooter(
 
 /**
  * The panel's one action shape: a compact 9 dp semi-box that sizes to its label,
- * so `Run` and `Run again` read as the same control and never become a banner.
+ * so `Run` and `Run Again` read as the same control and never become a banner.
+ * Dialog footers pass [showIcon] = false; only the form's `Run` keeps the play
+ * glyph, since a running state already swaps it for a spinner.
  */
 @Composable
 private fun EmuActionButton(
@@ -548,6 +551,7 @@ private fun EmuActionButton(
     modifier: Modifier = Modifier,
     running: Boolean = false,
     enabled: Boolean = true,
+    showIcon: Boolean = true,
     onClick: () -> Unit
 ) {
     Button(
@@ -569,10 +573,11 @@ private fun EmuActionButton(
                 strokeWidth = 2.dp,
                 color = colors.bg
             )
-        } else {
+            Spacer(Modifier.width(6.dp))
+        } else if (showIcon) {
             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
         }
-        Spacer(Modifier.width(6.dp))
         Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
     }
 }
