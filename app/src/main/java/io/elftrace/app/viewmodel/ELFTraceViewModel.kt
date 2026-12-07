@@ -14,9 +14,12 @@ import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -433,19 +436,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _nativeLinkJump = MutableStateFlow(0)
     val nativeLinkJump: StateFlow<Int> = _nativeLinkJump.asStateFlow()
 
+    /** The scan for the package on screen; a new package or scan cancels it. */
+    private var nativeLinksJob: Job? = null
+
     fun setApkSource(source: ApkSource?) {
         if (source?.key == _apkSource.value?.key) return
+        nativeLinksJob?.cancel()
+        nativeLinksJob = null
         _apkSource.value = source
         _nativeLinks.value = null
         _nativeLinksError.value = null
+        _nativeLinksLoading.value = false
     }
 
     /** Links the package's DEX `native` declarations to its `.so` code. */
     fun loadNativeLinks() {
         val source = _apkSource.value ?: return
-        viewModelScope.launch(nativeDispatcher) {
-            _nativeLinksLoading.value = true
-            _nativeLinksError.value = null
+        val key = source.key
+        nativeLinksJob?.cancel()
+        // Cleared before the dispatcher picks the work up, so the sheet never
+        // shows the previous package's rows while this one is scanned.
+        _nativeLinks.value = null
+        _nativeLinksError.value = null
+        _nativeLinksLoading.value = true
+        nativeLinksJob = viewModelScope.launch(nativeDispatcher) {
             try {
                 val paths = materializeApk(source)
                 if (paths.isEmpty()) {
@@ -457,11 +471,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _nativeLinksError.value = "Could not read native links from ${source.label}"
                     return@launch
                 }
+                val failure = reports.firstNotNullOfOrNull { it.error }
+                if (failure != null && reports.all { it.links.isEmpty() }) {
+                    _nativeLinksError.value = "Could not read native links from ${source.label}: $failure"
+                    return@launch
+                }
+                // A scan whose package was replaced by a newer selection is dropped.
+                if (_apkSource.value?.key != key) return@launch
                 _nativeLinks.value = mergeNativeLinks(reports)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (_apkSource.value?.key != key) return@launch
                 _nativeLinksError.value = "Could not read ${source.label}: ${e.message}"
             } finally {
-                _nativeLinksLoading.value = false
+                if (_apkSource.value?.key == key) _nativeLinksLoading.value = false
             }
         }
     }
@@ -505,8 +529,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private fun materializeApk(source: ApkSource): List<String> {
         if (source.paths.isNotEmpty()) return source.paths
         val uri = source.uri ?: return emptyList()
-        val out = File(appContext.cacheDir, "apk_${uri.hashCode().toUInt().toString(16)}.apk")
-        if (!out.exists() || out.length() == 0L) {
+        val out = File(appContext.cacheDir, apkCacheName(uri, source.label))
+        if (!out.exists() || out.length() == 0L || cachedCopyIsStale(Uri.parse(uri), out)) {
             val input = appContext.contentResolver.openInputStream(Uri.parse(uri))
                 ?: throw java.io.IOException("the package can no longer be opened")
             // Copy beside the target and rename, so a failed read never leaves
@@ -519,10 +543,27 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 part.delete()
             }
         }
-        val paths = listOf(out.absolutePath)
-        _apkSource.value = source.copy(paths = paths)
-        return paths
+        return listOf(out.absolutePath)
     }
+
+    /** True when the provider reports a size that the cached copy no longer has. */
+    private fun cachedCopyIsStale(uri: Uri, cached: File): Boolean = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val column = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (column < 0 || !cursor.moveToFirst() || cursor.isNull(column)) {
+                false
+            } else {
+                val size = cursor.getLong(column)
+                size > 0 && size != cached.length()
+            }
+        } ?: false
+    }.getOrDefault(false)
 
     /** Merges split-APK reports; counts derive from the rows, not the sums. */
     private fun mergeNativeLinks(reports: List<NativeLinksReport>): NativeLinksReport {
@@ -1624,3 +1665,16 @@ internal fun hermesFunctionFromDisassembly(dis: HermesDisassembly): HermesFuncti
     offset = dis.baseOffset,
     size = dis.rows.lastOrNull()?.let { it.offset + it.size } ?: 0L
 )
+
+/**
+ * Cache file for a package picked through SAF: keyed on the document URI and
+ * the file name, so a second pick of a different APK never reuses the copy
+ * left by the first.
+ */
+internal fun apkCacheName(uri: String, label: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$uri\u0000$label".toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
+        .take(24)
+    return "apk_$digest.apk"
+}

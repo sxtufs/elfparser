@@ -78,14 +78,20 @@ class NativeLinksSheetTest {
         links = listOf(init, tick, missing)
     )
 
-    private fun content(onOpen: (NativeLinkRow) -> Unit = {}) {
+    private fun content(onOpen: (NativeLinkRow) -> Unit = {}) = render(report, false, onOpen)
+
+    private fun render(
+        report: NativeLinksReport?,
+        loading: Boolean,
+        onOpen: (NativeLinkRow) -> Unit = {}
+    ) {
         compose.setContent {
             ELFTraceTheme(darkTheme = true) {
                 Surface(Modifier.fillMaxSize()) {
                     NativeLinksSheet(
                         label = "com.example.demo",
                         report = report,
-                        loading = false,
+                        loading = loading,
                         error = null,
                         opening = null,
                         onRetry = {},
@@ -144,6 +150,29 @@ class NativeLinksSheetTest {
         opened = null
         compose.onNodeWithText("missingOne").assertHasNoClickAction()
         assertNull(opened)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun loading_shows_the_scanner_instead_of_rows() {
+        render(report = null, loading = true)
+
+        compose.onNodeWithText("Scanning native links").assertIsDisplayed()
+        compose.onAllNodesWithText("Scanning native links...").assertCountEquals(0)
+        compose.onAllNodesWithText("init").assertCountEquals(0)
+        snapshot("native-links-loading")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun report_without_native_methods_says_so() {
+        render(
+            report = NativeLinksReport(dexFiles = 1, declared = 0, resolved = 0, unresolved = 0),
+            loading = false
+        )
+
+        compose.onNodeWithText("No native methods declared in this APK.").assertIsDisplayed()
+        snapshot("native-links-empty")
     }
 
     private fun snapshot(name: String) {
