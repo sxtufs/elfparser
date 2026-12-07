@@ -12,8 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AbstractComposeView
@@ -69,7 +78,14 @@ import io.elftrace.app.ui.screens.hasmTooLarge
 import io.elftrace.app.ui.screens.lineOf
 import io.elftrace.app.ui.screens.spliceHasmLine
 import io.elftrace.app.ui.screens.dialogWindow
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import io.elftrace.app.ui.screens.chunkStartOffsets
+import io.elftrace.app.ui.screens.revealSearchHit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
@@ -829,5 +845,72 @@ class HermesDecompileSnapshotTest {
         val dir = File("build/reports/screenshots").apply { mkdirs() }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+/**
+ * The search jump used to stop at the top of the 120-line block, so a hit on the
+ * block's 110th line sat ~2000 px below the fold and the arrow looked dead. This
+ * drives the real scroll on a real LazyColumn and checks the hit's own line ends
+ * up on screen.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w390dp-h844dp-xhdpi")
+class DecompileSearchScrollTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val text = (0 until 600).joinToString("\n") {
+        if (it == 350) "  call needle()" else "  loc_${it}:"
+    }
+    private val chunks = chunkCode(text)
+    private val starts = chunkStartOffsets(chunks)
+    private val offset = text.indexOf("needle")
+    private val block = lineOf(text, offset) / CODE_CHUNK_LINES
+
+    @Test
+    fun the_hit_line_is_centred_not_the_block_top() {
+        lateinit var state: LazyListState
+        lateinit var layouts: SnapshotStateMap<Int, TextLayoutResult>
+        lateinit var scope: CoroutineScope
+
+        compose.setContent {
+            state = rememberLazyListState()
+            layouts = remember { mutableStateMapOf<Int, TextLayoutResult>() }
+            scope = rememberCoroutineScope()
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(chunks) { index, chunk ->
+                    Text(
+                        text = chunk,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        onTextLayout = { layouts[index] = it }
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Park the block at the viewport top, the way the old jump did.
+        compose.runOnUiThread { scope.launch { state.scrollToItem(block) } }
+        compose.waitUntil(5_000) { layouts.containsKey(block) }
+        val layout = layouts.getValue(block)
+        val lineTop = layout.getLineTop(layout.getLineForOffset(offset - starts[block]))
+        val viewport = state.layoutInfo.viewportSize.height
+        assertTrue(
+            "block-top scroll must leave the hit off-screen to prove the bug ($lineTop vs $viewport)",
+            lineTop > viewport
+        )
+
+        compose.runOnUiThread { scope.launch { revealSearchHit(state, layouts, starts, text, offset) } }
+        compose.waitUntil(5_000L) {
+            val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == block }
+            val viewportNow = state.layoutInfo.viewportSize.height
+            val top = item?.offset?.plus(lineTop)
+            top != null && top >= 0 && top < viewportNow
+        }
     }
 }

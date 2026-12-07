@@ -44,7 +44,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
 
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
-        fun stopMcp(): Boolean = stopMcp0()
+        fun stopMcp(): Boolean {
+            val stopped = stopMcp0()
+            // The switch follows the listener, not the service: publish whatever
+            // the native side reports now, so a direct stop (service already
+            // gone) cannot leave the dialog showing "Server running".
+            McpServer.publishRunning(McpServer.isRunning())
+            return stopped
+        }
         fun mcpStatus(): String = mcpStatus0()
 
         /**
