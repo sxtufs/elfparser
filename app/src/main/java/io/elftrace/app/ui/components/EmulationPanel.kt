@@ -319,7 +319,7 @@ fun EmulationPanel(
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
-                        modifier = Modifier.height(40.dp),
+                        modifier = Modifier.height(36.dp),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
@@ -522,7 +522,7 @@ private fun EmuResultFooter(
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,
-                modifier = Modifier.height(40.dp),
+                modifier = Modifier.height(36.dp),
                 shape = RoundedCornerShape(9.dp),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                 border = BorderStroke(1.dp, colors.border)
@@ -557,7 +557,7 @@ private fun EmuActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(36.dp),
         shape = RoundedCornerShape(9.dp),
         contentPadding = PaddingValues(horizontal = 18.dp),
         colors = ButtonDefaults.buttonColors(

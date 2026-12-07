@@ -566,7 +566,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     )
                                     Text(
                                         text = node.block.rangeLabel,
-                                        color = colors.address,
+                                        color = colors.textSecondary,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.5.sp,
                                         maxLines = 1,
@@ -582,7 +582,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         Row(modifier = Modifier.fillMaxWidth()) {
                                             Text(
                                                 text = insn.addr,
-                                                color = colors.address,
+                                                color = colors.textSecondary,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,

@@ -190,7 +190,7 @@ fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.68f, max: Dp = 520.dp)
  * A flat text action for places where a boxed button would compete with the
  * content (inline "Settings" next to a title, a tab action). Dialog footers
  * use [DialogSecondaryButton] / [DialogPrimaryButton] / [DialogCloseButton]
- * instead, so every sheet ends in the same 40 dp controls.
+ * instead, so every sheet ends in the same 36 dp controls.
  */
 @Composable
 fun DialogTextButton(
@@ -218,10 +218,10 @@ fun DialogTextButton(
 }
 
 /**
- * Shared dialog footer metrics: one 40 dp band and one 9 dp corner, matching
+ * Shared dialog footer metrics: one 36 dp band and one 9 dp corner, matching
  * the Emulation panel, so a sheet's actions are the same size everywhere.
  */
-val DialogButtonHeight: Dp = 40.dp
+val DialogButtonHeight: Dp = 36.dp
 val DialogButtonShape = RoundedCornerShape(9.dp)
 
 /**
