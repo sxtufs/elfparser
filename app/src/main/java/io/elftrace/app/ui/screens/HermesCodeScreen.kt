@@ -1533,7 +1533,7 @@ internal fun hexLines(page: HermesHexPage): List<String> =
 
 /**
  * One hex row in the same three columns as the ELF hex tab: the offset in the
- * theme accent, the bytes in the hex colour and the ASCII gutter in the operand
+ * address colour, the bytes in the hex colour and the ASCII gutter in the operand
  * colour. [HexRowLayout] sizes the offset and the gutter to eight monospace
  * characters and gives the bytes the rest, rules separate the columns, and
  * [zebra] tints every other row so a long line is easy to follow. The gutter is
@@ -1553,7 +1553,7 @@ internal fun HermesHexRowView(
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
-                color = colors.primary,
+                color = colors.address,
                 fontFamily = FontFamily.Monospace,
                 fontSize = HEX_TABLE_FONT_SIZE,
                 fontWeight = FontWeight.SemiBold,

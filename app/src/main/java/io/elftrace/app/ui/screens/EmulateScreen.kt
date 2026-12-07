@@ -202,13 +202,23 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(1.dp))
-                                Text(
-                                    text = "0x${"%08X".format(fn.value)}" +
-                                        if (fn.size > 0) "  ·  ${fn.size} bytes" else "",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "0x${"%08X".format(fn.value)}",
+                                        color = colors.address,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp
+                                    )
+                                    if (fn.size > 0) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "${fn.size} bytes",
+                                            color = colors.textSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

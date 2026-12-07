@@ -203,7 +203,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             addressContent = {
                                 Text(
                                     text = "%08X".format(row.address),
-                                    color = colors.primary,
+                                    color = colors.address,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = HEX_TABLE_FONT_SIZE,
                                     fontWeight = FontWeight.SemiBold,
