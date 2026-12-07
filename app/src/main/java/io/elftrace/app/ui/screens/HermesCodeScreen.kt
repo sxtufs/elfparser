@@ -1548,7 +1548,11 @@ internal fun HermesHexRowView(
     val colors = LocalELFTraceColors.current
     HexRowLayout(
         metrics = metrics,
-        background = if (zebra) colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA) else Color.Transparent,
+        background = if (zebra && !colors.isDark) {
+            colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
+        } else {
+            Color.Transparent
+        },
         midRule = true,
         addressContent = {
             Text(
@@ -1556,7 +1560,7 @@ internal fun HermesHexRowView(
                 color = colors.address,
                 fontFamily = FontFamily.Monospace,
                 fontSize = HEX_TABLE_FONT_SIZE,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 softWrap = false
             )
