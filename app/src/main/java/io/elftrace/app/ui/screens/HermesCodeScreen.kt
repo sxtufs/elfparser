@@ -496,20 +496,19 @@ internal fun HermesPatchEditor(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                        .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DialogSecondaryButton(
-                        label = "Cancel",
-                        onClick = { if (!busy) onDismiss() },
-                        enabled = !busy
-                    )
+                    // Name left, actions right: the same "Cancel | Primary"
+                    // pairing every other dialog ends in, with the function
+                    // taking the slack so a long name ellipsises instead of
+                    // squeezing the buttons.
                     Text(
                         text = function.name.ifBlank { "fn_${function.id}" },
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp),
-                        textAlign = TextAlign.Center,
+                            .padding(end = 8.dp),
+                        textAlign = TextAlign.Start,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -517,6 +516,12 @@ internal fun HermesPatchEditor(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    DialogSecondaryButton(
+                        label = "Cancel",
+                        onClick = { if (!busy) onDismiss() },
+                        enabled = !busy
+                    )
+                    Spacer(Modifier.width(8.dp))
                     DialogPrimaryButton(
                         label = "Apply Patch",
                         loading = busy,

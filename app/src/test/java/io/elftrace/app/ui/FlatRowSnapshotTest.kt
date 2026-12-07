@@ -146,6 +146,33 @@ class FlatRowSnapshotTest {
     }
 
     /**
+     * A Hermes bundle has no plugin surface, so the bar drops `Plugins` and
+     * stays at three destinations rather than offering a tab that would open
+     * an ELF-only screen.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun bottom_nav_drops_plugins_while_a_bundle_is_open() {
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth()) {
+                        BottomNavBar(
+                            currentScreen = Screen.Files,
+                            onNavigate = {},
+                            colors = DarkThemeColors,
+                            hidePlugins = true
+                        )
+                    }
+                }
+            }
+        }
+        listOf("Files", "Code", "Analysis")
+            .forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        compose.onNodeWithText("Plugins").assertDoesNotExist()
+    }
+
+    /**
      * The bar has to size its own row, pad for the system navigation inset and
      * sit flat on the page background — no elevated tint, no hairline above it.
      * The parent here is deliberately a different colour ([DarkThemeColors.card])

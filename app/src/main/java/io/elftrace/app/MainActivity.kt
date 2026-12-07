@@ -66,6 +66,16 @@ class MainActivity : ComponentActivity() {
                 val codeTab by viewModel.codeSubTab.collectAsState()
                 val analysisTab by viewModel.analysisSubTab.collectAsState()
                 val canGoBack by viewModel.canGoBack.collectAsState()
+                val hermes by viewModel.hermesSummary.collectAsState()
+                val hermesActive = hermes != null
+                // A bundle has no plugin surface, so the Plugins tab is not
+                // offered while one is open; landing on it would show an empty
+                // ELF-only screen, so a bundle switches the user back to Files.
+                LaunchedEffect(hermesActive) {
+                    if (hermesActive && viewModel.currentScreen.value == Screen.Plugins) {
+                        viewModel.navigateTo(Screen.Files)
+                    }
+                }
                 // System back walks the in-session function history before it
                 // leaves the app, so stepping into a caller is always reversible.
                 BackHandler(enabled = canGoBack) { viewModel.goBack() }
@@ -78,7 +88,8 @@ class MainActivity : ComponentActivity() {
                         BottomNavBar(
                             currentScreen = currentScreen,
                             onNavigate = viewModel::navigateTo,
-                            colors = colors
+                            colors = colors,
+                            hidePlugins = hermesActive
                         )
                     }
                 ) { innerPadding ->
@@ -228,8 +239,14 @@ class MainActivity : ComponentActivity() {
 internal fun BottomNavBar(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
-    colors: ELFTraceColors
+    colors: ELFTraceColors,
+    hidePlugins: Boolean = false
 ) {
+    val destinations = if (hidePlugins) {
+        navDestinations.filter { it.screen != Screen.Plugins }
+    } else {
+        navDestinations
+    }
     // With the keyboard up the navigation-bar inset sits under the IME, so
     // honouring it would leave a dead band between the bar and the keyboard.
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -255,7 +272,7 @@ internal fun BottomNavBar(
                 .height(BottomBarContentHeight),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            navDestinations.forEach { destination ->
+            destinations.forEach { destination ->
                 BottomNavItem(
                     destination = destination,
                     selected = currentScreen == destination.screen,
