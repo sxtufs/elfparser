@@ -58,6 +58,7 @@ import io.elftrace.app.ui.screens.HermesXrefRow
 import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
 import io.elftrace.app.ui.screens.HEX_COLUMN_WIDTH
 import io.elftrace.app.ui.screens.chunkCode
+import io.elftrace.app.ui.screens.highlightPseudoC
 import io.elftrace.app.ui.screens.findMatches
 import io.elftrace.app.ui.screens.hexLines
 import io.elftrace.app.ui.screens.hasmBytes
@@ -68,6 +69,7 @@ import io.elftrace.app.ui.screens.hasmTooLarge
 import io.elftrace.app.ui.screens.lineOf
 import io.elftrace.app.ui.screens.spliceHasmLine
 import io.elftrace.app.ui.screens.dialogWindow
+import androidx.compose.ui.text.font.FontWeight
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
@@ -228,6 +230,30 @@ class HermesDecompileSnapshotTest {
         assertEquals(lineCount - 1, line)
         assertEquals(chunks.lastIndex, line / CODE_CHUNK_LINES)
         assertEquals(listOf(offset), findMatches(text, "NEEDLE"))
+    }
+
+    /**
+     * The active hit has to stand out from the rest (MT Manager style): solid
+     * amber under the current match, a faint tint under every other one. Before
+     * this, every hit was the same 26 % amber and the active one was lost.
+     */
+    @Test
+    fun active_search_hit_is_solid_and_the_rest_stay_faint() {
+        val code = "int a = needle;\nint b = needle;"
+        val colors = DarkThemeColors
+        val activeAt = code.indexOf("needle")
+
+        val withActive = highlightPseudoC(code, "needle", colors, activeStart = activeAt)
+        val active = withActive.spanStyles.single { it.start == activeAt && it.end == activeAt + 6 }
+        assertEquals(colors.annotation, active.item.background)
+        assertEquals(FontWeight.Bold, active.item.fontWeight)
+        val inactive = withActive.spanStyles.single { it.start == code.lastIndexOf("needle") }
+        assertEquals(colors.annotationBg, inactive.item.background)
+        assertEquals(FontWeight.Medium, inactive.item.fontWeight)
+
+        val noneActive = highlightPseudoC(code, "needle", colors)
+        assertEquals(2, noneActive.spanStyles.count { it.item.background == colors.annotationBg })
+        assertEquals(0, noneActive.spanStyles.count { it.item.background == colors.annotation })
     }
 
     /**

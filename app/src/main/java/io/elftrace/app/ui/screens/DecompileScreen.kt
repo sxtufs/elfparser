@@ -3,6 +3,7 @@ package io.elftrace.app.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -18,8 +19,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +33,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -112,10 +117,16 @@ internal fun lineOf(text: String, offset: Int): Int {
     return line
 }
 
-private fun highlightPseudoC(
+/**
+ * Pseudo-C with token colours and search hits. [activeStart] is the chunk-local
+ * offset of the current hit (or -1): it gets the solid amber highlight the eye
+ * lands on, while the other hits stay a faint tint.
+ */
+internal fun highlightPseudoC(
     code: String,
     searchQuery: String,
-    colors: ELFTraceColors
+    colors: ELFTraceColors,
+    activeStart: Int = -1
 ): AnnotatedString {
     val commentColor = colors.textSecondary
     val stringColor = GreenAccent.copy(alpha = 0.85f)
@@ -141,14 +152,17 @@ private fun highlightPseudoC(
             val q = searchQuery.trim()
             var idx = code.indexOf(q, ignoreCase = true)
             while (idx >= 0) {
+                val active = idx == activeStart
                 addStyle(
                     SpanStyle(
-                        background = colors.annotation.copy(alpha = 0.26f),
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Medium
+                        // Solid amber on the current hit, a faint tint on the
+                        // rest: the active one has to be findable at a glance.
+                        background = if (active) colors.annotation else colors.annotationBg,
+                        color = if (active) colors.bg else colors.textPrimary,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                     ),
                     idx,
-                    idx + q.length
+                    (idx + q.length).coerceAtMost(code.length)
                 )
                 idx = code.indexOf(q, idx + q.length, ignoreCase = true)
             }
@@ -169,7 +183,6 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIdx by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     val hermesBusy by viewModel.hermesBusy.collectAsState()
 
     val displayTitle = remember(symbolName, currentAddr) {
@@ -196,23 +209,60 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     }
     val matchCount = matchOffsets.size
 
-    fun scrollToMatch(index: Int) {
-        if (matchOffsets.isEmpty()) return
-        val safeIdx = index.coerceIn(0, matchOffsets.lastIndex)
-        currentMatchIdx = safeIdx
-        val offset = matchOffsets[safeIdx].coerceIn(0, displayedText.length)
-        val item = lineOf(displayedText, offset) / CODE_CHUNK_LINES
-        coroutineScope.launch {
-            listState.animateScrollToItem(item.coerceAtLeast(0))
+    // Character offset where each block starts in [displayedText], so a match
+    // offset can be turned into a position inside its block.
+    val chunkStarts = remember(code.chunks) {
+        var acc = 0
+        IntArray(code.chunks.size) { i ->
+            val start = acc
+            if (i < code.chunks.lastIndex) acc += code.chunks[i].length + 1
+            start
         }
     }
 
-    LaunchedEffect(searchQuery, matchOffsets) {
-        if (matchOffsets.isNotEmpty()) {
-            scrollToMatch(0)
-        } else {
+    // Layout of every block that has been measured (bounded by the clear below).
+    // The scroll needs it to centre the hit's own wrapped line: a block is 120
+    // lines tall, so landing on its top leaves a late hit below the fold.
+    val chunkLayouts = remember(code) { mutableStateMapOf<Int, TextLayoutResult>() }
+
+    val activeOffset = matchOffsets.getOrNull(currentMatchIdx.coerceIn(0, (matchCount - 1).coerceAtLeast(0)))
+    val activeChunk = remember(activeOffset, displayedText) {
+        activeOffset?.let { lineOf(displayedText, it) / CODE_CHUNK_LINES } ?: -1
+    }
+    val activeLocal = if (activeOffset != null && activeChunk in code.chunks.indices) {
+        (activeOffset - chunkStarts[activeChunk]).coerceAtLeast(0)
+    } else {
+        -1
+    }
+
+    suspend fun revealMatch(index: Int) {
+        val offset = matchOffsets.getOrNull(index)?.coerceIn(0, displayedText.length) ?: return
+        val item = (lineOf(displayedText, offset) / CODE_CHUNK_LINES)
+            .coerceIn(0, code.chunks.lastIndex.coerceAtLeast(0))
+        listState.scrollToItem(item)
+        val layout = withTimeoutOrNull(500) {
+            snapshotFlow { chunkLayouts[item] }.filterNotNull().first()
+        } ?: return
+        val local = (offset - chunkStarts.getOrElse(item) { 0 })
+            .coerceIn(0, layout.layoutInput.text.length)
+        val lineTop = layout.getLineTop(layout.getLineForOffset(local))
+        val viewport = listState.layoutInfo.viewportSize.height
+        if (viewport > 0) listState.scrollBy(lineTop - viewport / 2f)
+    }
+
+    // Every nav key is a key here, so a tap cancels the previous jump instead of
+    // racing it, and a new query restarts from the first hit.
+    LaunchedEffect(searchQuery, matchOffsets, currentMatchIdx) {
+        if (matchOffsets.isEmpty()) {
             currentMatchIdx = 0
+            return@LaunchedEffect
         }
+        val idx = currentMatchIdx.coerceIn(0, matchOffsets.lastIndex)
+        if (idx != currentMatchIdx) {
+            currentMatchIdx = idx
+            return@LaunchedEffect
+        }
+        revealMatch(idx)
     }
 
     Column(
@@ -325,7 +375,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     }
                     if (searchQuery.isNotBlank()) {
                         Text(
-                            text = if (matchCount > 0) "${currentMatchIdx + 1}/$matchCount" else "0",
+                            text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
                             color = colors.primary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -334,8 +384,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         if (matchCount > 1) {
                             IconButton(
                                 onClick = {
-                                    val prev = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
-                                    scrollToMatch(prev)
+                                    currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
                                 },
                                 modifier = Modifier.size(26.dp)
                             ) {
@@ -343,8 +392,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                             }
                             IconButton(
                                 onClick = {
-                                    val next = (currentMatchIdx + 1) % matchCount
-                                    scrollToMatch(next)
+                                    currentMatchIdx = (currentMatchIdx + 1) % matchCount
                                 },
                                 modifier = Modifier.size(26.dp)
                             ) {
@@ -373,17 +421,26 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(8.dp)
                     ) {
-                        itemsIndexed(code.chunks, key = { index, _ -> index }) { _, chunk ->
+                        itemsIndexed(code.chunks, key = { index, _ -> index }) { index, chunk ->
+                            val localActive = if (index == activeChunk) activeLocal else -1
                             Text(
-                                text = remember(chunk, searchQuery, colors) {
-                                    highlightPseudoC(chunk, searchQuery, colors)
+                                text = remember(chunk, searchQuery, colors, localActive) {
+                                    highlightPseudoC(chunk, searchQuery, colors, localActive)
                                 },
                                 color = colors.operands,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp,
                                 modifier = Modifier.fillMaxWidth(),
-                                softWrap = true
+                                softWrap = true,
+                                onTextLayout = { result ->
+                                    // Remember where each measured block's text
+                                    // sits, so a jump can centre the hit's line.
+                                    if (chunkLayouts.size >= 6 && !chunkLayouts.containsKey(index)) {
+                                        chunkLayouts.clear()
+                                    }
+                                    chunkLayouts[index] = result
+                                }
                             )
                         }
                     }
