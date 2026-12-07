@@ -91,149 +91,6 @@ fun EmulationPanel(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PanelLabel("INPUTS", colors)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "Optional",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = argsInput,
-                onValueChange = { argsInput = it },
-                label = { Text("Arguments") },
-                placeholder = { Text("0x1, 100") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.border,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                )
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = arch.argumentHint,
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = stringInput,
-                onValueChange = { stringInput = it },
-                label = { Text("Stack string") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary,
-                    unfocusedBorderColor = colors.border,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                )
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Placed on the stack before the call",
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
-            if (pathToOffset != null) {
-                Spacer(Modifier.height(12.dp))
-                PanelLabel("TARGET", colors)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = targetInput,
-                        onValueChange = {
-                            targetInput = it
-                            pathReport = null
-                        },
-                        label = { Text("Offset") },
-                        placeholder = { Text("0x6bc98") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.primary,
-                            unfocusedBorderColor = colors.border,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary
-                        )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val target = parseOffset(targetInput) ?: return@OutlinedButton
-                            pathLoading = true
-                            pathToOffset(target) { found ->
-                                pathLoading = false
-                                pathReport = found
-                            }
-                        },
-                        enabled = !pathLoading && parseOffset(targetInput) != null,
-                        modifier = Modifier.height(44.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
-                        Text(
-                            text = if (pathLoading) "…" else "Path",
-                            color = colors.primary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Paste a crash or backtrace offset: Path lists the branch decisions, Run stops there.",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                val found = pathReport
-                if (found != null) {
-                    Spacer(Modifier.height(8.dp))
-                    if (found.error != null) {
-                        Text(found.error, color = colors.fault, fontSize = 10.sp)
-                    } else {
-                        Text(
-                            text = "PATH  " +
-                                (found.function_name.ifBlank { "function" }) +
-                                " + 0x" + found.function_offset.toString(16) +
-                                "  →  0x" + "%08X".format(found.target_address),
-                            color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (found.decision_points.isEmpty()) {
-                            Text(
-                                text = "No branch decisions before this offset.",
-                                color = colors.textSecondary,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        } else {
-                            found.decision_points.forEach { point ->
-                                EmuPathRow(point, colors, onOpenTrace)
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(18.dp))
             val start: (Boolean) -> Unit = { withObject ->
                 running = true
                 val args = argsInput.split(',')
@@ -254,6 +111,167 @@ fun EmulationPanel(
                     running = false
                     report = rep
                 }
+            }
+            // The form scrolls between the fixed title and the fixed action row, so
+            // a long PATH list never pushes Cancel | Run off the dialog.
+            val formBody: @Composable ColumnScope.() -> Unit = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PanelLabel("INPUTS", colors)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "Optional",
+                        color = colors.textSecondary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = argsInput,
+                    onValueChange = { argsInput = it },
+                    label = { Text("Arguments") },
+                    placeholder = { Text("0x1, 100") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    )
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = arch.argumentHint,
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = stringInput,
+                    onValueChange = { stringInput = it },
+                    label = { Text("Stack string") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    )
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Placed on the stack before the call",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+                if (pathToOffset != null) {
+                    Spacer(Modifier.height(12.dp))
+                    PanelLabel("TARGET", colors)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = targetInput,
+                            onValueChange = {
+                                targetInput = it
+                                pathReport = null
+                            },
+                            label = { Text("Offset") },
+                            placeholder = { Text("0x6bc98") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.primary,
+                                unfocusedBorderColor = colors.border,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary
+                            )
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val target = parseOffset(targetInput) ?: return@OutlinedButton
+                                pathLoading = true
+                                pathToOffset(target) { found ->
+                                    pathLoading = false
+                                    pathReport = found
+                                }
+                            },
+                            enabled = !pathLoading && parseOffset(targetInput) != null,
+                            modifier = Modifier.height(44.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Text(
+                                text = if (pathLoading) "…" else "Path",
+                                color = colors.primary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Paste a crash or backtrace offset: Path lists the branch decisions, Run stops there.",
+                        color = colors.textSecondary,
+                        fontSize = 10.sp
+                    )
+                    val found = pathReport
+                    if (found != null) {
+                        Spacer(Modifier.height(8.dp))
+                        if (found.error != null) {
+                            Text(found.error, color = colors.fault, fontSize = 10.sp)
+                        } else {
+                            Text(
+                                text = "PATH  " +
+                                    (found.function_name.ifBlank { "function" }) +
+                                    " + 0x" + found.function_offset.toString(16) +
+                                    "  ->  0x" + "%08X".format(found.target_address),
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (found.decision_points.isEmpty()) {
+                                Text(
+                                    text = "No branch decisions before this offset.",
+                                    color = colors.textSecondary,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            } else {
+                                found.decision_points.forEach { point ->
+                                    EmuPathRow(point, colors, onOpenTrace)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (pinnedChrome) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    content = formBody
+                )
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = colors.border)
+                Spacer(Modifier.height(8.dp))
+            } else {
+                formBody()
+                Spacer(Modifier.height(18.dp))
             }
             // The variant goes above the shared row, then Cancel | Run side by
             // side: the primary keeps the right edge where the thumb lands, and

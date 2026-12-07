@@ -30,10 +30,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.Instruction
+import io.elftrace.app.core.models.PathDecisionPoint
+import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.screens.InstructionPatchBar
 import io.elftrace.app.ui.screens.InstructionRow
@@ -356,6 +359,80 @@ class InstructionRowSnapshotTest {
         compose.onNodeWithText("Emulation Result").assertIsDisplayed()
         compose.onNodeWithText("Close").assertIsDisplayed()
         snapshot("emulation-result-pinned-chrome")
+    }
+
+    /**
+     * The Emulate Function form shares the pinned chrome: a long PATH list
+     * scrolls between the fixed title and the fixed `Cancel | Run` row, and the
+     * PATH header uses an ASCII arrow so no Android font has to supply U+2192.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun emulateFormPinsChromeAboveALongPathList() {
+        val points = (0 until 30).map { index ->
+            PathDecisionPoint(
+                address = 0x1000 + index * 4L,
+                instruction = "cmp w8, #$index; b.ne #0x${(0x6bc98 + index).toString(16)}",
+                edge = if (index % 2 == 0) "TRUE" else "FALSE",
+                target_address = 0x6bc98
+            )
+        }
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg, modifier = Modifier.height(420.dp)) {
+                    EmulationPanel(
+                        address = 0x1000,
+                        name = "ExecuteProgram",
+                        emulate = { _, _, done ->
+                            done(EmulationReport(function = 0x1000, stop_reason = "returned"))
+                        },
+                        onClose = {},
+                        pathToOffset = { _, done ->
+                            done(
+                                PathToOffsetReport(
+                                    target_address = 0x6bc98,
+                                    function_address = 0x1000,
+                                    function_name = "ExecuteProgram",
+                                    function_offset = 0xe0,
+                                    decision_points = points
+                                )
+                            )
+                        },
+                        showContext = false,
+                        pinnedChrome = true
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Offset").performTextInput("0x6bc98")
+        compose.onNodeWithText("Path").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Emulate Function").assertIsDisplayed()
+        val cancelBefore = compose.onNodeWithText("Cancel").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Cancel stays inside the 420 dp dialog, bottom=${cancelBefore.bottom}",
+            cancelBefore.bottom <= 420.dp
+        )
+        assertTrue(
+            "the PATH header uses ASCII, not U+2192",
+            compose.onAllNodesWithText("→", substring = true).fetchSemanticsNodes().isEmpty()
+        )
+        compose.onNodeWithText("->", substring = true).assertExists()
+        compose.onNodeWithText("PATH", substring = true).assertExists()
+        compose.onNodeWithText("PATH", substring = true).performScrollTo()
+        compose.waitForIdle()
+        snapshot("emulation-form-path-header")
+
+        compose.onNodeWithText(points.last().instruction).performScrollTo()
+        compose.waitForIdle()
+        assertEquals(
+            "scrolling the PATH list leaves the pinned footer where it was",
+            cancelBefore.bottom,
+            compose.onNodeWithText("Cancel").getUnclippedBoundsInRoot().bottom
+        )
+        compose.onNodeWithText("Emulate Function").assertIsDisplayed()
+        snapshot("emulation-form-pinned-chrome")
     }
 
     private fun snapshot(name: String) {
