@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performTextInput
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.ui.screens.NativeLinksSheet
+import io.elftrace.app.ui.screens.compactAbi
+import io.elftrace.app.ui.screens.compactClassName
+import io.elftrace.app.ui.screens.middleEllipsis
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -173,6 +176,58 @@ class NativeLinksSheetTest {
 
         compose.onNodeWithText("No native methods declared in this APK.").assertIsDisplayed()
         snapshot("native-links-empty")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun long_class_path_keeps_the_class_name_and_shortens_the_abi() {
+        val long = NativeLinkRow(
+            className = "com/applovin/impl/sdk/NativeCrashReporter",
+            methodName = "report",
+            signature = "()V",
+            abi = "armeabi-v7a",
+            library = "libapplovin-native-crash-reporter.so",
+            address = 0x3D4E5,
+            kind = "export",
+            symbol = "Java_com_applovin_impl_sdk_NativeCrashReporter_report"
+        )
+        render(
+            report = NativeLinksReport(
+                dexFiles = 1, declared = 1, resolved = 1, unresolved = 0,
+                abis = listOf("armeabi-v7a"), links = listOf(long)
+            ),
+            loading = false
+        )
+
+        // The class name at the end survives; only the package in between is elided.
+        compose.onNodeWithText("com/.../NativeCrashReporter").assertIsDisplayed()
+        // ABI labels are compact, so the tag is never clipped to "ar".
+        compose.onNodeWithText("arm32").assertIsDisplayed()
+        compose.onAllNodesWithText("armeabi-v7a").assertCountEquals(0)
+        snapshot("native-links-long-class")
+    }
+
+    @Test
+    fun compact_helpers_keep_the_tail() {
+        assertEquals("com/.../NativeCrashReporter", compactClassName("com/applovin/impl/sdk/NativeCrashReporter"))
+        assertEquals("com/example/demo/Native", compactClassName("com/example/demo/Native"))
+        assertEquals(
+            "com/.../NativeC...geImpl",
+            compactClassName("com/applovin/impl/sdk/NativeCrashReporterBridgeImpl", maxChars = 24)
+        )
+        // A dotted class name has no path to cut, so both of its ends are kept.
+        assertEquals(
+            "a.very.long.package...ativeCrashReporter",
+            compactClassName("a.very.long.package.that.keeps.going.and.going.NativeCrashReporter", maxChars = 40)
+        )
+        assertEquals("abcdefghijkl", middleEllipsis("abcdefghijkl", 20))
+        assertEquals("abcd...ijkl", middleEllipsis("abcdefghijkl", 11))
+        assertEquals("arm64", compactAbi("arm64-v8a"))
+        assertEquals("arm32", compactAbi("armeabi-v7a"))
+        assertEquals("arm32", compactAbi("armeabi"))
+        assertEquals("x86_64", compactAbi("x86_64"))
+        assertEquals("x86", compactAbi("x86"))
+        assertEquals("unknown-abi", compactAbi("unknown-abi"))
     }
 
     private fun snapshot(name: String) {
