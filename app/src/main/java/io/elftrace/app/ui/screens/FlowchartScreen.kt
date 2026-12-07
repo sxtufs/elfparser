@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -546,6 +547,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             modifier = Modifier
                                 .offset { IntOffset(node.x.roundToInt(), node.y.roundToInt()) }
                                 .width(nodeWidthDp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedBlockId = if (isSelected) null else id }
                         ) {
                             Column {

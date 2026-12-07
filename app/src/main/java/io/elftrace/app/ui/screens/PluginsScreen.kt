@@ -616,6 +616,7 @@ private fun PluginFindingRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 10.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable { onJump() }
     ) {
         Column(modifier = Modifier.padding(10.dp)) {

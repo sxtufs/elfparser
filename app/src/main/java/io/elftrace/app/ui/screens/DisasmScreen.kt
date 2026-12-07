@@ -641,7 +641,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         colors = CardDefaults.cardColors(containerColor = colors.card),
                                         shape = RoundedCornerShape(8.dp),
                                         border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                        modifier = Modifier.fillMaxWidth().clickable {
+                                        modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
                                             viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
                                             showXrefDialog = false
                                         }
