@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -231,17 +232,37 @@ fun EmulationPanel(
                         if (found.error != null) {
                             Text(found.error, color = colors.fault, fontSize = 10.sp)
                         } else {
-                            Text(
-                                text = "PATH  " +
-                                    (found.function_name.ifBlank { "function" }) +
-                                    " + 0x" + found.function_offset.toString(16) +
-                                    "  ->  0x" + "%08X".format(found.target_address),
-                                color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "PATH  " +
+                                        (found.function_name.ifBlank { "function" }) +
+                                        " + 0x" + found.function_offset.toString(16),
+                                    color = colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "0x" + "%08X".format(found.target_address),
+                                    color = colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
                             if (found.decision_points.isEmpty()) {
                                 Text(
                                     text = "No branch decisions before this offset.",

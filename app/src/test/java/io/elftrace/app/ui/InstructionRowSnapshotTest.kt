@@ -364,7 +364,8 @@ class InstructionRowSnapshotTest {
     /**
      * The Emulate Function form shares the pinned chrome: a long PATH list
      * scrolls between the fixed title and the fixed `Cancel | Run` row, and the
-     * PATH header uses an ASCII arrow so no Android font has to supply U+2192.
+     * PATH header draws its arrow as a vector icon, so no font has to supply
+     * U+2192 or a text arrow.
      */
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
@@ -415,10 +416,14 @@ class InstructionRowSnapshotTest {
             cancelBefore.bottom <= 420.dp
         )
         assertTrue(
-            "the PATH header uses ASCII, not U+2192",
+            "the PATH header uses a vector arrow, not U+2192",
             compose.onAllNodesWithText("→", substring = true).fetchSemanticsNodes().isEmpty()
         )
-        compose.onNodeWithText("->", substring = true).assertExists()
+        assertTrue(
+            "the PATH header no longer spells the arrow as text",
+            compose.onAllNodesWithText("->", substring = true).fetchSemanticsNodes().isEmpty()
+        )
+        compose.onNodeWithText("0x0006BC98").assertExists()
         compose.onNodeWithText("PATH", substring = true).assertExists()
         compose.onNodeWithText("PATH", substring = true).performScrollTo()
         compose.waitForIdle()
