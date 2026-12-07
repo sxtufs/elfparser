@@ -263,6 +263,14 @@ fun SelectableChip(
             selectedBorderColor = colors.primary,
             borderWidth = 1.dp,
             selectedBorderWidth = 1.dp
+        ),
+        elevation = FilterChipDefaults.filterChipElevation(
+            elevation = 0.dp,
+            pressedElevation = 0.dp,
+            focusedElevation = 0.dp,
+            hoveredElevation = 0.dp,
+            draggedElevation = 0.dp,
+            disabledElevation = 0.dp
         )
     )
 }
