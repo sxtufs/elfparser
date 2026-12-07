@@ -90,7 +90,9 @@ fun ChoiceChip(
     val colors = LocalELFTraceColors.current
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) Color.Transparent else colors.card,
+        color = colors.card,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         border = BorderStroke(
             1.dp,
             if (selected) colors.primary else colors.border
