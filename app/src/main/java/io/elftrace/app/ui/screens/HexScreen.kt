@@ -392,7 +392,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         gotoAddressInput = "0x${"%08X".format(startAddress)}"
                                     }
                                 },
-                                label = { Text("Go to", fontSize = 11.sp) }
+                                label = { Text("Go To", fontSize = 11.sp) }
                             )
                             FilterChip(
                                 selected = dialogMode == "search",

@@ -466,7 +466,7 @@ private fun EmuResultBody(
             }
             if (current.trace.size > TRACE_PREVIEW_ROWS) {
                 Text(
-                    text = if (traceExpanded) "Show less" else "Show all ${current.trace.size}",
+                    text = if (traceExpanded) "Show Less" else "Show All ${current.trace.size}",
                     color = colors.primary,
                     fontSize = 11.sp,
                     modifier = Modifier
@@ -528,7 +528,7 @@ private fun EmuResultFooter(
             Spacer(Modifier.width(8.dp))
         }
         EmuActionButton(
-            label = if (running) "Running" else "Run again",
+            label = if (running) "Running" else "Run Again",
             colors = colors,
             running = running,
             enabled = !running,

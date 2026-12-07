@@ -229,7 +229,7 @@ internal fun HermesFunctions(
                     onClick = onMore,
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Text("Show more", fontSize = 12.sp, color = colors.primary)
+                    Text("Show More", fontSize = 12.sp, color = colors.primary)
                 }
             }
         }
@@ -414,7 +414,7 @@ internal fun CodeXrefCard(
                 TextButton(
                     onClick = { onQuery(kind, target, className, mode) },
                     enabled = target.isNotBlank() && !loading
-                ) { Text("Look up", fontSize = 13.sp) }
+                ) { Text("Look Up", fontSize = 13.sp) }
                 if (loading) {
                     Spacer(Modifier.width(10.dp))
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

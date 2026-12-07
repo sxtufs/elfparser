@@ -26,9 +26,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
@@ -287,7 +290,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     DialogFooter {
                         DialogSecondaryButton(label = "Cancel", onClick = { confirmPatchAllFor = null })
                         Spacer(Modifier.width(8.dp))
-                        DialogPrimaryButton(label = "Patch all", onClick = {
+                        DialogPrimaryButton(label = "Patch All", onClick = {
                             confirmPatchAllFor = null
                             val patchable = target.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
                             if (patchable.isEmpty()) {
@@ -641,14 +644,14 @@ private fun PluginFindingRow(
             }
             Spacer(Modifier.height(2.dp))
             val addrHex = "0x${finding.address.toString(16)}"
-            val addrLine = if (finding.matched_value.equals(addrHex, ignoreCase = true) || finding.matched_value.isBlank()) {
-                addrHex
-            } else {
-                "$addrHex • ${finding.matched_value}"
-            }
+            val matched = !(finding.matched_value.equals(addrHex, ignoreCase = true) || finding.matched_value.isBlank())
             Text(
-                text = addrLine,
-                color = colors.primary,
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = colors.address)) { append(addrHex) }
+                    if (matched) {
+                        withStyle(SpanStyle(color = colors.textSecondary)) { append(" • ${finding.matched_value}") }
+                    }
+                },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 maxLines = 2

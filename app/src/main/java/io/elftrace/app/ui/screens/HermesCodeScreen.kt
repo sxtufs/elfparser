@@ -518,7 +518,7 @@ internal fun HermesPatchEditor(
                         overflow = TextOverflow.Ellipsis
                     )
                     DialogPrimaryButton(
-                        label = "Apply patch",
+                        label = "Apply Patch",
                         loading = busy,
                         onClick = {
                             onApply(hasm) { reason ->
@@ -691,7 +691,7 @@ internal fun HermesInstructionEditor(
                     DialogSecondaryButton(label = "Close", onClick = onDismiss, enabled = !busy)
                     Spacer(Modifier.width(8.dp))
                     DialogPrimaryButton(
-                        label = "Apply patch",
+                        label = "Apply Patch",
                         enabled = !busy && line.isNotBlank(),
                         onClick = {
                             val patched = spliceHasmLine(disassembly.hasm, row.offset, line)
@@ -900,7 +900,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                             DialogSecondaryButton(label = "Close", onClick = onDismiss, enabled = !busy)
                             Spacer(Modifier.width(8.dp))
                             DialogPrimaryButton(
-                                label = "Patch string",
+                                label = "Patch String",
                                 loading = busy,
                                 enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
                                 onClick = {
@@ -1617,7 +1617,7 @@ internal fun HermesCodeActionRow(
             onClick = onEdit
         )
         HermesAction(
-            label = "Patch string",
+            label = "Patch String",
             icon = Icons.Default.TextFields,
             enabled = !busy,
             modifier = Modifier.weight(1f),
@@ -1646,7 +1646,7 @@ private fun HermesAction(
     val colors = LocalELFTraceColors.current
     val content = if (accent) colors.primary else colors.textSecondary
     // An enlarged system font spends the chip's width on the label instead of
-    // the icon, so "Patch string" stays whole on a shared row of three.
+    // the icon, so "Patch String" stays whole on a shared row of three.
     val showIcon = LocalDensity.current.fontScale <= CODE_FONT_SCALE_CAP
     Row(
         modifier = modifier

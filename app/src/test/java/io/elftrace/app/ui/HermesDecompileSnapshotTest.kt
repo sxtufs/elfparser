@@ -256,7 +256,7 @@ class HermesDecompileSnapshotTest {
 
     /**
      * The HASM editor was a bottom sheet, where the keyboard sat over Cancel and
-     * Apply patch. It is a full-screen dialog now: both actions stay in the top
+     * Apply Patch. It is a full-screen dialog now: both actions stay in the top
      * bar and the editor takes the rest of the screen.
      */
     @Test
@@ -278,7 +278,7 @@ class HermesDecompileSnapshotTest {
         }
         compose.onNodeWithText("global").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()
-        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("Apply Patch").assertIsDisplayed()
         compose.onNodeWithContentDescription("HASM source").assertIsDisplayed()
 
         val dir = File("build/reports/screenshots").apply { mkdirs() }
@@ -518,7 +518,7 @@ class HermesDecompileSnapshotTest {
             }
         }
         compose.onNodeWithText("Cancel").assertIsDisplayed()
-        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("Apply Patch").assertIsDisplayed()
         compose.onNodeWithText("HASM is assembled and re-parsed before it is kept.")
             .assertDoesNotExist()
     }
@@ -544,7 +544,7 @@ class HermesDecompileSnapshotTest {
             }
         }
         compose.onNodeWithText("unexpected token at line 2").assertDoesNotExist()
-        compose.onNodeWithText("Apply patch").performClick()
+        compose.onNodeWithText("Apply Patch").performClick()
         compose.onNodeWithText("unexpected token at line 2").assertIsDisplayed()
     }
 
@@ -571,7 +571,7 @@ class HermesDecompileSnapshotTest {
             }
         }
         compose.onNodeWithText("HASM TOO LARGE").assertIsDisplayed()
-        compose.onNodeWithText("Apply patch").assertIsNotEnabled()
+        compose.onNodeWithText("Apply Patch").assertIsNotEnabled()
         assertNull("no editor is mounted for a document this size", findView(dialogDecorView(), EditText::class.java))
     }
 
@@ -649,7 +649,7 @@ class HermesDecompileSnapshotTest {
                 )
             }
         }
-        compose.onNodeWithText("Apply patch").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Apply Patch").assertIsDisplayed().assertIsEnabled()
 
         val editor = requireNotNull(findView(dialogDecorView(), EditText::class.java)) { "HASM editor" }
         assertEquals(hasm.length, editor.text.length)
@@ -692,7 +692,7 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("0x00000005 · renderList").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Instruction line").performTextReplacement("00000005 LoadConstUInt8 r1, 9")
-        compose.onNodeWithText("Apply patch").performClick()
+        compose.onNodeWithText("Apply Patch").performClick()
 
         assertEquals(
             "00000000 LoadConstUInt8 r0, 1\n" +
@@ -750,7 +750,7 @@ class HermesDecompileSnapshotTest {
                 )
             }
         }
-        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("Apply Patch").assertIsDisplayed()
 
         val window = requireNotNull(requireNotNull(ShadowDialog.getLatestDialog()).window)
         val content = requireNotNull(findView(window.decorView, AbstractComposeView::class.java))
@@ -780,7 +780,7 @@ class HermesDecompileSnapshotTest {
                 )
             }
         }
-        compose.onNodeWithText("Apply patch").assertIsDisplayed()
+        compose.onNodeWithText("Apply Patch").assertIsDisplayed()
 
         val window = requireNotNull(requireNotNull(ShadowDialog.getLatestDialog()).window)
         assertTrue(WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars)
