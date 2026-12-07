@@ -1064,9 +1064,18 @@ internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
     listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")
 
 /** One item in the instruction sheet's action grid. */
-/** A 3-column (or 2-column) grid of equal-width action tiles in the sheet. */
+/** One item in the instruction dialog's action grid. */
+internal class SheetAction(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color? = null,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit
+)
+
+/** A 3-column (or 2-column) grid of equal-width action tiles in the dialog. */
 @Composable
-private fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
+internal fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.chunked(columns).forEach { rowActions ->
             Row(
@@ -1088,14 +1097,6 @@ private fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
         }
     }
 }
-
-private class SheetAction(
-    val label: String,
-    val icon: ImageVector,
-    val tint: Color? = null,
-    val enabled: Boolean = true,
-    val onClick: () -> Unit
-)
 
 /**
  * The four patch presets as four separate 9 dp semi-boxes with a 6 dp gutter,

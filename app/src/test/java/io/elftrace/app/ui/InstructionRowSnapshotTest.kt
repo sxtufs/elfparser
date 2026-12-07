@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +44,14 @@ import io.elftrace.app.ui.screens.InstructionPatchBar
 import io.elftrace.app.ui.screens.InstructionRow
 import io.elftrace.app.ui.screens.isReturnInstruction
 import io.elftrace.app.ui.screens.patchPresetsFor
+import io.elftrace.app.ui.screens.SheetAction
+import io.elftrace.app.ui.screens.SheetActionGrid
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
 import io.elftrace.app.ui.theme.SheetActionTile
 import java.io.File
+import kotlin.math.abs
 import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -475,6 +480,42 @@ class InstructionRowSnapshotTest {
         )
         compose.onNodeWithText("Emulate Function").assertIsDisplayed()
         snapshot("emulation-form-pinned-chrome")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun action_grid_packs_six_tiles_into_two_rows() {
+        val actions = listOf("Jump", "Find XREFs", "Assemble", "Rename", "Propagate", "Frida")
+            .map { SheetAction(it, Icons.Default.PlayArrow) {} }
+        compose.setContent {
+            ELFTraceTheme(darkTheme = true) {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.width(284.dp)) {
+                        SheetActionGrid(actions, columns = 3)
+                    }
+                }
+            }
+        }
+        actions.forEach { compose.onNodeWithText(it.label).assertIsDisplayed() }
+
+        val jump = compose.onNodeWithText("Jump").getUnclippedBoundsInRoot()
+        val xrefs = compose.onNodeWithText("Find XREFs").getUnclippedBoundsInRoot()
+        val assemble = compose.onNodeWithText("Assemble").getUnclippedBoundsInRoot()
+        val rename = compose.onNodeWithText("Rename").getUnclippedBoundsInRoot()
+        val propagate = compose.onNodeWithText("Propagate").getUnclippedBoundsInRoot()
+        val frida = compose.onNodeWithText("Frida").getUnclippedBoundsInRoot()
+
+        listOf(jump, xrefs, assemble).forEach {
+            assertTrue("row 1 tops must align, top=${it.top}", abs(it.top.value - jump.top.value) <= 0.5f)
+        }
+        listOf(rename, propagate, frida).forEach {
+            assertTrue("row 2 tops must align, top=${it.top.value}", abs(it.top.value - rename.top.value) <= 0.5f)
+        }
+        assertTrue("row 2 starts below row 1, ${rename.top} vs ${jump.bottom}", rename.top >= jump.bottom)
+        listOf(jump, xrefs, assemble, rename, propagate, frida).forEach {
+            assertTrue("tile label stays inside 284 dp, right=${it.right}", it.right <= 284.5.dp)
+        }
+        snapshot("instruction-actions-grid")
     }
 
     private fun snapshot(name: String) {
