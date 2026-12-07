@@ -553,6 +553,68 @@ pub fn report_json(
     Ok(value)
 }
 
+/// The app's Native Links sheet: the counts, the ABIs and one flat row per
+/// implementation, keyed by the names the Kotlin model reads. An unresolved
+/// method still gets a row (`kind` = `unresolved`) so the sheet can say it is
+/// declared but missing rather than silently dropping it.
+pub fn apk_native_links(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let report = links(bytes)?;
+    Ok(serde_json::json!({
+        "dex_files": report.dex_files,
+        "declared": report.declared,
+        "resolved": report.resolved,
+        "unresolved": report.unresolved,
+        "abis": report.abis,
+        "links": native_link_rows(&report),
+        "errors": report.errors,
+    }))
+}
+
+/// Flattens a [`Links`] report into rows. One row per
+/// `(method, abi, library, address)`: a `RegisterNatives` candidate at the same
+/// address as a proven export is dropped, since `found` is the stronger claim.
+pub fn native_link_rows(report: &Links) -> Vec<serde_json::Value> {
+    let mut rows = Vec::new();
+    for method in &report.methods {
+        let class_name = class_binary_name(&method.class);
+        let mut seen: Vec<(String, String, u64)> = Vec::new();
+        for implementation in method.found.iter().chain(method.registered.iter()) {
+            let key = (
+                implementation.abi.clone(),
+                implementation.library.clone(),
+                implementation.address,
+            );
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            rows.push(serde_json::json!({
+                "class_name": class_name,
+                "method_name": method.name,
+                "signature": method.signature,
+                "abi": implementation.abi,
+                "library": implementation.library,
+                "address": implementation.address,
+                "kind": implementation.via,
+                "symbol": implementation.symbol,
+            }));
+        }
+        if seen.is_empty() {
+            rows.push(serde_json::json!({
+                "class_name": class_name,
+                "method_name": method.name,
+                "signature": method.signature,
+                "abi": "",
+                "library": "",
+                "address": 0,
+                "kind": "unresolved",
+                "symbol": "",
+            }));
+        }
+    }
+    rows
+}
+
 type Libraries = BTreeMap<String, Vec<(String, LibJni)>>;
 
 /// Where one declared method is implemented, per ABI, the ABIs it is not, and

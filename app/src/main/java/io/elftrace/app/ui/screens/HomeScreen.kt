@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,10 +52,13 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.models.NativeLinkRow
+import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.components.McpServerIcon
 import io.elftrace.app.ui.components.ThemeToggleIcon
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +88,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val openError by viewModel.openError.collectAsState()
     val hermesSummary by viewModel.hermesSummary.collectAsState()
     val hermesError by viewModel.hermesError.collectAsState()
+    val apkSource by viewModel.apkSource.collectAsState()
+    val nativeLinks by viewModel.nativeLinks.collectAsState()
+    val nativeLinksLoading by viewModel.nativeLinksLoading.collectAsState()
+    val nativeLinksError by viewModel.nativeLinksError.collectAsState()
+    val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
+    val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
 
     LaunchedEffect(openError) {
         openError?.let {
@@ -99,6 +109,15 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     }
     var searchQuery by remember { mutableStateOf("") }
     var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showNativeLinks by remember { mutableStateOf(false) }
+
+    // The links sheet closes itself once a row has landed in Disasm.
+    LaunchedEffect(nativeLinkJump) {
+        if (nativeLinkJump > 0) showNativeLinks = false
+    }
+    LaunchedEffect(showNativeLinks) {
+        if (showNativeLinks) viewModel.loadNativeLinks()
+    }
 
     var apkSoList by remember { mutableStateOf<List<ApkSoEntry>>(emptyList()) }
     var showApkPicker by remember { mutableStateOf(false) }
@@ -181,6 +200,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                         withContext(Dispatchers.Main) {
                             isScanningApk = false
+                            viewModel.setApkSource(null)
                             viewModel.loadHermes(tempFile.absolutePath, fileName)
                         }
                     } catch (e: Exception) {
@@ -198,6 +218,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                         withContext(Dispatchers.Main) {
                             isScanningApk = false
+                            // A standalone library is no longer the APK's code.
+                            viewModel.setApkSource(null)
                             viewModel.loadElf(tempFile.absolutePath, fileName)
                         }
                     } catch (e: Exception) {
@@ -247,6 +269,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                     withContext(Dispatchers.Main) {
                         isScanningApk = false
+                        // Keep the package for Native Links even when it ships
+                        // no libraries: the DEX side is still worth reading.
+                        viewModel.setApkSource(ApkSource(label = fileName, uri = selectedUri.toString()))
                         if (soList.isNotEmpty()) {
                             apkSoList = soList.sortedByDescending { it.size }
                             selectedApkUri = selectedUri
@@ -603,7 +628,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 Spacer(Modifier.width(6.dp))
                 OverflowMenu(
                     contentDescription = "Binary actions",
-                    actions = listOf(
+                    actions = listOfNotNull(
                         OverflowAction("Il2Cpp JSON") {
                             il2cppPicker.launch(arrayOf("application/json", "*/*"))
                         },
@@ -620,6 +645,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
+                        },
+                        // Only meaningful while a package is the source, so an
+                        // APK's Java natives cannot be offered over a bare .so.
+                        apkSource?.let {
+                            OverflowAction("Native Links") { showNativeLinks = true }
                         }
                     )
                 )
@@ -1029,6 +1059,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                         DialogFooter {
+                            if (apkSource != null) {
+                                DialogTextButton(
+                                    label = "Native Links",
+                                    tint = colors.primary,
+                                    onClick = { showNativeLinks = true }
+                                )
+                            }
                             DialogTextButton(label = "Cancel", onClick = { showApkPicker = false })
                         }
                     }
@@ -1095,6 +1132,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 } catch (_: Exception) {}
                                                 withContext(Dispatchers.Main) {
                                                     isScanningApk = false
+                                                    viewModel.setApkSource(ApkSource(label = app.label, paths = app.apkPaths))
                                                     if (soList.isNotEmpty()) {
                                                         apkSoList = soList.sortedByDescending { it.size }
                                                         selectedApkUri = null
@@ -1120,6 +1158,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
+        }
+
+        // Native Links: the package's DEX `native` methods and the .so code
+        // behind them. Rows jump straight to their address in Disasm.
+        if (showNativeLinks && apkSource != null) {
+            NativeLinksDialog(
+                label = apkSource!!.label,
+                report = nativeLinks,
+                loading = nativeLinksLoading,
+                error = nativeLinksError,
+                opening = nativeLinkOpening,
+                onRetry = { viewModel.loadNativeLinks() },
+                onOpen = { viewModel.openNativeLink(it) },
+                onDismiss = { showNativeLinks = false }
+            )
         }
 
         // Dependencies, segments and sections, opened from the file card's single row.
@@ -1684,4 +1737,269 @@ private fun archLabel(machine: Int): String = when (machine) {
     3 -> "x86"
     243 -> "RISC-V 64"
     else -> "Machine $machine"
+}
+
+/**
+ * The Native Links sheet: a Java `native` declaration per line, the library
+ * and tag that implement it, and the address on the right. Rows stay flat on
+ * the page background like Calls / Cross-References; the warm-sand library is
+ * an annotation, not payload, and a tap opens that `.so` in Disasm.
+ */
+@Composable
+internal fun NativeLinksDialog(
+    label: String,
+    report: NativeLinksReport?,
+    loading: Boolean,
+    error: String?,
+    opening: String?,
+    onRetry: () -> Unit,
+    onOpen: (NativeLinkRow) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        NativeLinksSheet(label, report, loading, error, opening, onRetry, onOpen, onDismiss)
+    }
+}
+
+/** The sheet body, split from its window so it can be rendered on the JVM. */
+@Composable
+internal fun NativeLinksSheet(
+    label: String,
+    report: NativeLinksReport?,
+    loading: Boolean,
+    error: String?,
+    opening: String?,
+    onRetry: () -> Unit,
+    onOpen: (NativeLinkRow) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    var query by remember { mutableStateOf("") }
+    val rows = remember(report, query) {
+        val needle = query.trim()
+        report?.links.orEmpty().filter { row ->
+            needle.isEmpty() ||
+                row.className.contains(needle, ignoreCase = true) ||
+                row.methodName.contains(needle, ignoreCase = true) ||
+                row.signature.contains(needle, ignoreCase = true) ||
+                row.library.contains(needle, ignoreCase = true)
+        }
+    }
+    Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = dialogMaxHeight())
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = "Native Links",
+                    color = colors.primary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = report?.let {
+                        buildString {
+                            append(label)
+                            append("   ")
+                            append(it.declared)
+                            append(" native   ")
+                            append(it.resolved)
+                            append(" linked")
+                            if (it.unresolved > 0) append("   ${it.unresolved} missing")
+                        }
+                    } ?: label,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                NativeLinksFilter(query = query, onQueryChange = { query = it })
+                Spacer(Modifier.height(8.dp))
+                when {
+                    loading -> Text(
+                        text = "Reading DEX and libraries…",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                    error != null -> {
+                        Text(
+                            text = error,
+                            color = colors.fault,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                        DialogTextButton("Retry", tint = colors.primary, onClick = onRetry)
+                    }
+                    report == null -> Unit
+                    rows.isEmpty() -> Text(
+                        text = if (query.isBlank()) {
+                            "No Java native methods declared in this package."
+                        } else {
+                            "No match for \"${query.trim()}\"."
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(rows, key = { it.key }) { row ->
+                            NativeLinkRowView(
+                                row = row,
+                                opening = opening,
+                                onClick = { onOpen(row) }
+                            )
+                        }
+                    }
+                }
+                DialogFooter {
+                    DialogCloseButton(onClick = onDismiss)
+                }
+            }
+        }
+}
+
+@Composable
+private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    val busy = opening == row.key
+    FlatRow(
+        onClick = if (row.implemented && opening == null) onClick else null,
+        onClickLabel = if (row.implemented) "Open ${row.methodName} in Disasm" else null
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = row.methodName,
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = row.className,
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (row.implemented) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = row.library,
+                        color = colors.annotation,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = row.abi,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (row.kind == "register_natives") "RegisterNatives" else row.kind,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Text(
+                    text = "no implementation in this package",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = when {
+                busy -> "opening"
+                row.implemented -> "0x%08X".format(row.address)
+                else -> "missing"
+            },
+            color = if (row.implemented && !busy) colors.address else colors.textSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun NativeLinksFilter(query: String, onQueryChange: (String) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = colors.textPrimary,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        1.dp,
+                        if (focused) colors.primary else colors.border,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Filter class, method or library",
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
+                    }
+                    inner()
+                }
+            }
+        }
+    )
 }

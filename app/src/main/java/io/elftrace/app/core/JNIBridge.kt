@@ -69,6 +69,23 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun setBackendDirs(sleighHome: String?, cacheDir: String?) =
             setBackendDirs0(sleighHome, cacheDir)
 
+        // Native Links: the APK's DEX `native` declarations against its `.so`
+        // exports and `RegisterNatives` tables, as flat rows.
+        @JvmStatic private external fun apkNativeLinks0(path: String): String
+
+        fun apkNativeLinks(path: String): NativeLinksReport? {
+            val json = try {
+                apkNativeLinks0(path)
+            } catch (_: Throwable) {
+                return null
+            }
+            return try {
+                Gson().fromJson(json, NativeLinksReport::class.java)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String

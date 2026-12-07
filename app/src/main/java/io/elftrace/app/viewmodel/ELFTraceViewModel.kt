@@ -2,6 +2,7 @@ package io.elftrace.app.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.BinaryExport
@@ -12,6 +13,8 @@ import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,20 @@ sealed class Screen {
     object Code : Screen()
     object Analysis : Screen()
     object Plugins : Screen()
+}
+
+/**
+ * An opened package, remembered so Native Links can read its DEX and libraries
+ * without going through the picker again. Installed apps and split packages
+ * arrive as real paths; a SAF pick arrives as a URI and is copied to the cache
+ * once, because the native side opens packages by filesystem path.
+ */
+data class ApkSource(
+    val label: String,
+    val paths: List<String> = emptyList(),
+    val uri: String? = null
+) {
+    val key: String get() = paths.joinToString("|") + "|" + (uri ?: "")
 }
 
 class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
@@ -302,88 +319,254 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadElf(path: String, fileName: String = "", knownKey: String? = null) {
+        viewModelScope.launch(nativeDispatcher) { openElf(path, fileName, knownKey) }
+    }
+
+    /**
+     * The work behind [loadElf], suspended on the native thread so callers that
+     * need the bridge afterwards (a Native Links row) can run in sequence.
+     * Returns false when the file is not a readable ELF; the reason is already
+     * in [openError] for the UI.
+     */
+    private suspend fun openElf(path: String, fileName: String, knownKey: String?): Boolean {
+        // One document at a time: an ELF replaces an open bundle.
+        val hb = hermesBridge
+        hermesBridge = null
+        try { hb?.close() } catch (_: Throwable) {}
+        _hermesSummary.value = null
+        _hermesFunctions.value = emptyList()
+        _hermesFunctionTotal.value = 0
+        _hermesSelected.value = null
+        _hermesDisasm.value = null
+        _hermesJs.value = null
+        _hermesHex.value = null
+        clearHermesStringXrefs()
+        clearHermesCalls()
+
+        currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
+        val newBridge = JNIBridge.open(path) ?: run {
+            openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
+            return false
+        }
+        // We are already on the single native thread, so no lock is needed.
+        // Close the previous bridge before swapping it out.
+        val old = _bridge.value
+        _bridge.value = newBridge
+        try { old?.close() } catch (_: Throwable) {}
+        // Let the MCP server answer "what is open?" and accept calls without a path.
+        try {
+            JNIBridge.setCurrentFile(path, currentFileName.value)
+        } catch (_: Throwable) {
+        }
+        val b = newBridge
+
+        _navStack.value = emptyList()
+        _canGoBack.value = false
+
+        // Drop reports from the previous binary so the Plugins tab starts
+        // clean instead of showing stale findings until the next run.
+        _plugins.value = _plugins.value.map { it.copy(lastReport = null) }
+
+        // Key the workspace by content, not by path: the picker copies every
+        // file to the same cache path, so a path key would mix binaries.
+        sessionKey = knownKey ?: try {
+            WorkspaceStore.fileKey(File(path))
+        } catch (_: Exception) {
+            ""
+        }
+
+        // Restore this binary's workspace. Renames first, then the patch
+        // journal: replaying through the normal native path keeps undo and
+        // the views consistent with what the user left behind.
+        if (sessionKey.isNotEmpty()) {
+            for (r in store.renames(sessionKey)) b.renameFunction(r.address, r.name)
+            for (j in store.journal(sessionKey)) {
+                if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
+            }
+            _undoDepth.value = b.undoLen()
+        }
+
+        val info = b.getInfo()
+        _elfInfo.value = info
+        _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
+
+        val previous = if (sessionKey.isNotEmpty()) {
+            store.recentSessions(20).firstOrNull { it.fileKey == sessionKey }
+        } else {
+            null
+        }
+        if (sessionKey.isNotEmpty()) store.touchSession(sessionKey, path, currentFileName.value)
+        _recentSessions.value = store.recentSessions()
+
+        // Pick the first symbol that is actually executable code. The symbol
+        // table often starts with undefined imports (address 0, e.g. strchr).
+        val firstSym = info.syms.firstOrNull { it.value != 0L }
+        val restored = previous?.takeIf { it.lastAddress != 0L }
+        val firstAddr = restored?.lastAddress ?: firstSym?.value ?: info.entry
+        val firstName = restored?.lastName?.takeIf { it.isNotEmpty() }
+            ?: firstSym?.displayName ?: "entry"
+        selectFunction(firstAddr, firstName, pushHistory = false)
+        _stringsList.value = b.getStrings()
+        _registerNatives.value = b.registerNatives()
+        return true
+    }
+
+    // ---- Native Links: an APK's Java `native` methods and their .so code ----
+
+    private val _apkSource = MutableStateFlow<ApkSource?>(null)
+    val apkSource: StateFlow<ApkSource?> = _apkSource.asStateFlow()
+
+    private val _nativeLinks = MutableStateFlow<NativeLinksReport?>(null)
+    val nativeLinks: StateFlow<NativeLinksReport?> = _nativeLinks.asStateFlow()
+
+    private val _nativeLinksLoading = MutableStateFlow(false)
+    val nativeLinksLoading: StateFlow<Boolean> = _nativeLinksLoading.asStateFlow()
+
+    private val _nativeLinksError = MutableStateFlow<String?>(null)
+    val nativeLinksError: StateFlow<String?> = _nativeLinksError.asStateFlow()
+
+    /** Row key while its library is being extracted and opened. */
+    private val _nativeLinkOpening = MutableStateFlow<String?>(null)
+    val nativeLinkOpening: StateFlow<String?> = _nativeLinkOpening.asStateFlow()
+
+    /** Bumped once a row lands in Disasm; the sheet closes on the change. */
+    private val _nativeLinkJump = MutableStateFlow(0)
+    val nativeLinkJump: StateFlow<Int> = _nativeLinkJump.asStateFlow()
+
+    fun setApkSource(source: ApkSource?) {
+        if (source?.key == _apkSource.value?.key) return
+        _apkSource.value = source
+        _nativeLinks.value = null
+        _nativeLinksError.value = null
+    }
+
+    /** Links the package's DEX `native` declarations to its `.so` code. */
+    fun loadNativeLinks() {
+        val source = _apkSource.value ?: return
         viewModelScope.launch(nativeDispatcher) {
-            // One document at a time: an ELF replaces an open bundle.
-            val hb = hermesBridge
-            hermesBridge = null
-            try { hb?.close() } catch (_: Throwable) {}
-            _hermesSummary.value = null
-            _hermesFunctions.value = emptyList()
-            _hermesFunctionTotal.value = 0
-            _hermesSelected.value = null
-            _hermesDisasm.value = null
-            _hermesJs.value = null
-            _hermesHex.value = null
-            clearHermesStringXrefs()
-            clearHermesCalls()
-
-            currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
-            val newBridge = JNIBridge.open(path) ?: run {
-                openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
-                return@launch
-            }
-            // We are already on the single native thread, so no lock is needed.
-            // Close the previous bridge before swapping it out.
-            val old = _bridge.value
-            _bridge.value = newBridge
-            try { old?.close() } catch (_: Throwable) {}
-            // Let the MCP server answer "what is open?" and accept calls without a path.
+            _nativeLinksLoading.value = true
+            _nativeLinksError.value = null
             try {
-                JNIBridge.setCurrentFile(path, currentFileName.value)
-            } catch (_: Throwable) {
-            }
-            val b = newBridge
-
-            _navStack.value = emptyList()
-            _canGoBack.value = false
-
-            // Drop reports from the previous binary so the Plugins tab starts
-            // clean instead of showing stale findings until the next run.
-            _plugins.value = _plugins.value.map { it.copy(lastReport = null) }
-
-            // Key the workspace by content, not by path: the picker copies every
-            // file to the same cache path, so a path key would mix binaries.
-            sessionKey = knownKey ?: try {
-                WorkspaceStore.fileKey(File(path))
-            } catch (_: Exception) {
-                ""
-            }
-
-            // Restore this binary's workspace. Renames first, then the patch
-            // journal: replaying through the normal native path keeps undo and
-            // the views consistent with what the user left behind.
-            if (sessionKey.isNotEmpty()) {
-                for (r in store.renames(sessionKey)) b.renameFunction(r.address, r.name)
-                for (j in store.journal(sessionKey)) {
-                    if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
+                val paths = materializeApk(source)
+                if (paths.isEmpty()) {
+                    _nativeLinksError.value = "Could not read ${source.label}"
+                    return@launch
                 }
-                _undoDepth.value = b.undoLen()
+                val reports = paths.mapNotNull { JNIBridge.apkNativeLinks(it) }
+                if (reports.isEmpty()) {
+                    _nativeLinksError.value = "Could not read native links from ${source.label}"
+                    return@launch
+                }
+                _nativeLinks.value = mergeNativeLinks(reports)
+            } catch (e: Exception) {
+                _nativeLinksError.value = "Could not read ${source.label}: ${e.message}"
+            } finally {
+                _nativeLinksLoading.value = false
             }
-
-            val info = b.getInfo()
-            _elfInfo.value = info
-            _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
-
-            val previous = if (sessionKey.isNotEmpty()) {
-                store.recentSessions(20).firstOrNull { it.fileKey == sessionKey }
-            } else {
-                null
-            }
-            if (sessionKey.isNotEmpty()) store.touchSession(sessionKey, path, currentFileName.value)
-            _recentSessions.value = store.recentSessions()
-
-            // Pick the first symbol that is actually executable code. The symbol
-            // table often starts with undefined imports (address 0, e.g. strchr).
-            val firstSym = info.syms.firstOrNull { it.value != 0L }
-            val restored = previous?.takeIf { it.lastAddress != 0L }
-            val firstAddr = restored?.lastAddress ?: firstSym?.value ?: info.entry
-            val firstName = restored?.lastName?.takeIf { it.isNotEmpty() }
-                ?: firstSym?.displayName ?: "entry"
-            selectFunction(firstAddr, firstName, pushHistory = false)
-            _stringsList.value = b.getStrings()
-            _registerNatives.value = b.registerNatives()
         }
     }
+
+    /**
+     * Extracts one row's library from the package and lands on its address in
+     * Disasm, reusing the bridge when that `.so` is already the open file.
+     */
+    fun openNativeLink(row: NativeLinkRow) {
+        val source = _apkSource.value ?: return
+        if (!row.implemented) return
+        viewModelScope.launch(nativeDispatcher) {
+            _nativeLinkOpening.value = row.key
+            try {
+                val apkPath = materializeApk(source).firstOrNull()
+                if (apkPath == null) {
+                    openError.value = "The package is no longer readable"
+                    return@launch
+                }
+                val target = File(appContext.cacheDir, "link_${safeFilePart(row.library)}_${safeFilePart(row.abi)}.so")
+                if (!extractLibrary(apkPath, row.abi, row.library, target)) {
+                    openError.value = "lib/${row.abi}/${row.library} is not in the package"
+                    return@launch
+                }
+                val alreadyOpen = _bridge.value?.path == target.absolutePath
+                if (alreadyOpen || openElf(target.absolutePath, row.library, null)) {
+                    selectFunction(row.address, row.symbol.ifEmpty { row.methodName })
+                    codeSubTab.value = 0
+                    navigateTo(Screen.Code)
+                    _nativeLinkJump.value += 1
+                }
+            } catch (e: Exception) {
+                openError.value = "Could not open ${row.library}: ${e.message}"
+            } finally {
+                _nativeLinkOpening.value = null
+            }
+        }
+    }
+
+    /** A real path for the package: installed paths as-is, a SAF URI copied once. */
+    private fun materializeApk(source: ApkSource): List<String> {
+        if (source.paths.isNotEmpty()) return source.paths
+        val uri = source.uri ?: return emptyList()
+        val out = File(appContext.cacheDir, "apk_${uri.hashCode().toUInt().toString(16)}.apk")
+        if (!out.exists() || out.length() == 0L) {
+            val input = appContext.contentResolver.openInputStream(Uri.parse(uri))
+                ?: throw java.io.IOException("the package can no longer be opened")
+            // Copy beside the target and rename, so a failed read never leaves
+            // a truncated package for the next tap to analyse.
+            val part = File(out.absolutePath + ".part")
+            try {
+                input.use { bytes -> FileOutputStream(part).use { bytes.copyTo(it) } }
+                if (!part.renameTo(out)) throw java.io.IOException("cannot cache the package")
+            } finally {
+                part.delete()
+            }
+        }
+        val paths = listOf(out.absolutePath)
+        _apkSource.value = source.copy(paths = paths)
+        return paths
+    }
+
+    /** Merges split-APK reports; counts derive from the rows, not the sums. */
+    private fun mergeNativeLinks(reports: List<NativeLinksReport>): NativeLinksReport {
+        val rows = reports.flatMap { it.links }
+            .distinctBy { "${it.className}\u0000${it.methodName}\u0000${it.signature}\u0000${it.library}\u0000${it.address}\u0000${it.kind}" }
+            .sortedWith(compareBy({ !it.implemented }, { it.className }, { it.methodName }))
+        val methods = rows.map { "${it.className}#${it.methodName}${it.signature}" }
+        val resolved = rows.filter { it.implemented }
+            .map { "${it.className}#${it.methodName}${it.signature}" }
+            .distinct()
+            .size
+        return NativeLinksReport(
+            dexFiles = reports.sumOf { it.dexFiles },
+            declared = methods.distinct().size,
+            resolved = resolved,
+            unresolved = methods.distinct().size - resolved,
+            abis = reports.flatMap { it.abis }.distinct().sorted(),
+            links = rows,
+            errors = reports.flatMap { it.errors }.distinct()
+        )
+    }
+
+    private fun extractLibrary(apkPath: String, abi: String, library: String, out: File): Boolean =
+        try {
+            ZipFile(apkPath).use { zip ->
+                val entry = zip.getEntry("lib/$abi/$library")
+                    ?: zip.entries().asSequence().firstOrNull { it.name.endsWith("/$abi/$library") }
+                    ?: return false
+                val part = File(out.absolutePath + ".part")
+                try {
+                    zip.getInputStream(entry).use { bytes ->
+                        FileOutputStream(part).use { bytes.copyTo(it) }
+                    }
+                    if (!part.renameTo(out)) return false
+                } finally {
+                    part.delete()
+                }
+            }
+            out.length() > 0L
+        } catch (_: Exception) {
+            false
+        }
+
+    private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     // ---- Hermes bytecode (.hbc / index.android.bundle) ----
     //
