@@ -4,6 +4,9 @@ import android.content.Context
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Settings and helpers for the in-app MCP server.
@@ -103,6 +106,27 @@ object McpServer {
         JNIBridge.mcpStatus().contains("\"running\":true")
     } catch (_: Throwable) {
         false
+    }
+
+    /**
+     * The listener state as a flow, so every open switch follows the service
+     * instead of polling. The service publishes on start and when it is
+     * destroyed; its stop call publishes before the teardown runs, because a
+     * switch that waits for `onDestroy` can stay on a server already gone.
+     */
+    private val _runningState = MutableStateFlow(false)
+    val runningState: StateFlow<Boolean> = _runningState.asStateFlow()
+
+    /** Publishes [running] to every collector of [runningState]. */
+    internal fun publishRunning(running: Boolean) {
+        _runningState.value = running
+    }
+
+    /** Reads the native listener and publishes what it reports. */
+    fun syncRunning(): Boolean {
+        val up = isRunning()
+        _runningState.value = up
+        return up
     }
 }
 

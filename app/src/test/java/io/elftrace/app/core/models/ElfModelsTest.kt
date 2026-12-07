@@ -1,13 +1,23 @@
 package io.elftrace.app.core.models
 
 import com.google.gson.Gson
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.interfaceRank
 import io.elftrace.app.core.isCellularInterface
+import io.elftrace.app.ui.components.McpServerDialog
+import io.elftrace.app.ui.theme.ELFTraceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 class ElfModelsTest {
 
@@ -221,6 +231,35 @@ class McpServerAddressTest {
         assertTrue(isCellularInterface("rmnet_data0"))
         assertTrue(isCellularInterface("ccmni1"))
         assertFalse(isCellularInterface("wlan1"))
+    }
+}
+
+/**
+ * Turning the server off has to move the dialog's switch. It used to keep the
+ * value it was opened with, so after the service and its notification were
+ * already gone it still said "Server running".
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w390dp-h844dp-xhdpi")
+class McpServerDialogSwitchTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun `stopping the server flips the dialog to off`() {
+        compose.setContent {
+            ELFTraceTheme { McpServerDialog(onDismiss = {}) }
+        }
+        // Let the opening sync publish the (absent) native listener first.
+        compose.waitForIdle()
+
+        McpServer.publishRunning(true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Server running").assertIsDisplayed()
+
+        McpServer.publishRunning(false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Server off").assertIsDisplayed()
     }
 }
 

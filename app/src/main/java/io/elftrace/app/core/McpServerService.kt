@@ -56,6 +56,9 @@ class McpServerService : Service() {
                 // listener is down too, so a toggle back on starts cleanly.
                 JNIBridge.stopMcp()
             }
+            // Publish before the teardown lands: the switch must flip the
+            // moment the user turns it off, not a frame after onDestroy.
+            McpServer.publishRunning(false)
         }
     }
 
@@ -64,6 +67,7 @@ class McpServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             JNIBridge.stopMcp()
+            McpServer.publishRunning(false)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -103,6 +107,7 @@ class McpServerService : Service() {
             }
             "Failed to start: $error"
         }
+        McpServer.publishRunning(url.isNotEmpty())
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(text, url.ifEmpty { null }))
         return START_STICKY
@@ -110,6 +115,7 @@ class McpServerService : Service() {
 
     override fun onDestroy() {
         JNIBridge.stopMcp()
+        McpServer.publishRunning(false)
         super.onDestroy()
     }
 

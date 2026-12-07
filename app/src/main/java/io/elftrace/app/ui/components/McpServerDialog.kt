@@ -58,7 +58,7 @@ fun McpServerDialog(
     val colors = LocalELFTraceColors.current
     val scope = rememberCoroutineScope()
 
-    var running by remember { mutableStateOf(McpServer.isRunning()) }
+    val running by McpServer.runningState.collectAsState()
     var url by remember { mutableStateOf(McpServer.clientUrl(context)) }
     var token by remember { mutableStateOf(McpServer.token(context)) }
 
@@ -87,12 +87,18 @@ fun McpServerDialog(
         return McpServer.isRunning() == up
     }
 
+    LaunchedEffect(Unit) { McpServer.syncRunning() }
+
     fun enableServer() {
+        // Respond at once; the service corrects this as soon as it binds (and
+        // puts it back to false if the bind failed).
+        McpServer.publishRunning(true)
         McpServerService.start(context, McpServer.port(context))
         scope.launch {
-            running = awaitRunning(true)
+            val up = awaitRunning(true)
+            McpServer.publishRunning(up)
             refresh()
-            if (!running) Toast.makeText(context, "MCP server failed to start", Toast.LENGTH_SHORT).show()
+            if (!up) Toast.makeText(context, "MCP server failed to start", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -114,7 +120,7 @@ fun McpServerDialog(
             // old 400 ms sleep between the two is no longer needed.
             McpServerService.start(context, McpServer.port(context))
             scope.launch {
-                running = awaitRunning(true)
+                McpServer.publishRunning(awaitRunning(true))
                 refresh()
             }
         }
@@ -132,9 +138,12 @@ fun McpServerDialog(
 
     fun toggle(on: Boolean) {
         if (!on) {
+            // stop() publishes false before the teardown, so the switch flips
+            // immediately; if the listener somehow outlived the service, put
+            // the truth back once the stop has had its moment.
             McpServerService.stop(context)
             scope.launch {
-                running = awaitRunning(false)
+                if (!awaitRunning(false)) McpServer.publishRunning(true)
             }
             return
         }
