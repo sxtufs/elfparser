@@ -98,7 +98,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "0x${"%08X".format(startAddress)}",
-                    color = colors.primary,
+                    color = colors.address,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
@@ -191,7 +191,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             metrics = metrics,
                             background = if (isSelected) {
                                 colors.primary.copy(alpha = 0.14f)
-                            } else if (index % 2 == 1) {
+                            } else if (index % 2 == 1 && !colors.isDark) {
                                 colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
                             } else {
                                 Color.Transparent
@@ -206,7 +206,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     color = colors.address,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = HEX_TABLE_FONT_SIZE,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Normal,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -639,13 +639,16 @@ internal fun rememberHexTableMetrics(fontSize: TextUnit): HexTableMetrics {
             ).size.width.toDp()
         }
         HexTableMetrics(
-            offsetWidth = width("00000000", FontWeight.SemiBold),
+            offsetWidth = width("00000000", FontWeight.Normal),
             asciiWidth = width("01234567", FontWeight.Normal)
         )
     }
 }
 
-/** Row tint of the odd lines, just enough to follow a long row across. */
+/**
+ * Row tint of the odd lines in day mode, just enough to follow a long row across.
+ * Dark mode stays flat: the tint reads as dirt against a near-black surface.
+ */
 internal const val HEX_ZEBRA_ALPHA = 0.04f
 
 /** Horizontal breathing room inside each column, the same on the ruler and the rows. */
@@ -898,6 +901,7 @@ internal fun HexTable(
     flingBehavior: FlingBehavior = rememberMomentumFlingBehavior(),
     rows: LazyListScope.() -> Unit
 ) {
+    val colors = LocalELFTraceColors.current
     Column(modifier = modifier) {
         HexColumnHeader(metrics = metrics)
         SelectionContainer(modifier = Modifier.weight(1f)) {
@@ -908,6 +912,13 @@ internal fun HexTable(
                 content = rows
             )
         }
+        // Closes the column rules off, mirroring the ruler's hairline above them.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA))
+        )
     }
 }
 

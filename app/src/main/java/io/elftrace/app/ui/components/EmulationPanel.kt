@@ -287,9 +287,7 @@ fun EmulationPanel(
                         .verticalScroll(rememberScrollState()),
                     content = formBody
                 )
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = colors.border)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
             } else {
                 formBody()
                 Spacer(Modifier.height(18.dp))
@@ -359,9 +357,7 @@ fun EmulationPanel(
                         .verticalScroll(rememberScrollState()),
                     content = body
                 )
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = colors.border)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
             } else {
                 body()
                 Spacer(Modifier.height(14.dp))
