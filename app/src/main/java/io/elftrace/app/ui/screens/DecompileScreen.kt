@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -115,6 +117,45 @@ internal fun lineOf(text: String, offset: Int): Int {
         i++
     }
     return line
+}
+
+/** Character offset in the whole document where each [chunkCode] block starts. */
+internal fun chunkStartOffsets(chunks: List<String>): IntArray {
+    var acc = 0
+    return IntArray(chunks.size) { i ->
+        val start = acc
+        if (i < chunks.lastIndex) acc += chunks[i].length + 1
+        start
+    }
+}
+
+/**
+ * Scrolls [listState] so the hit at [offset] sits in the middle of the viewport.
+ *
+ * Scrolling to the block alone is not enough: a block is [CODE_CHUNK_LINES] lines
+ * tall and those lines may wrap, so a hit near its end stays below the fold (and
+ * appears "stuck"). [chunkLayouts] holds the measured layout of each composed
+ * block (filled from `onTextLayout`), which is what turns the hit's offset into
+ * the pixel row it actually occupies.
+ */
+internal suspend fun revealSearchHit(
+    listState: LazyListState,
+    chunkLayouts: SnapshotStateMap<Int, TextLayoutResult>,
+    chunkStarts: IntArray,
+    text: String,
+    offset: Int
+) {
+    val item = (lineOf(text, offset) / CODE_CHUNK_LINES)
+        .coerceIn(0, chunkStarts.lastIndex.coerceAtLeast(0))
+    listState.scrollToItem(item)
+    val layout = withTimeoutOrNull(500) {
+        snapshotFlow { chunkLayouts[item] }.filterNotNull().first()
+    } ?: return
+    val local = (offset - chunkStarts.getOrElse(item) { 0 })
+        .coerceIn(0, layout.layoutInput.text.length)
+    val lineTop = layout.getLineTop(layout.getLineForOffset(local))
+    val viewport = listState.layoutInfo.viewportSize.height
+    if (viewport > 0) listState.scrollBy(lineTop - viewport / 2f)
 }
 
 /**
@@ -211,14 +252,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
     // Character offset where each block starts in [displayedText], so a match
     // offset can be turned into a position inside its block.
-    val chunkStarts = remember(code.chunks) {
-        var acc = 0
-        IntArray(code.chunks.size) { i ->
-            val start = acc
-            if (i < code.chunks.lastIndex) acc += code.chunks[i].length + 1
-            start
-        }
-    }
+    val chunkStarts = remember(code.chunks) { chunkStartOffsets(code.chunks) }
 
     // Layout of every block that has been measured (bounded by the clear below).
     // The scroll needs it to centre the hit's own wrapped line: a block is 120
@@ -237,17 +271,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
     suspend fun revealMatch(index: Int) {
         val offset = matchOffsets.getOrNull(index)?.coerceIn(0, displayedText.length) ?: return
-        val item = (lineOf(displayedText, offset) / CODE_CHUNK_LINES)
-            .coerceIn(0, code.chunks.lastIndex.coerceAtLeast(0))
-        listState.scrollToItem(item)
-        val layout = withTimeoutOrNull(500) {
-            snapshotFlow { chunkLayouts[item] }.filterNotNull().first()
-        } ?: return
-        val local = (offset - chunkStarts.getOrElse(item) { 0 })
-            .coerceIn(0, layout.layoutInput.text.length)
-        val lineTop = layout.getLineTop(layout.getLineForOffset(local))
-        val viewport = listState.layoutInfo.viewportSize.height
-        if (viewport > 0) listState.scrollBy(lineTop - viewport / 2f)
+        revealSearchHit(listState, chunkLayouts, chunkStarts, displayedText, offset)
     }
 
     // Every nav key is a key here, so a tap cancels the previous jump instead of
