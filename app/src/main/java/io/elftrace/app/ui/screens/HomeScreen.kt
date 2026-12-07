@@ -466,7 +466,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             shape = RoundedCornerShape(50),
                             color = colors.card,
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            modifier = Modifier.clickable {
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
                                 viewModel.openRecent(session) { ok ->
                                     if (!ok) {
                                         Toast.makeText(
@@ -1034,6 +1036,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable {
                                             coroutineScope.launch(Dispatchers.IO) {
                                                 withContext(Dispatchers.Main) { isExtractingSo = true }
@@ -1129,6 +1132,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable {
                                             coroutineScope.launch(Dispatchers.IO) {
                                                 withContext(Dispatchers.Main) { isScanningApk = true }

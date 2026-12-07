@@ -92,7 +92,9 @@ fun ChoiceChip(
             1.dp,
             if (selected) colors.primary.copy(alpha = 0.55f) else colors.border
         ),
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
     ) {
         Text(
             text = label,

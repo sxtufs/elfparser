@@ -510,6 +510,7 @@ private fun ComponentsPill(label: String, selected: Boolean, onClick: () -> Unit
         border = BorderStroke(1.dp, if (selected) colors.primary else colors.border),
         modifier = Modifier
             .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
         Text(
