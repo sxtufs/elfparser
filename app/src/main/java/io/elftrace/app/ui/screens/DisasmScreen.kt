@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -441,6 +444,34 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
 
+                    val documentActions = listOf(
+                        SheetAction(
+                            label = if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                            icon = Icons.AutoMirrored.Filled.Undo,
+                            tint = colors.textPrimary,
+                            enabled = undoDepth > 0
+                        ) {
+                            viewModel.undoLastPatch { addr ->
+                                Toast.makeText(
+                                    context,
+                                    if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        SheetAction("Export .so", Icons.Default.SaveAlt, colors.primary) {
+                            viewModel.savePatchedBinary(context) { outcome ->
+                                when (outcome) {
+                                    is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
+                                        Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                    io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Failed ->
+                                        Toast.makeText(context, "Failed to export binary", Toast.LENGTH_SHORT).show()
+                                }
+                                selectedInsn = null
+                            }
+                        }
+                    )
+
                     Spacer(Modifier.height(10.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
@@ -449,77 +480,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         SheetActionGroup("NAVIGATE", navigateActions)
                         SheetActionGroup("EDIT", editActions)
                         SheetActionGroup("GLOBAL", globalActions)
-                    }
-
-                    // Footer: the two document-wide actions, docked under a
-                    // hairline so they read as a footer rather than as more
-                    // body buttons.
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider(color = colors.border, thickness = 1.dp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = {
-                                viewModel.undoLastPatch { addr ->
-                                    Toast.makeText(
-                                        context,
-                                        if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            enabled = undoDepth > 0,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .then(
-                                    if (undoDepth > 0) {
-                                        Modifier.border(
-                                            1.dp,
-                                            RedAccent.copy(alpha = 0.5f),
-                                            RoundedCornerShape(9.dp)
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text(
-                                if (undoDepth > 0) "Undo $undoDepth" else "Undo",
-                                color = if (undoDepth > 0) RedAccent else colors.textSecondary,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                viewModel.savePatchedBinary(context) { outcome ->
-                                    when (outcome) {
-                                        is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
-                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                        io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Failed ->
-                                            Toast.makeText(context, "Failed to export binary", Toast.LENGTH_SHORT).show()
-                                    }
-                                    selectedInsn = null
-                                }
-                            },
-                            modifier = Modifier.weight(1f).height(44.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text(
-                                "Export .so",
-                                color = colors.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        SheetActionGroup("DOCUMENT", documentActions)
                     }
 
                     Spacer(Modifier.height(6.dp))
@@ -538,7 +499,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Go to Address (VMA)", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Go to Address", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text("Enter virtual address to disassemble:", color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
@@ -1111,10 +1072,11 @@ private fun SheetActionGroup(label: String, actions: List<SheetAction>) {
                     icon = action.icon,
                     onClick = action.onClick,
                     modifier = Modifier.weight(1f),
-                    tint = action.tint
+                    tint = action.tint,
+                    enabled = action.enabled
                 )
             }
-            repeat(3 - actions.size) { Spacer(Modifier.weight(1f)) }
+            repeat(2 - actions.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -1123,12 +1085,14 @@ private class SheetAction(
     val label: String,
     val icon: ImageVector,
     val tint: Color? = null,
+    val enabled: Boolean = true,
     val onClick: () -> Unit
 )
 
 /**
- * The four patch presets as one segmented bar. Split out of the sheet so the
- * JVM render test can draw the real control at phone width.
+ * The four patch presets as four separate 9 dp semi-boxes with a 6 dp gutter,
+ * so a mis-tap never lands on the neighbour's half of a shared segmented bar.
+ * Split out of the sheet so the JVM render test can draw the real control.
  */
 @Composable
 internal fun InstructionPatchBar(
@@ -1138,22 +1102,18 @@ internal fun InstructionPatchBar(
 ) {
     val colors = LocalELFTraceColors.current
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, colors.border, RoundedCornerShape(8.dp)),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        presets.forEachIndexed { index, (type, label) ->
-            if (index > 0) {
-                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.border))
-            }
+        presets.forEach { (type, label) ->
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(role = Role.Button) { onPatch(type, label) },
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+                    .clickable(role = Role.Button) { onPatch(type, label) }
+                    .testTag("patch-$label"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1250,13 +1210,17 @@ private fun PropagationReviewDialog(
                 )
                 Spacer(Modifier.height(6.dp))
 
-                // Patch selector.
-                Text("Patch", color = colors.textSecondary, fontSize = 10.sp)
+                // Patch selector. The four chips say what the patch does, so no
+                // "Patch" caption is needed above them.
                 Row {
                     listOf("nop" to "NOP", "ret_true" to "True", "ret_false" to "False", "ret_void" to "Void").forEach { (v, label) ->
-                        FilterChip(selected = patchValue == v, onClick = { patchValue = v },
-                            label = { Text(label, fontSize = 10.sp) })
-                        Spacer(Modifier.width(4.dp))
+                        SelectableChip(
+                            label = label,
+                            selected = patchValue == v,
+                            onClick = { patchValue = v },
+                            fontSize = 10.sp
+                        )
+                        Spacer(Modifier.width(6.dp))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1309,7 +1273,7 @@ private fun PropagationReviewDialog(
                     DialogSecondaryButton(label = "Cancel", onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
                     DialogPrimaryButton(
-                        label = "Apply " + selected.size,
+                        label = if (selected.isEmpty()) "Apply" else "Apply ${selected.size}",
                         enabled = !loading && selected.isNotEmpty(),
                         onClick = {
                             viewModel.propagatePatch(seedAddr, mode, "quick", patchValue, dryRun = false) { applied ->

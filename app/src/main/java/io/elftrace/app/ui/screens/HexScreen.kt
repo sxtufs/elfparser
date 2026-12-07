@@ -384,35 +384,35 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(
+                            SelectableChip(
+                                label = "Go To",
                                 selected = dialogMode == "goto",
                                 onClick = {
                                     dialogMode = "goto"
                                     if (gotoAddressInput.isBlank()) {
                                         gotoAddressInput = "0x${"%08X".format(startAddress)}"
                                     }
-                                },
-                                label = { Text("Go To", fontSize = 11.sp) }
+                                }
                             )
-                            FilterChip(
+                            SelectableChip(
+                                label = "Find",
                                 selected = dialogMode == "search",
                                 onClick = {
                                     dialogMode = "search"
                                     if (gotoAddressInput.startsWith("0x", ignoreCase = true)) {
                                         gotoAddressInput = ""
                                     }
-                                },
-                                label = { Text("Find", fontSize = 11.sp) }
+                                }
                             )
-                            FilterChip(
+                            SelectableChip(
+                                label = "Calc",
                                 selected = dialogMode == "calc",
                                 onClick = {
                                     dialogMode = "calc"
                                     if (gotoAddressInput.isBlank()) {
                                         gotoAddressInput = "0x${"%08X".format(startAddress)}"
                                     }
-                                },
-                                label = { Text("Calc", fontSize = 11.sp) }
+                                }
                             )
                         }
 
