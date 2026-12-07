@@ -115,7 +115,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     LaunchedEffect(nativeLinkJump) {
         if (nativeLinkJump > 0) showNativeLinks = false
     }
-    LaunchedEffect(showNativeLinks) {
+    LaunchedEffect(showNativeLinks, apkSource?.key) {
         if (showNativeLinks) viewModel.loadNativeLinks()
     }
 
@@ -1825,12 +1825,24 @@ internal fun NativeLinksSheet(
                 NativeLinksFilter(query = query, onQueryChange = { query = it })
                 Spacer(Modifier.height(8.dp))
                 when {
-                    loading -> Text(
-                        text = "Reading DEX and libraries…",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
+                    loading -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = colors.primary,
+                            strokeWidth = 2.5.dp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Scanning native links",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                     error != null -> {
                         Text(
                             text = error,
@@ -1843,7 +1855,7 @@ internal fun NativeLinksSheet(
                     report == null -> Unit
                     rows.isEmpty() -> Text(
                         text = if (query.isBlank()) {
-                            "No Java native methods declared in this package."
+                            "No native methods declared in this APK."
                         } else {
                             "No match for \"${query.trim()}\"."
                         },
