@@ -1409,7 +1409,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkNativeLinks0(
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
         let result = path_arg(env, &path)
             .and_then(|path| read_bytes(&path))
-            .and_then(|bytes| crate::link::report_json(&bytes, None, false, 300));
+            .and_then(|bytes| crate::link::apk_native_links(&bytes));
         jstring_or_null(env, package_json(result))
     })
 }

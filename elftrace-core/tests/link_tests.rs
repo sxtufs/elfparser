@@ -102,3 +102,66 @@ fn native_methods_of_the_dex_fixture_are_reported_honestly() {
 fn a_non_zip_buffer_is_an_error_not_a_panic() {
     assert!(link::links(b"not an apk").is_err());
 }
+
+#[test]
+fn apk_native_links_returns_the_flat_shape_the_app_reads() {
+    let value = link::apk_native_links(&sample_apk()).expect("flat links");
+    assert_eq!(value["dex_files"], 1);
+    assert_eq!(value["declared"], 0);
+    assert_eq!(value["abis"][0], "arm64-v8a");
+    assert!(value["links"].as_array().expect("links array").is_empty());
+}
+
+#[test]
+fn native_link_rows_keep_one_row_per_address_and_name_missing_methods() {
+    use link::{Found, Links, MethodLink};
+
+    let found = |via: &'static str, symbol: &str| Found {
+        abi: "arm64-v8a".into(),
+        library: "libfoo.so".into(),
+        via,
+        symbol: symbol.into(),
+        address: 0x1234,
+    };
+    let report = Links {
+        declared: 2,
+        resolved: 1,
+        unresolved: 1,
+        abis: vec!["arm64-v8a".into()],
+        methods: vec![
+            MethodLink {
+                class: "Lcom/example/Foo;".into(),
+                name: "nativeInit".into(),
+                signature: "()V".into(),
+                found: vec![found("export", "Java_com_example_Foo_nativeInit")],
+                // The same place, proven the weaker way: one row, not two.
+                registered: vec![found("register_natives", "nativeInit()V")],
+                missing_in: Vec::new(),
+                candidates: Vec::new(),
+            },
+            MethodLink {
+                class: "Lcom/example/Bar;".into(),
+                name: "nativeTick".into(),
+                signature: "(I)J".into(),
+                found: Vec::new(),
+                registered: Vec::new(),
+                missing_in: vec!["arm64-v8a".into()],
+                candidates: Vec::new(),
+            },
+        ],
+        ..Default::default()
+    };
+
+    let rows = link::native_link_rows(&report);
+    assert_eq!(rows.len(), 2, "rows: {rows:?}");
+    assert_eq!(rows[0]["class_name"], "com/example/Foo");
+    assert_eq!(rows[0]["method_name"], "nativeInit");
+    assert_eq!(rows[0]["library"], "libfoo.so");
+    assert_eq!(rows[0]["abi"], "arm64-v8a");
+    assert_eq!(rows[0]["address"], 0x1234);
+    assert_eq!(rows[0]["kind"], "export");
+    assert_eq!(rows[1]["class_name"], "com/example/Bar");
+    assert_eq!(rows[1]["kind"], "unresolved");
+    assert_eq!(rows[1]["address"], 0);
+    assert_eq!(rows[1]["library"], "");
+}
