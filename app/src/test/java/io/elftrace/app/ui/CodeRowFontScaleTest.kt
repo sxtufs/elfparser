@@ -80,7 +80,7 @@ class CodeRowFontScaleTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val labels = listOf("Edit HASM", "Patch string", "Export")
+    private val labels = listOf("Edit HASM", "Patch String", "Export")
 
     @Test
     fun code_actions_stay_on_one_row_when_the_system_font_grows() {

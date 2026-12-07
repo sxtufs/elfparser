@@ -224,7 +224,7 @@ class InstructionRowSnapshotTest {
             0,
             compose.onAllNodesWithText("target  ·  0x00001234").fetchSemanticsNodes().size
         )
-        val again = compose.onNodeWithText("Run again").getUnclippedBoundsInRoot()
+        val again = compose.onNodeWithText("Run Again").getUnclippedBoundsInRoot()
         assertTrue(
             "Run again shares the compact shape, height=${again.bottom - again.top}",
             again.bottom - again.top <= 44.dp
@@ -286,13 +286,13 @@ class InstructionRowSnapshotTest {
         assertEquals(
             "the preview shows eight rows before Show all",
             1,
-            compose.onAllNodesWithText("Show all 13").fetchSemanticsNodes().size
+            compose.onAllNodesWithText("Show All 13").fetchSemanticsNodes().size
         )
         assertTrue(
             "rows past the preview stay hidden",
             compose.onAllNodesWithText("memcpy").fetchSemanticsNodes().isEmpty()
         )
-        compose.onNodeWithText("Show all 13").performClick()
+        compose.onNodeWithText("Show All 13").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("memcpy").performClick()
         assertEquals(0x3c0L to "memcpy", opened)
@@ -341,10 +341,10 @@ class InstructionRowSnapshotTest {
         }
         compose.onNodeWithText("Run").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Show all 40").performClick()
+        compose.onNodeWithText("Show All 40").performClick()
         compose.waitForIdle()
 
-        val footer = compose.onNodeWithText("Run again").getUnclippedBoundsInRoot()
+        val footer = compose.onNodeWithText("Run Again").getUnclippedBoundsInRoot()
         assertTrue(
             "the footer stays inside the 360 dp dialog, bottom=${footer.bottom}",
             footer.bottom <= 360.dp
@@ -354,7 +354,7 @@ class InstructionRowSnapshotTest {
         assertEquals(
             "scrolling the trace leaves the pinned footer where it was",
             footer.bottom,
-            compose.onNodeWithText("Run again").getUnclippedBoundsInRoot().bottom
+            compose.onNodeWithText("Run Again").getUnclippedBoundsInRoot().bottom
         )
         compose.onNodeWithText("Emulation Result").assertIsDisplayed()
         compose.onNodeWithText("Close").assertIsDisplayed()

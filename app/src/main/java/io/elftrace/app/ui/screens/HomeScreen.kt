@@ -710,7 +710,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         },
-                        OverflowAction("Close bundle") { viewModel.closeHermes() }
+                        OverflowAction("Close Bundle") { viewModel.closeHermes() }
                     )
                 )
             }

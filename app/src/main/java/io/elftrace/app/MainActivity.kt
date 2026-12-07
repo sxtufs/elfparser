@@ -384,12 +384,10 @@ private val TopTabHeight = 44.dp
 
 /**
  * Only the current tab carries the accent; the rest are quiet metadata so the
- * selected view is obvious at a glance. Both stay at or above 4.5:1 on the page
- * background — light theme takes the charcoal rather than teal, which is 3.9:1.
+ * selected view is obvious at a glance. The accent reads the same in both
+ * themes — day mode's `primary` is dark enough to clear 4.5:1 at 11.5sp on the
+ * page background, so the selected tab is never a black label in one mode and
+ * a teal one in the other.
  */
 internal fun topTabLabelColor(selected: Boolean, colors: ELFTraceColors): Color =
-    when {
-        !selected -> colors.textSecondary
-        colors.isDark -> colors.primary
-        else -> colors.textPrimary
-    }
+    if (selected) colors.primary else colors.textSecondary

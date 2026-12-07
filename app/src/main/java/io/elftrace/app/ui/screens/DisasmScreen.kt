@@ -239,7 +239,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
-            ActionPill("Go to", Icons.Default.ArrowForward, Modifier.weight(1f)) {
+            ActionPill("Go To", Icons.Default.ArrowForward, Modifier.weight(1f)) {
                 gotoAddressInput = ""
                 showGotoDialog = true
             }
@@ -612,7 +612,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     DialogSecondaryButton(label = "No", onClick = { confirmPatchAll = false })
                                     Spacer(Modifier.width(8.dp))
                                     DialogPrimaryButton(
-                                        label = "Patch all",
+                                        label = "Patch All",
                                         onClick = {
                                             confirmPatchAll = false
                                             viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
@@ -659,7 +659,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                         DialogFooter {
                             if (callers.isNotEmpty()) {
-                                DialogPrimaryButton(label = "Patch all", onClick = { confirmPatchAll = true })
+                                DialogPrimaryButton(label = "Patch All", onClick = { confirmPatchAll = true })
                                 Spacer(Modifier.width(8.dp))
                             }
                             DialogCloseButton(onClick = { showXrefDialog = false })
@@ -883,7 +883,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             DialogSecondaryButton(label = "Close", onClick = { showFridaDialog = false })
                             Spacer(Modifier.width(8.dp))
                             DialogPrimaryButton(
-                                label = "Copy script",
+                                label = "Copy Script",
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(fridaCode))
                                     Toast.makeText(context, "Copied Frida script to clipboard", Toast.LENGTH_SHORT).show()
