@@ -1,5 +1,6 @@
 use elftrace::decompiler::decompile_to_c;
 use elftrace::decompiler::decompile_to_c_structured;
+use elftrace::decompiler::generate_flowchart_text;
 use elftrace::decompiler::ir::{IrBlock, IrExpr, IrStmt};
 use elftrace::decompiler::structuring::cfgraph::CfGraph;
 use elftrace::decompiler::structuring::dominators::{dominators, idom, ipost_dom};
@@ -948,4 +949,20 @@ fn test_shared_exit_tails_become_helper_functions() {
     } else {
         eprintln!("SKIP compile gate: no AArch64 cross-compiler on this host");
     }
+}
+
+/// The Flowchart card is a message surface, not C: a data symbol must get a plain
+/// sentence, without the `/* ... */` the C panes use.
+#[test]
+fn flowchart_note_for_a_data_symbol_is_plain_text() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/heap_sample_x64.so");
+    let ctx = ElfContext::open(path.to_str().unwrap()).expect("open heap_sample_x64.so");
+    let text = generate_flowchart_text(&ctx, 0x2010);
+    assert_eq!(
+        text, "Control Flow Graph unavailable: 'emu_text' is data, not code (.rodata).\n",
+        "the flowchart note must be one plain line, got:\n{}",
+        text
+    );
+    assert!(!text.contains("/*"), "no C comment markers, got:\n{}", text);
 }
