@@ -397,7 +397,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Find in C code",
+                                text = "Search code",
                                 color = colors.textSecondary,
                                 fontSize = 12.sp
                             )
