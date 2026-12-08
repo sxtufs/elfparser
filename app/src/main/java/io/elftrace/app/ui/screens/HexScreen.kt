@@ -102,7 +102,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     color = colors.address,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Normal
                 )
             }
 
