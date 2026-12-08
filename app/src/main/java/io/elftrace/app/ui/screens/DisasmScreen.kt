@@ -39,6 +39,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -320,7 +321,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp)
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
                         .heightIn(max = dialogMaxHeight(0.74f, 460.dp))
                 ) {
                 Column(
@@ -333,7 +334,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 18.dp, end = 6.dp, top = 10.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Column(Modifier.weight(1f).padding(top = 2.dp)) {
@@ -380,15 +381,15 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    Eyebrow("PATCH", Modifier.padding(horizontal = 18.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Eyebrow("PATCH", Modifier.padding(horizontal = 16.dp))
                     Spacer(Modifier.height(6.dp))
 
                     // One segmented bar, four equal cells: the whole patch set
                     // reads in a single glance instead of four loose chips.
                     InstructionPatchBar(
                         presets = patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)),
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         onPatch = { type, label ->
                             viewModel.applyQuickPatch(ins.address, type) { _ ->
                                 Toast.makeText(context, "Patched $label", Toast.LENGTH_SHORT).show()
@@ -477,20 +478,24 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SheetActionGrid(
                             actions = navigateActions + editActions + globalActions,
                             columns = 3
                         )
-                        Spacer(Modifier.height(2.dp))
-                        SheetActionGrid(actions = documentActions, columns = 2)
+                        SheetActionGrid(
+                            actions = documentActions,
+                            columns = 2,
+                            tileHeight = 38.dp,
+                            inline = true
+                        )
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -1075,8 +1080,13 @@ internal class SheetAction(
 
 /** A 3-column (or 2-column) grid of equal-width action tiles in the dialog. */
 @Composable
-internal fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun SheetActionGrid(
+    actions: List<SheetAction>,
+    columns: Int,
+    tileHeight: Dp = 44.dp,
+    inline: Boolean = false
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         actions.chunked(columns).forEach { rowActions ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1089,7 +1099,9 @@ internal fun SheetActionGrid(actions: List<SheetAction>, columns: Int) {
                         onClick = action.onClick,
                         modifier = Modifier.weight(1f),
                         tint = action.tint,
-                        enabled = action.enabled
+                        enabled = action.enabled,
+                        height = tileHeight,
+                        inline = inline
                     )
                 }
                 repeat(columns - rowActions.size) { Spacer(Modifier.weight(1f)) }
