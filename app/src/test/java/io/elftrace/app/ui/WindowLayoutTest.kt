@@ -1,10 +1,14 @@
 package io.elftrace.app.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import io.elftrace.app.topTabLabelColor
+import io.elftrace.app.ui.screens.flowchartPanFor
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.LightThemeColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,5 +104,29 @@ class WindowLayoutTest {
         return 0.2126 * channel(color.red) +
             0.7152 * channel(color.green) +
             0.0722 * channel(color.blue)
+    }
+
+    @Test
+    fun flowchartOpensOnTheEntryBlockInsteadOfTheCanvasOrigin() {
+        // The tab used to paint its first frame at (0,0) and jump to the
+        // centred view one frame later; this pan is what that first frame
+        // draws with. A block at the origin still lands in the middle of the
+        // viewport, so the untouched view can never be the zero pan.
+        val entryAtOrigin = flowchartPanFor(
+            x = 0f, y = 0f, width = 200f, height = 40f,
+            viewportWidth = 1000f, viewportHeight = 900f, scale = 1f
+        )
+        assertEquals(400f, entryAtOrigin.x, 0.001f)
+        assertEquals(280f, entryAtOrigin.y, 0.001f)
+        assertNotEquals(Offset.Zero, entryAtOrigin)
+
+        // Centring is scaled about the canvas origin, so the block's centre
+        // (460, 630) still has to end up at the middle of the top third.
+        val pan = flowchartPanFor(
+            x = 400f, y = 600f, width = 120f, height = 60f,
+            viewportWidth = 1000f, viewportHeight = 900f, scale = 0.5f
+        )
+        assertEquals(500f - 460f * 0.5f, pan.x, 0.001f)
+        assertEquals(300f - 630f * 0.5f, pan.y, 0.001f)
     }
 }
