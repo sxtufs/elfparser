@@ -3360,9 +3360,8 @@ pub fn emulate_function(
     let mut construct_note = None;
     if opts.construct_this {
         if !registers.is_empty() {
-            construct_note = Some(
-                "construct_this ignored: arguments given, first is this/self".to_string(),
-            );
+            construct_note =
+                Some("construct_this ignored: arguments given, first is this/self".to_string());
         } else if let Some((ctor, ctor_name)) = constructor_for(raw, target) {
             // A C++ constructor expects the caller's allocation in this/self
             // (its own `new` lives at the call site), so allocate one here: real
@@ -3622,10 +3621,8 @@ pub fn emulate_function(
     // VFP runs (FPEXC.EN is set at load), so an invalid instruction here is a
     // genuinely unsupported encoding, or a Thumb veneer entered in ARM mode.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
-        st_notes.push(
-            "ARM32: unsupported instruction encoding, not VFP (which does run)"
-                .to_string(),
-        );
+        st_notes
+            .push("ARM32: unsupported instruction encoding, not VFP (which does run)".to_string());
     }
 
     Ok(Emulation {
@@ -3651,9 +3648,8 @@ pub fn emulate_function(
         stub_imports: stubs.names.len(),
         constructed,
         construct_note,
-        lock_note: waited_for_lock.then(|| {
-            "waited for the emulation lock; wait time excluded".to_string()
-        }),
+        lock_note: waited_for_lock
+            .then(|| "waited for the emulation lock; wait time excluded".to_string()),
         jni,
     })
 }
