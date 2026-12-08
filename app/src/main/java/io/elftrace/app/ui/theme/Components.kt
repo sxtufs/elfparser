@@ -483,9 +483,13 @@ fun SegmentedTabs(
 }
 
 /**
- * One action in a bottom-sheet grid: a small icon over a short label, in the
- * same 9 dp semi-box the patch presets and dialog footers use. Two fit on a
- * 360 dp row, so a pair never leaves a gap on the right.
+ * One action in a dialog grid: a small icon over a short label, in the same
+ * 9 dp semi-box the patch presets and dialog footers use. Two fit on a 360 dp
+ * row, so a pair never leaves a gap on the right.
+ *
+ * The tile is compact by default (44 dp); [inline] puts the icon beside the
+ * label instead of above it, which is how the shorter 38 dp footer actions
+ * (Undo / Export) stay on one crisp line.
  */
 @Composable
 fun SheetActionTile(
@@ -494,38 +498,67 @@ fun SheetActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    height: Dp = 44.dp,
+    inline: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
+    val iconTint = if (enabled) (tint ?: colors.primary) else colors.textSecondary
+    val labelColor = if (enabled) colors.textPrimary else colors.textSecondary
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(9.dp),
         color = colors.card,
         border = BorderStroke(1.dp, colors.border),
-        modifier = modifier.height(52.dp)
+        modifier = modifier.height(height)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (enabled) (tint ?: colors.primary) else colors.textSecondary,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                label,
-                color = if (enabled) colors.textPrimary else colors.textSecondary,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (inline) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    label,
+                    color = labelColor,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    label,
+                    color = labelColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
