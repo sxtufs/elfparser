@@ -148,7 +148,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = fn?.let {
-                            "fn #${it.id} · ${it.paramCount} params · ${it.registers} regs · ${it.size} B"
+                            "fn #${it.id}  ${it.paramCount} params  ${it.registers} regs  ${it.size} B"
                         } ?: summary?.file.orEmpty(),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
@@ -496,7 +496,7 @@ internal fun HermesPatchEditor(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                        .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Name left, actions right: the same "Cancel | Primary"
@@ -548,7 +548,7 @@ internal fun HermesPatchEditor(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
+                            .padding(start = 16.dp, end = 10.dp, bottom = 6.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
@@ -1479,7 +1479,7 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             return@Column
         }
         Text(
-            text = "0x${"%08X".format(fn.offset)} · ${page?.length ?: 0} of ${page?.total ?: 0} bytes",
+            text = "0x${"%08X".format(fn.offset)}  ${page?.length ?: 0} of ${page?.total ?: 0} bytes",
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             color = colors.textSecondary,

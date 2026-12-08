@@ -487,7 +487,7 @@ fun SegmentedTabs(
  * 9 dp semi-box the patch presets and dialog footers use. Two fit on a 360 dp
  * row, so a pair never leaves a gap on the right.
  *
- * The tile is compact by default (44 dp); [inline] puts the icon beside the
+ * The tile is roomy by default (54 dp); [inline] puts the icon beside the
  * label instead of above it, which is how the shorter 38 dp footer actions
  * (Undo / Export) stay on one crisp line.
  */
@@ -499,7 +499,7 @@ fun SheetActionTile(
     modifier: Modifier = Modifier,
     tint: Color? = null,
     enabled: Boolean = true,
-    height: Dp = 44.dp,
+    height: Dp = 54.dp,
     inline: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
@@ -548,7 +548,7 @@ fun SheetActionTile(
                     tint = iconTint,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     label,
                     color = labelColor,

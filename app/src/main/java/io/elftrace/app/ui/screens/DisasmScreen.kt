@@ -495,7 +495,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         )
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(18.dp))
                 }
             }
         }
