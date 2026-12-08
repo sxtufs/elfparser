@@ -66,7 +66,7 @@ private fun cleanPseudoC(raw: String): String {
 internal const val CODE_CHUNK_LINES = 120
 
 private val codeTokenRegex = Regex(
-    """(//[^\n]*)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b"""
+    """(//[^\n]*|/\*[^\n]*?\*/)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b"""
 )
 
 /** The decompiled document, already split into blocks of [CODE_CHUNK_LINES]. */
