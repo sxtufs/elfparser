@@ -125,6 +125,13 @@ internal fun InstructionRow(
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
+    // One live toast: Android queues toasts, so a patch confirmed while an older
+    // toast is still up used to read as a late, unrelated message.
+    val currentToast = remember { mutableStateOf<Toast?>(null) }
+    fun toast(text: String, duration: Int = Toast.LENGTH_SHORT) {
+        currentToast.value?.cancel()
+        currentToast.value = Toast.makeText(context, text, duration).also { it.show() }
+    }
     val instructions by viewModel.instructions.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
@@ -392,7 +399,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.padding(horizontal = 16.dp),
                         onPatch = { type, label ->
                             viewModel.applyQuickPatch(ins.address, type) { _ ->
-                                Toast.makeText(context, "Patched $label", Toast.LENGTH_SHORT).show()
+                                toast("Patched $label")
                                 selectedInsn = null
                             }
                         }
@@ -589,11 +596,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         onClick = {
                                             confirmPatchAll = false
                                             viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
-                                                Toast.makeText(
-                                                    context,
-                                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                toast(
+                                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else "")
+                                                )
                                             }
                                         }
                                     )
@@ -1002,9 +1007,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 onClick = {
                                     viewModel.assemblePatch(currentEditInsnAddr, assembleInput) { res ->
                                         if (res.success) {
-                                            Toast.makeText(context, "Patched: ${res.patch_type}", Toast.LENGTH_SHORT).show()
+                                            toast("Patched: ${res.patch_type}")
                                         } else {
-                                            Toast.makeText(context, "Error: ${res.error}", Toast.LENGTH_LONG).show()
+                                            toast("Error: ${res.error}", Toast.LENGTH_LONG)
                                         }
                                     }
                                     showAssembleDialog = false

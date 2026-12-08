@@ -983,6 +983,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val report = b.patchFunction(id, hasm)
             _hermesBusy.value = false
             val error = report.error
+            // Confirm on the main thread before the re-disassembly and
+            // re-decompilation: those take seconds on a large function and used
+            // to hold the toast back until they finished.
+            launch(Dispatchers.Main) { onDone(error) }
             if (error == null) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
@@ -994,7 +998,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _hermesError.value = error
             }
-            launch(Dispatchers.Main) { onDone(error) }
         }
     }
 
@@ -1010,6 +1013,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val report = b.patchString(id, text)
             _hermesBusy.value = false
             val error = report.error
+            // Same order as [patchHermesFunction]: the string is already in the
+            // bundle, so confirm now and refresh the function records after.
+            launch(Dispatchers.Main) { onDone(error) }
             if (error == null) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
@@ -1018,7 +1024,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _hermesError.value = error
             }
-            launch(Dispatchers.Main) { onDone(error) }
         }
     }
 
@@ -1228,15 +1233,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: return@launch
             val res = b.quickPatch(address, patchType, isThumb)
+            // Report on the main thread before the reload: re-disassembling and
+            // decompiling a large function takes long enough that the toast used
+            // to arrive a second or more after the tap.
+            launch(Dispatchers.Main) { onComplete(res) }
             if (res.success) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
                 _instructions.value = b.disassemble(_currentAddress.value, 256)
                 _decompileText.value = b.decompile(_currentAddress.value)
                 _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-            }
-            launch(Dispatchers.Main) {
-                onComplete(res)
             }
         }
     }
@@ -1361,6 +1367,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val res = b.assemblePatch(address, text)
+            // Same order as [applyQuickPatch]: confirm first, reload after.
+            launch(Dispatchers.Main) { onComplete(res) }
             if (res.success) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "assemble", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
@@ -1368,7 +1376,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _decompileText.value = b.decompile(_currentAddress.value)
                 _flowchartText.value = b.getFlowchartText(_currentAddress.value)
             }
-            launch(Dispatchers.Main) { onComplete(res) }
         }
     }
 

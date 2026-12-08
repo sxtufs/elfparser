@@ -459,6 +459,11 @@ internal fun HermesPatchEditor(
 ) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
+    val currentToast = remember { mutableStateOf<Toast?>(null) }
+    fun toast(text: String) {
+        currentToast.value?.cancel()
+        currentToast.value = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
+    }
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
     val blocked = remember(function.id) { hasmTooLarge(disassembly.hasm) }
@@ -532,7 +537,7 @@ internal fun HermesPatchEditor(
                         onClick = {
                             onApply(hasm) { reason ->
                                 if (reason == null) {
-                                    Toast.makeText(context, "Patched ${function.name.ifBlank { "function" }}", Toast.LENGTH_SHORT).show()
+                                    toast("Patched ${function.name.ifBlank { "function" }}")
                                     onDismiss()
                                 } else {
                                     error = reason
@@ -766,6 +771,11 @@ internal fun HermesInstructionField(
 private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
+    val currentToast = remember { mutableStateOf<Toast?>(null) }
+    fun toast(text: String) {
+        currentToast.value?.cancel()
+        currentToast.value = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
+    }
     val busy by viewModel.hermesBusy.collectAsState()
     val rows by viewModel.hermesStrings.collectAsState()
     val total by viewModel.hermesStringTotal.collectAsState()
@@ -917,7 +927,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                                     viewModel.patchHermesString(target.id, text) { reason ->
                                         if (reason == null) {
                                             picked = target.copy(value = text)
-                                            Toast.makeText(context, "Patched string #${target.id}", Toast.LENGTH_SHORT).show()
+                                            toast("Patched string #${target.id}")
                                             viewModel.loadHermesStrings(query)
                                         } else {
                                             error = reason
