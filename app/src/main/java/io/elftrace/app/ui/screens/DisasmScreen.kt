@@ -464,7 +464,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 ).show()
                             }
                         },
-                        SheetAction("Export .so", Icons.Default.SaveAlt, colors.primary) {
+                        SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
                             viewModel.savePatchedBinary(context) { outcome ->
                                 when (outcome) {
                                     is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
@@ -490,7 +490,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         SheetActionGrid(actions = documentActions, columns = 2)
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(18.dp))
                 }
             }
         }

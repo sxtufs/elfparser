@@ -159,6 +159,21 @@ internal suspend fun revealSearchHit(
 }
 
 /**
+ * Tokens for the current search hit: solid amber under dark type, 9.7:1, so it
+ * pops against every code colour on the card.
+ */
+internal val SearchHitActiveBg = Color(0xFFEAB308)
+internal val SearchHitActiveText = Color(0xFF0F1419)
+
+/**
+ * Faint amber under the other hits. 22 % is what reads as "matched" over the
+ * dark card; the white card has little contrast headroom left for the keyword
+ * and register colours, so day mode gets a lighter wash that keeps them legible.
+ */
+internal fun searchHitTint(colors: ELFTraceColors): Color =
+    SearchHitActiveBg.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+
+/**
  * Pseudo-C with token colours and search hits. [activeStart] is the chunk-local
  * offset of the current hit (or -1): it gets the solid amber highlight the eye
  * lands on, while the other hits stay a faint tint.
@@ -198,9 +213,12 @@ internal fun highlightPseudoC(
                     SpanStyle(
                         // Solid amber on the current hit, a faint tint on the
                         // rest: the active one has to be findable at a glance.
-                        background = if (active) colors.annotation else colors.annotationBg,
-                        color = if (active) colors.bg else colors.textPrimary,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        // The inactive tint only lifts the ground and leaves the
+                        // token colour and weight alone, so the code reads as
+                        // code underneath it instead of turning flat and muddy.
+                        background = if (active) SearchHitActiveBg else searchHitTint(colors),
+                        color = if (active) SearchHitActiveText else Color.Unspecified,
+                        fontWeight = if (active) FontWeight.Bold else null
                     ),
                     idx,
                     (idx + q.length).coerceAtMost(code.length)

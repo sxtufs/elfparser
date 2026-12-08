@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.test.assertCountEquals
@@ -84,11 +85,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.screens.chunkStartOffsets
 import io.elftrace.app.ui.screens.revealSearchHit
+import io.elftrace.app.ui.screens.searchHitTint
+import io.elftrace.app.ui.screens.SearchHitActiveBg
+import io.elftrace.app.ui.screens.SearchHitActiveText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
+import io.elftrace.app.ui.theme.LightThemeColors
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -250,8 +257,9 @@ class HermesDecompileSnapshotTest {
 
     /**
      * The active hit has to stand out from the rest (MT Manager style): solid
-     * amber under the current match, a faint tint under every other one. Before
-     * this, every hit was the same 26 % amber and the active one was lost.
+     * amber with dark type under the current match, a faint amber wash under
+     * every other one that leaves the token colour alone. Before this, every
+     * hit was the same 26 % amber and the active one was lost.
      */
     @Test
     fun active_search_hit_is_solid_and_the_rest_stay_faint() {
@@ -261,15 +269,32 @@ class HermesDecompileSnapshotTest {
 
         val withActive = highlightPseudoC(code, "needle", colors, activeStart = activeAt)
         val active = withActive.spanStyles.single { it.start == activeAt && it.end == activeAt + 6 }
-        assertEquals(colors.annotation, active.item.background)
+        assertEquals(SearchHitActiveBg, active.item.background)
+        assertEquals(SearchHitActiveText, active.item.color)
         assertEquals(FontWeight.Bold, active.item.fontWeight)
         val inactive = withActive.spanStyles.single { it.start == code.lastIndexOf("needle") }
-        assertEquals(colors.annotationBg, inactive.item.background)
-        assertEquals(FontWeight.Medium, inactive.item.fontWeight)
+        assertEquals(searchHitTint(colors), inactive.item.background)
+        assertEquals(Color.Unspecified, inactive.item.color)
+        assertNull(inactive.item.fontWeight)
 
         val noneActive = highlightPseudoC(code, "needle", colors)
-        assertEquals(2, noneActive.spanStyles.count { it.item.background == colors.annotationBg })
-        assertEquals(0, noneActive.spanStyles.count { it.item.background == colors.annotation })
+        assertEquals(2, noneActive.spanStyles.count { it.item.background == searchHitTint(colors) })
+        assertEquals(0, noneActive.spanStyles.count { it.item.background == SearchHitActiveBg })
+    }
+
+    /** Active pair clears WCAG AA for body text; the inactive wash stays faint. */
+    @Test
+    fun active_search_hit_pair_clears_aa_contrast() {
+        fun relative(c: Color): Double {
+            fun lin(v: Float) = if (v <= 0.03928f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+            return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
+        }
+        val a = relative(SearchHitActiveBg)
+        val b = relative(SearchHitActiveText)
+        val ratio = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+        assertTrue("active hit pair is $ratio:1", ratio >= 4.5)
+        assertTrue("dark wash is 22 %", abs(searchHitTint(DarkThemeColors).alpha - 0.22f) < 0.01f)
+        assertTrue("day wash stays light", searchHitTint(LightThemeColors).alpha <= 0.15f)
     }
 
     /**
