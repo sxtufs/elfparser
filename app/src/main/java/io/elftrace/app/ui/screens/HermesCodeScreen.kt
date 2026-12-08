@@ -499,23 +499,33 @@ internal fun HermesPatchEditor(
                         .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Name left, actions right: the same "Cancel | Primary"
-                    // pairing every other dialog ends in, with the function
-                    // taking the slack so a long name ellipsises instead of
-                    // squeezing the buttons.
-                    Text(
-                        text = function.name.ifBlank { "fn_${function.id}" },
+                    // Name left in a quiet tag chip, actions right: the same
+                    // "Cancel | Primary" pairing every other dialog ends in,
+                    // with the chip taking the slack so a long name ellipsises
+                    // instead of squeezing the buttons.
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp),
-                        textAlign = TextAlign.Start,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Surface(
+                            color = colors.card,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = function.name.ifBlank { "fn_${function.id}" },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                textAlign = TextAlign.Start,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     DialogSecondaryButton(
                         label = "Cancel",
                         onClick = { if (!busy) onDismiss() },
@@ -1478,13 +1488,24 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             }
             return@Column
         }
-        Text(
-            text = "0x${"%08X".format(fn.offset)}  ${page?.length ?: 0} of ${page?.total ?: 0} bytes",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            color = colors.textSecondary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "0x${"%08X".format(fn.offset)}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = colors.address
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "${page?.length ?: 0} of ${page?.total ?: 0} bytes",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = colors.textSecondary
+            )
+        }
         // The same edge-to-edge table, column rules and 8-byte rows as the ELF hex tab.
         Box(
             modifier = Modifier
