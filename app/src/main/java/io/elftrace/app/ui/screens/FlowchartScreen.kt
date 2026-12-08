@@ -74,8 +74,10 @@ private data class CfgGraph(
 )
 
 /// Parsed CFG together with its laid-out nodes: one off-thread result, so the
-/// tab never parses twice or shows nodes at a stale width.
+/// tab never parses twice or shows nodes at a stale width. [forText] says which
+/// text it was built from, so the tab can tell "still parsing" from "empty".
 private data class CfgView(
+    val forText: String,
     val graph: CfgGraph,
     val layouts: Map<Int, NodeLayout>
 )
@@ -312,8 +314,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     // sizeable function, and both used to run inside `remember`, i.e. on the UI
     // thread on the frame that switched to this tab (and again on every key change
     // here). They now run off it; the tab shows a short building hint until done.
-    val parsed by produceState(
-        CfgView(CfgGraph("", emptyList(), emptyList()), emptyMap()),
+    // null until the parse for the text shown has finished, so a stale or partial
+    // result can never be mistaken for a ready graph (which used to flash the raw
+    // block dump first).
+    val parsed by produceState<CfgView?>(
+        null,
         flowchartText,
         density,
         hGapPx,
@@ -326,6 +331,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             val g = parseCfgText(flowchartText)
             val widthPx = with(density) { nodeWidthFor(g).dp.toPx() }
             CfgView(
+                forText = flowchartText,
                 graph = g,
                 layouts = layoutCfgGraph(
                     graph = g,
@@ -339,8 +345,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             )
         }
     }
-    val graph = parsed.graph
-    val layouts = parsed.layouts
+    val ready = parsed?.takeIf { it.forText == flowchartText }
+    val graph = ready?.graph ?: CfgGraph("", emptyList(), emptyList())
+    val layouts = ready?.layouts ?: emptyMap()
     val nodeWidthDp = remember(graph) { nodeWidthFor(graph).dp }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -446,9 +453,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             ) {
                 when {
                     currentAddr == 0L -> Unit
-                    // Same spinner as "Decompiling the function": the card used to
-                    // be completely empty until the text arrived.
-                    flowchartPending || flowchartText.isEmpty() -> Row(
+                    // Same spinner as "Decompiling the function"; shown until the
+                    // graph for this exact text is parsed and laid out, so the raw
+                    // block dump never flashes first.
+                    flowchartPending || flowchartText.isEmpty() || ready == null -> Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(
