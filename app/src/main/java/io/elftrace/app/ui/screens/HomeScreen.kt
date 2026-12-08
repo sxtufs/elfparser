@@ -347,7 +347,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Binary analysis",
+                            text = "Bytecode & ELF",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.sp,
                             lineHeight = 11.sp,
