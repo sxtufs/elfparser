@@ -325,20 +325,14 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         Some(off) => off as usize,
         None => {
             return format!(
-                "{}\n",
-                codegen::c_comment(&format!(
-                    "Error: failed to resolve address 0x{:08x} to file offset",
-                    address
-                ))
+                "Error: failed to resolve address 0x{:08x} to file offset\n",
+                address
             )
         }
     };
 
     if offset >= ctx.raw.len() {
-        return format!(
-            "{}\n",
-            codegen::c_comment("Error: offset out of file bounds")
-        );
+        return "Error: offset out of file bounds\n".to_string();
     }
 
     if !ctx.is_executable_address(fn_range.start) {
@@ -346,11 +340,8 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
             .get_section_name_for_vaddr(fn_range.start)
             .unwrap_or_else(|| "data".to_string());
         return format!(
-            "{}\n",
-            codegen::c_comment(&format!(
-                "Control Flow Graph unavailable: '{}' is data, not code ({}).",
-                fn_range.name, section
-            ))
+            "Control Flow Graph unavailable: '{}' is data, not code ({}).\n",
+            fn_range.name, section
         );
     }
 

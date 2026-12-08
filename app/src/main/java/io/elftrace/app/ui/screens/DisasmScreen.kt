@@ -302,7 +302,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Eyebrow("NO INSTRUCTIONS")
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Nothing decoded at this address. Pick a function in Files, or jump with Go to.",
+                        text = "Nothing decoded at this address.",
                         color = colors.textSecondary,
                         fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
