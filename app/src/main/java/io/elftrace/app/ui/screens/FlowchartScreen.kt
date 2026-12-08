@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -70,6 +72,25 @@ private data class CfgGraph(
     val blocks: List<CfgBlock>,
     val edges: List<CfgEdge>
 )
+
+/// Parsed CFG together with its laid-out nodes: one off-thread result, so the
+/// tab never parses twice or shows nodes at a stale width.
+private data class CfgView(
+    val graph: CfgGraph,
+    val layouts: Map<Int, NodeLayout>
+)
+
+/// Block width that fits the widest instruction line instead of a fixed width
+/// (a fixed 290dp left dead space on short blocks; a fixed 230dp truncated long
+/// operands). Monospace 10sp advance is ~6.2dp/char; the addr (72dp) and
+/// mnemonic (54dp) columns are fixed, plus horizontal padding.
+private fun nodeWidthFor(graph: CfgGraph): Float {
+    val maxOperandChars = graph.blocks
+        .flatMap { it.instructions }
+        .maxOfOrNull { it.operands.length } ?: 0
+    val contentDp = 72f + 54f + 16f + (maxOperandChars * 6.3f) + 18f
+    return contentDp.coerceIn(210f, 380f)
+}
 
 private data class NodeLayout(
     val block: CfgBlock,
@@ -275,38 +296,47 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
 
-    val graph = remember(flowchartText) { parseCfgText(flowchartText) }
     val density = LocalDensity.current
-
-    // Size blocks to fit the widest instruction line instead of a fixed width
-    // (a fixed 290dp left dead space on short blocks; a fixed 230dp truncated
-    // long operands). Monospace 10sp advance is ~6.2dp/char; the addr (72dp) and
-    // mnemonic (54dp) columns are fixed, plus horizontal padding.
-    val nodeWidthDp = remember(graph) {
-        val maxOperandChars = graph.blocks
-            .flatMap { it.instructions }
-            .maxOfOrNull { it.operands.length } ?: 0
-        val contentDp = 72f + 54f + 16f + (maxOperandChars * 6.3f) + 18f
-        contentDp.coerceIn(210f, 380f).dp
-    }
-    val nodeWidthPx = with(density) { nodeWidthDp.toPx() }
     val hGapPx = with(density) { 44.dp.toPx() }
     val vGapPx = with(density) { 64.dp.toPx() }
     val headerHeightPx = with(density) { 34.dp.toPx() }
     val lineHeightPx = with(density) { 16.dp.toPx() }
     val footerHeightPx = with(density) { 28.dp.toPx() }
 
-    val layouts = remember(graph, nodeWidthPx) {
-        layoutCfgGraph(
-            graph = graph,
-            nodeWidthPx = nodeWidthPx,
-            hGapPx = hGapPx,
-            vGapPx = vGapPx,
-            headerHeightPx = headerHeightPx,
-            lineHeightPx = lineHeightPx,
-            footerHeightPx = footerHeightPx
-        )
+    // Parsing the CFG and laying out every block costs tens of milliseconds on a
+    // sizeable function, and both used to run inside `remember`, i.e. on the UI
+    // thread on the frame that switched to this tab (and again on every key change
+    // here). They now run off it; the tab shows a short building hint until done.
+    val parsed by produceState(
+        CfgView(CfgGraph("", emptyList(), emptyList()), emptyMap()),
+        flowchartText,
+        density,
+        hGapPx,
+        vGapPx,
+        headerHeightPx,
+        lineHeightPx,
+        footerHeightPx
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val g = parseCfgText(flowchartText)
+            val widthPx = with(density) { nodeWidthFor(g).dp.toPx() }
+            CfgView(
+                graph = g,
+                layouts = layoutCfgGraph(
+                    graph = g,
+                    nodeWidthPx = widthPx,
+                    hGapPx = hGapPx,
+                    vGapPx = vGapPx,
+                    headerHeightPx = headerHeightPx,
+                    lineHeightPx = lineHeightPx,
+                    footerHeightPx = footerHeightPx
+                )
+            )
+        }
     }
+    val graph = parsed.graph
+    val layouts = parsed.layouts
+    val nodeWidthDp = remember(graph) { nodeWidthFor(graph).dp }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember(flowchartText) { mutableStateOf(0.85f) }
@@ -411,7 +441,14 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             ) {
                 if (flowchartText.isNotEmpty()) {
                     Text(
-                        text = flowchartText,
+                        // While a large graph is still being parsed, the raw text
+                        // is not laid out here: hundreds of KB would cost more than
+                        // the parse it is waiting for.
+                        text = if (flowchartText.length <= 2_000) {
+                            flowchartText
+                        } else {
+                            "Building the graph…"
+                        },
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp
