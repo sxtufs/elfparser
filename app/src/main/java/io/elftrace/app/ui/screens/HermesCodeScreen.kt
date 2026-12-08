@@ -499,9 +499,9 @@ internal fun HermesPatchEditor(
                         .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Name left in a quiet tag chip, actions right: the same
+                    // Name left as the screen title, actions right: the same
                     // "Cancel | Primary" pairing every other dialog ends in,
-                    // with the chip taking the slack so a long name ellipsises
+                    // with the title taking the slack so a long name ellipsises
                     // instead of squeezing the buttons.
                     Box(
                         modifier = Modifier
@@ -509,22 +509,16 @@ internal fun HermesPatchEditor(
                             .padding(end = 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        Surface(
-                            color = colors.card,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = function.name.ifBlank { "fn_${function.id}" },
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                textAlign = TextAlign.Start,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = function.name.ifBlank { "fn_${function.id}" },
+                            textAlign = TextAlign.Start,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     DialogSecondaryButton(
                         label = "Cancel",
