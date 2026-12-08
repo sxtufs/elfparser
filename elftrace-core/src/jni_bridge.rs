@@ -721,7 +721,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 let mut warnings: Vec<serde_json::Value> = Vec::new();
                 if run.stop_reason == "instruction_limit" {
                     warnings.push(serde_json::json!(
-                        "stopped at the instruction budget; the result is partial"
+                        "instruction budget reached; result is partial"
                     ));
                 }
                 if let Some(hint) = run
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 }
                 if run.skipped_relocations > 0 {
                     warnings.push(serde_json::json!(format!(
-                        "{} relocation(s) were left unresolved",
+                        "{} unresolved relocations",
                         run.skipped_relocations
                     )));
                 }
