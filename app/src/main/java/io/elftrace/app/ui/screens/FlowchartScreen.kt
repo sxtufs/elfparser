@@ -94,6 +94,23 @@ private fun nodeWidthFor(graph: CfgGraph): Float {
     return contentDp.coerceIn(210f, 380f)
 }
 
+/// Pan that puts a block's centre on the point the tab opens at (horizontal
+/// centre, upper third) at [scale]. Used both when the canvas draws itself for
+/// the first time and when a block is centred on demand, so an untouched view
+/// and a reset one land in the same place.
+internal fun flowchartPanFor(
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    viewportWidth: Float,
+    viewportHeight: Float,
+    scale: Float
+): Offset = Offset(
+    x = viewportWidth / 2f - (x + width / 2f) * scale,
+    y = viewportHeight / 3f - (y + height / 2f) * scale
+)
+
 private data class NodeLayout(
     val block: CfgBlock,
     val x: Float,
@@ -351,26 +368,35 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember(flowchartText) { mutableStateOf(0.85f) }
-    var pan by remember(flowchartText) { mutableStateOf(Offset.Zero) }
+    // null until the view is moved by hand: the canvas then draws itself on the
+    // entry block (see the graphics layer below), so its very first frame is
+    // already centred. Seeding this to Offset.Zero painted the top-left corner
+    // first — a slice of the block cards — and the centring effect moved it one
+    // frame later, which read as a blink from text to graph.
+    var pan by remember(flowchartText) { mutableStateOf<Offset?>(null) }
     var selectedBlockId by remember(flowchartText) { mutableStateOf<Int?>(null) }
+    val entryId = remember(layouts) {
+        if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull()
+    }
+    val entryLayout = remember(layouts, entryId) { entryId?.let { layouts[it] } }
 
     fun centerOnBlock(blockId: Int) {
         val node = layouts[blockId] ?: return
         if (viewportSize.width == 0 || viewportSize.height == 0) return
-        val cx = node.x + node.width / 2f
-        val cy = node.y + node.height / 2f
-        pan = Offset(
-            x = viewportSize.width / 2f - cx * scale,
-            y = viewportSize.height / 3f - cy * scale
+        pan = flowchartPanFor(
+            node.x,
+            node.y,
+            node.width,
+            node.height,
+            viewportSize.width.toFloat(),
+            viewportSize.height.toFloat(),
+            scale
         )
         selectedBlockId = blockId
     }
 
-    LaunchedEffect(layouts, viewportSize) {
-        if (layouts.isNotEmpty() && viewportSize.width > 0 && pan == Offset.Zero) {
-            val firstId = if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull() ?: 0
-            centerOnBlock(firstId)
-        }
+    LaunchedEffect(entryId) {
+        if (selectedBlockId == null && entryId != null) selectedBlockId = entryId
     }
 
     Column(
@@ -475,7 +501,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val oldScale = scale
                             val newScale = (oldScale * zoomChange).coerceIn(0.25f, 2.2f)
                             val factor = newScale / oldScale
-                            pan = (pan - centroid) * factor + centroid + panChange
+                            val base = pan ?: entryLayout?.let {
+                                flowchartPanFor(
+                                    it.x, it.y, it.width, it.height,
+                                    size.width.toFloat(), size.height.toFloat(), scale
+                                )
+                            } ?: Offset.Zero
+                            pan = (base - centroid) * factor + centroid + panChange
                             scale = newScale
                         }
                     }
@@ -484,8 +516,17 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationX = pan.x
-                            translationY = pan.y
+                            // Draw on the entry block until the view is moved,
+                            // so the frame the graph first appears in is the one
+                            // the user keeps looking at.
+                            val drawn = pan ?: entryLayout?.let {
+                                flowchartPanFor(
+                                    it.x, it.y, it.width, it.height,
+                                    size.width, size.height, scale
+                                )
+                            } ?: Offset.Zero
+                            translationX = drawn.x
+                            translationY = drawn.y
                             scaleX = scale
                             scaleY = scale
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
