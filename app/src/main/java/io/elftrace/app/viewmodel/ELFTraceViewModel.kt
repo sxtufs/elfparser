@@ -1202,7 +1202,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (address == 0L) {
                 // Address 0 is an undefined import, not executable code.
                 _instructions.value = emptyList()
-                _decompileText.value = "// selected symbol is an unresolved import (address 0)"
+                _decompileText.value =
+                    "/* selected symbol is an unresolved import (address 0) */"
                 _flowchartText.value = ""
                 return@launch
             }

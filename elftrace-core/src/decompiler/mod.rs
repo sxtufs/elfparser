@@ -342,18 +342,15 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     }
 
     if !ctx.is_executable_address(fn_range.start) {
+        let section = ctx
+            .get_section_name_for_vaddr(fn_range.start)
+            .unwrap_or_else(|| "data".to_string());
         return format!(
-            "{}\n{}\n{}\n",
+            "{}\n",
             codegen::c_comment(&format!(
-                "Control Flow Graph unavailable: '{}' is data, not code.",
-                fn_range.name
-            )),
-            codegen::c_comment(&format!(
-                "It lives in the non-executable section ({}).",
-                ctx.get_section_name_for_vaddr(fn_range.start)
-                    .unwrap_or_else(|| "data".to_string())
-            )),
-            codegen::c_comment("Open the Decompile or Hex tab to inspect it.")
+                "Control Flow Graph unavailable: '{}' is data, not code ({}).",
+                fn_range.name, section
+            ))
         );
     }
 
