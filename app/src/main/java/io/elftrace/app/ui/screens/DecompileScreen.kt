@@ -238,6 +238,12 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val hermesJs by viewModel.hermesJs.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
+    // Built on demand: selecting a function no longer decompiles it, because that
+    // costs hundreds of milliseconds on a big library even when this tab is never
+    // opened. A patch only bumps the revision; the rebuild happens here.
+    val codeRevision by viewModel.codeRevision.collectAsState()
+    LaunchedEffect(currentAddr, codeRevision) { viewModel.requestDecompile() }
+    val decompilePending by viewModel.decompilePending.collectAsState()
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIdx by remember { mutableStateOf(0) }
@@ -488,7 +494,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
 
-                hermesBusy -> Row(
+                hermesBusy || decompilePending -> Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

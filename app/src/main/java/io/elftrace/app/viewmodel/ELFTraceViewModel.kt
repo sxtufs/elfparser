@@ -153,17 +153,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "hex", original, bytes)
             }
-            // Refresh the hex window / views regardless: on failure nothing
-            // changed, but re-reading keeps the display consistent with the
-            // actual buffer. The caller now sees the real success status.
+            // Re-read the hex window regardless: on failure nothing changed, but
+            // re-reading keeps the display consistent with the actual buffer.
+            // The caller now sees the real success status. Only a written byte
+            // range can change the listing, so the gate decides the rest.
             val alignedAddr = _hexStartAddress.value
             _hexBytes.value = b.readBytes(alignedAddr, 2048)
-            if (_currentAddress.value != 0L) {
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-            }
             launch(Dispatchers.Main) { onComplete(ok) }
+            if (ok) refreshAfterPatch(listOf(address until address + bytes.size))
         }
     }
 
@@ -285,6 +282,103 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _flowchartText = MutableStateFlow("")
     val flowchartText: StateFlow<String> = _flowchartText.asStateFlow()
+
+    /// Bumped whenever the loaded code changes. The C text and flowchart are
+    /// built lazily and compare their own build against this.
+    private val _codeRevision = MutableStateFlow(0L)
+    val codeRevision: StateFlow<Long> = _codeRevision.asStateFlow()
+
+    /// Address and revision the published C text / flowchart were built for.
+    private var decompileBuiltFor: Pair<Long, Long>? = null
+    private var flowchartBuiltFor: Pair<Long, Long>? = null
+
+    /// True while the on-demand decompile is running, so the tab can say so
+    /// instead of showing an empty panel.
+    private val _decompilePending = MutableStateFlow(false)
+    val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
+
+    /// Bytes covered by the 256 instructions `disassemble` returns.
+    private val listingBytes = 256L * 4
+
+    /// The text belongs to a function that is being replaced: never reuse it.
+    private fun invalidateLazyViews() {
+        decompileBuiltFor = null
+        flowchartBuiltFor = null
+    }
+
+    /// The bytes behind the listing, C text and flowchart changed. Decompiling
+    /// is the expensive part of a patch (hundreds of milliseconds on a big
+    /// library, seconds on a phone), so it is not redone here: the screen that
+    /// shows it asks for a rebuild through [requestDecompile] / [requestFlowchart].
+    private fun markCodeChanged() {
+        _codeRevision.value += 1
+    }
+
+    /// Build the C text for the function on screen when it is missing or stale.
+    /// Cheap to call: it only starts work when the revision moved.
+    fun requestDecompile() {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        val want = addr to _codeRevision.value
+        if (decompileBuiltFor == want) return
+        viewModelScope.launch(nativeDispatcher) {
+            if (decompileBuiltFor == want) return@launch
+            val b = _bridge.value ?: return@launch
+            _decompilePending.value = true
+            val text = b.decompile(addr)
+            _decompilePending.value = false
+            if (_currentAddress.value != addr) return@launch
+            decompileBuiltFor = want
+            _decompileText.value = text
+        }
+    }
+
+    /// Build the flowchart for the function on screen when it is missing or stale.
+    fun requestFlowchart() {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        val want = addr to _codeRevision.value
+        if (flowchartBuiltFor == want) return
+        viewModelScope.launch(nativeDispatcher) {
+            if (flowchartBuiltFor == want) return@launch
+            val b = _bridge.value ?: return@launch
+            val text = b.getFlowchartText(addr)
+            if (_currentAddress.value != addr) return@launch
+            flowchartBuiltFor = want
+            _flowchartText.value = text
+        }
+    }
+
+    /// Re-read the listing after a patch, unless the changed bytes lie outside
+    /// everything the views were built from: a plugin patch in another function
+    /// used to cost a re-disassembly and a full decompile for nothing.
+    /// [touched] is null when the changed range is unknown, which always refreshes.
+    private suspend fun refreshAfterPatch(touched: List<LongRange>?) {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        if (touched != null && touched.none { touchesFunction(addr, it) }) return
+        val b = _bridge.value ?: return
+        _instructions.value = b.disassemble(addr, 256)
+        markCodeChanged()
+    }
+
+    /// True when bytes in [touched] can change what the screens show for the
+    /// function at [addr]: its listing window, or the symbol's own extent (its
+    /// size, otherwise up to the next symbol). Unknown extent refreshes.
+    private fun touchesFunction(addr: Long, touched: LongRange): Boolean {
+        val windowEnd = addr + listingBytes
+        if (touched.first < windowEnd && touched.last >= addr) return true
+        val syms = _elfInfo.value?.syms ?: return true
+        val size = syms.filter { it.value == addr }.maxOfOrNull { it.size } ?: 0L
+        val end = if (size > 0) {
+            addr + size
+        } else {
+            val next = syms.asSequence().map { it.value }.filter { it > addr }.minOrNull()
+                ?: return true
+            maxOf(next, windowEnd)
+        }
+        return touched.first < end && touched.last >= addr
+    }
 
     private val _stringsList = MutableStateFlow<List<StringItem>>(emptyList())
     val stringsList: StateFlow<List<StringItem>> = _stringsList.asStateFlow()
@@ -834,6 +928,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _instructions.value = emptyList()
             _decompileText.value = ""
             _flowchartText.value = ""
+            _decompilePending.value = false
+            invalidateLazyViews()
             _hexBytes.value = ByteArray(0)
             _currentAddress.value = 0
             _selectedSymbolName.value = ""
@@ -1108,8 +1204,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             val b = _bridge.value ?: return@launch
             _instructions.value = b.disassemble(address, 256)
-            _decompileText.value = b.decompile(address)
-            _flowchartText.value = b.getFlowchartText(address)
+            // The C text and flowchart are built by their screens on demand:
+            // decompiling here would delay the listing with work nobody asked for.
+            _decompileText.value = ""
+            _flowchartText.value = ""
+            _decompilePending.value = false
+            invalidateLazyViews()
             loadHexDump(address, 2048)
             if (sessionKey.isNotEmpty()) store.savePosition(sessionKey, address, name)
         }
@@ -1240,9 +1340,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (res.success) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
+                refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
             }
         }
     }
@@ -1260,13 +1358,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (addr >= 0) {
                 if (sessionKey.isNotEmpty()) store.removeLatestJournalAt(sessionKey, addr)
                 _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
-                if (_currentAddress.value != 0L) {
-                    _instructions.value = b.disassemble(_currentAddress.value, 256)
-                    _decompileText.value = b.decompile(_currentAddress.value)
-                    _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-                }
             }
+            // Same order as the patches: confirm first, reload after. The undone
+            // byte count is not carried back, so the reload is not gated here.
             launch(Dispatchers.Main) { onComplete(addr) }
+            if (addr >= 0) refreshAfterPatch(null)
         }
     }
 
@@ -1304,22 +1400,22 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             var applied = 0
             var skipped = 0
+            val touched = mutableListOf<LongRange>()
             for (addr in addresses) {
                 val res = b.quickPatch(addr, 1 /* NOP */, false)
                 if (res.success) {
                     recordJournal(addr, "nop-caller", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                    touched += addr until addr + res.patched_bytes.size
                     applied++
                 } else {
                     skipped++
                 }
             }
             _undoDepth.value = b.undoLen()
-            if (_currentAddress.value != 0L) {
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-            }
+            // Confirm first, reload after. Call sites usually live in other
+            // functions, so the gate skips the re-disassembly for most of them.
             launch(Dispatchers.Main) { onComplete(applied, skipped) }
+            refreshAfterPatch(touched)
         }
     }
 
@@ -1352,11 +1448,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _selectedSymbolName.value = newName
                 val info = b.getInfo()
                 _elfInfo.value = info
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
             }
             launch(Dispatchers.Main) { onComplete(ok) }
+            // The name annotates the listing, so the reload is never skipped.
+            if (ok) refreshAfterPatch(null)
         }
     }
 
@@ -1372,9 +1467,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (res.success) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "assemble", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
+                refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
             }
         }
     }
@@ -1552,13 +1645,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (res.success) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(targetAddr, "plugin", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
-                if (_currentAddress.value != 0L) {
-                    _instructions.value = b.disassemble(_currentAddress.value, 256)
-                    _decompileText.value = b.decompile(_currentAddress.value)
-                    _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-                }
             }
+            // Confirm first, reload after: a finding in another function must not
+            // cost a re-disassembly of the one on screen, and the gate skips it.
             launch(Dispatchers.Main) { onComplete(res) }
+            if (res.success) {
+                refreshAfterPatch(listOf(targetAddr until targetAddr + res.patched_bytes.size))
+            }
         }
     }
 
@@ -1579,24 +1672,24 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             var applied = 0
             var skipped = 0
+            val touched = mutableListOf<LongRange>()
             for (f in findings) {
                 val patch = f.patch ?: continue
                 val targetAddr = f.address + patch.offset
                 val res = b.applyPluginPatch(targetAddr, patch.mode, patch.value)
                 if (res.success) {
                     recordJournal(targetAddr, "plugin", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                    touched += targetAddr until targetAddr + res.patched_bytes.size
                     applied++
                 } else {
                     skipped++
                 }
             }
             _undoDepth.value = b.undoLen()
-            if (_currentAddress.value != 0L) {
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-            }
+            // Confirm first, reload after; the gate only re-reads the function on
+            // screen when one of the applied ranges actually falls inside it.
             launch(Dispatchers.Main) { onComplete(applied, skipped) }
+            refreshAfterPatch(touched)
         }
     }
 
@@ -1629,12 +1722,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            if (!dryRun && report.applied > 0 && _currentAddress.value != 0L) {
-                _instructions.value = b.disassemble(_currentAddress.value, 256)
-                _decompileText.value = b.decompile(_currentAddress.value)
-                _flowchartText.value = b.getFlowchartText(_currentAddress.value)
-            }
             launch(Dispatchers.Main) { onComplete(report) }
+            if (!dryRun && report.applied > 0) {
+                val touched = report.entries
+                    .filter { it.status == "applied" }
+                    .map { e -> e.address until e.address + e.patched_bytes.size }
+                refreshAfterPatch(touched)
+            }
         }
     }
 }

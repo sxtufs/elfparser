@@ -267,6 +267,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val flowchartText by viewModel.flowchartText.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
+    // Built on demand, like the C text: the CFG is only parsed when this tab is up.
+    val codeRevision by viewModel.codeRevision.collectAsState()
+    LaunchedEffect(currentAddr, codeRevision) { viewModel.requestFlowchart() }
 
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
