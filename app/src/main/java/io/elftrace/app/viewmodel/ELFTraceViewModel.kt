@@ -297,6 +297,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _decompilePending = MutableStateFlow(false)
     val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
 
+    /// True while the on-demand CFG text is being read, so the Flowchart tab can
+    /// show a spinner instead of an empty card.
+    private val _flowchartPending = MutableStateFlow(false)
+    val flowchartPending: StateFlow<Boolean> = _flowchartPending.asStateFlow()
+
     /// Bytes covered by the 256 instructions `disassemble` returns.
     private val listingBytes = 256L * 4
 
@@ -338,14 +343,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val addr = _currentAddress.value
         if (addr == 0L) return
         val want = addr to _codeRevision.value
-        if (flowchartBuiltFor == want) return
+        // A blank text is never treated as "already built": that is how the tab
+        // ended up an empty card until it was re-entered.
+        if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return
         viewModelScope.launch(nativeDispatcher) {
-            if (flowchartBuiltFor == want) return@launch
+            if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return@launch
             val b = _bridge.value ?: return@launch
+            _flowchartPending.value = true
             val text = b.getFlowchartText(addr)
+            _flowchartPending.value = false
             if (_currentAddress.value != addr) return@launch
             flowchartBuiltFor = want
-            _flowchartText.value = text
+            _flowchartText.value = text.ifBlank {
+                "Control Flow Graph unavailable for this function."
+            }
         }
     }
 

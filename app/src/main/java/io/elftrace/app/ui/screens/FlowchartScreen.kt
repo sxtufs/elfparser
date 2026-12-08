@@ -290,7 +290,12 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val currentAddr by viewModel.currentAddress.collectAsState()
     // Built on demand, like the C text: the CFG is only parsed when this tab is up.
     val codeRevision by viewModel.codeRevision.collectAsState()
-    LaunchedEffect(currentAddr, codeRevision) { viewModel.requestFlowchart() }
+    val flowchartPending by viewModel.flowchartPending.collectAsState()
+    // Also keyed on "no text yet": a request whose address moved under it used to
+    // leave the tab blank until it was closed and opened again.
+    LaunchedEffect(currentAddr, codeRevision, flowchartText.isEmpty()) {
+        viewModel.requestFlowchart()
+    }
 
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
@@ -439,16 +444,27 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     .background(colors.card, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (flowchartText.isNotEmpty()) {
-                    Text(
-                        // While a large graph is still being parsed, the raw text
-                        // is not laid out here: hundreds of KB would cost more than
-                        // the parse it is waiting for.
-                        text = if (flowchartText.length <= 2_000) {
-                            flowchartText
-                        } else {
-                            "Building the graph…"
-                        },
+                when {
+                    currentAddr == 0L -> Unit
+                    // Same spinner as "Decompiling the function": the card used to
+                    // be completely empty until the text arrived.
+                    flowchartPending || flowchartText.isEmpty() -> Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Building the graph",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    else -> Text(
+                        text = flowchartText,
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp
