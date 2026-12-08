@@ -297,11 +297,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _decompilePending = MutableStateFlow(false)
     val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
 
-    /// True while the on-demand CFG text is being read, so the Flowchart tab can
-    /// show a spinner instead of an empty card.
-    private val _flowchartPending = MutableStateFlow(false)
-    val flowchartPending: StateFlow<Boolean> = _flowchartPending.asStateFlow()
-
     /// Bytes covered by the 256 instructions `disassemble` returns.
     private val listingBytes = 256L * 4
 
@@ -349,9 +344,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) {
             if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return@launch
             val b = _bridge.value ?: return@launch
-            _flowchartPending.value = true
             val text = b.getFlowchartText(addr)
-            _flowchartPending.value = false
             if (_currentAddress.value != addr) return@launch
             flowchartBuiltFor = want
             _flowchartText.value = text.ifBlank {

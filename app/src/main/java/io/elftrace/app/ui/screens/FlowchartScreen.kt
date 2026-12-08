@@ -292,7 +292,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val currentAddr by viewModel.currentAddress.collectAsState()
     // Built on demand, like the C text: the CFG is only parsed when this tab is up.
     val codeRevision by viewModel.codeRevision.collectAsState()
-    val flowchartPending by viewModel.flowchartPending.collectAsState()
     // Also keyed on "no text yet": a request whose address moved under it used to
     // leave the tab blank until it was closed and opened again.
     LaunchedEffect(currentAddr, codeRevision, flowchartText.isEmpty()) {
@@ -451,27 +450,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     .background(colors.card, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                when {
-                    currentAddr == 0L -> Unit
-                    // Same spinner as "Decompiling the function"; shown until the
-                    // graph for this exact text is parsed and laid out, so the raw
-                    // block dump never flashes first.
-                    flowchartPending || flowchartText.isEmpty() || ready == null -> Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Building the graph",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    else -> Text(
+                // The parse is quick enough here that a spinner would flash; the
+                // card simply stays empty until the graph for this text is ready,
+                // and the raw block dump is only shown when that is the whole result.
+                if (currentAddr != 0L && ready != null) {
+                    Text(
                         text = flowchartText,
                         color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,

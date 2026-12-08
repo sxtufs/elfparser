@@ -341,7 +341,7 @@ impl Emulation {
             ArchKind::X86_32 => "the first stack slot",
         };
         Some(format!(
-            "Null pointer in this/self ({}): no arguments passed.",
+            "this/self ({}) is null; no arguments were passed",
             this
         ))
     }
@@ -3361,8 +3361,7 @@ pub fn emulate_function(
     if opts.construct_this {
         if !registers.is_empty() {
             construct_note = Some(
-                "construct_this ignored: arguments were given, so the first is this/self"
-                    .to_string(),
+                "construct_this ignored: arguments given, first is this/self".to_string(),
             );
         } else if let Some((ctor, ctor_name)) = constructor_for(raw, target) {
             // A C++ constructor expects the caller's allocation in this/self
@@ -3376,7 +3375,7 @@ pub fn emulate_function(
                 );
             if receiver == 0 {
                 construct_note = Some(format!(
-                    "construct_this: no heap space for the {} byte object, so this/self stays null",
+                    "construct_this: no heap space for a {} byte object; this/self stays null",
                     CONSTRUCT_OBJECT_SIZE
                 ));
             } else {
@@ -3394,13 +3393,13 @@ pub fn emulate_function(
                     (Ok(()), None) => {}
                     (Err(e), _) => {
                         construct_note = Some(format!(
-                            "constructor {} did not finish ({}); the object is only partly built",
+                            "constructor {} did not finish ({}); object partly built",
                             ctor_name, e
                         ));
                     }
                     (_, Some(fault)) => {
                         construct_note = Some(format!(
-                            "constructor {} faulted: {} at {:#x}; the object is only partly built",
+                            "constructor {} faulted: {} at {:#x}; object partly built",
                             ctor_name, fault.access, fault.address
                         ));
                     }
@@ -3419,8 +3418,8 @@ pub fn emulate_function(
             st.last_block = 0;
         } else {
             construct_note = Some(format!(
-                "construct_this: no argument-less C++ constructor in the symbol table for {:#x}, \
-                 so this/self stays null",
+                "construct_this: no argument-less C++ constructor in the symbol table for {:#x}; \
+                 this/self stays null",
                 target
             ));
         }
@@ -3615,7 +3614,7 @@ pub fn emulate_function(
         st_notes.insert(
             0,
             format!(
-                "this/self is a synthetic zeroed 4 KiB block at {:#x}: the object the program would build was not available, so any field read returns 0",
+                "this/self is a synthetic zeroed 4 KiB block at {:#x}; field reads return 0",
                 heap_base
             ),
         );
@@ -3624,7 +3623,7 @@ pub fn emulate_function(
     // genuinely unsupported encoding, or a Thumb veneer entered in ARM mode.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
         st_notes.push(
-            "ARM32: the engine rejected this instruction encoding; it is not VFP, which does run"
+            "ARM32: unsupported instruction encoding, not VFP (which does run)"
                 .to_string(),
         );
     }
@@ -3653,9 +3652,7 @@ pub fn emulate_function(
         constructed,
         construct_note,
         lock_note: waited_for_lock.then(|| {
-            "another emulation was already running in this process, so this run waited for it; \
-             the wait is not part of the emulated function's time"
-                .to_string()
+            "waited for the emulation lock; wait time excluded".to_string()
         }),
         jni,
     })
