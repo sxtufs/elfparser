@@ -72,11 +72,14 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
 
 - `libnative_rt.so` is linked with `-static-libstdc++`: the app ships only
   `libelftrace.so` and this library, so nothing would provide `libc++_shared.so`.
-- Only six symbols leave the library: the C entry points listed in `exports.map`.
-  The archive is linked with `--whole-archive`, so without the map Ghidra's
-  ~6,400 `ghidra::` symbols land in `.dynsym`; `build-android.sh` compiles with
-  `-fvisibility=hidden`, exports those six explicitly and fails the build if the
-  dynamic export list is anything else.
+- Hiding the internal symbols is **opt-in**: `EXPORT_HIDING=1` compiles with
+  `-fvisibility=hidden`, links with `exports.map` and fails the build unless the
+  dynamic export list is six. The default build leaves the ~9,600 `ghidra::` and
+  libc++ symbols exported, because that is the only build that ran: a
+  hidden-export rebuild of the identical 12.2 sources made the decompiler hang
+  on device (spinner never cleared, disassembly and flowchart queued behind it),
+  while the same code decodes fine on x86-64. Rebuilds must stay on the default
+  path until that difference is understood.
 - The backend needs four files in its spec directory, not just the `.sla`:
   `AARCH64.sla`, `AARCH64.ldefs`, `AARCH64.cspec`, `AARCH64.pspec`. With only
   the `.sla` present, `ghidra_open` throws and the process aborts.
