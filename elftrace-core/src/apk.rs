@@ -1323,7 +1323,15 @@ pub fn icon(package: &Package, bytes: &[u8]) -> Result<Icon, String> {
             .collect();
     }
     if candidates.is_empty() {
-        return Err("the package has no raster launcher icon".to_string());
+        return Err(match declared.as_deref() {
+            Some(path) if adaptive => format!(
+                "the launcher icon is an adaptive icon ({path}) with no raster layer; nothing to extract"
+            ),
+            Some(path) => format!(
+                "the declared launcher icon ({path}) has no raster file in the package"
+            ),
+            None => "the package declares no launcher icon and ships no raster one".to_string(),
+        });
     }
 
     candidates.sort_by(|a, b| {
