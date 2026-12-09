@@ -913,6 +913,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                         DialogSecondaryButton(
                             label = "XREFs",
                             enabled = !busy && picked != null,
+                            accent = true,
                             onClick = { picked?.let { viewModel.loadHermesStringXrefs(it) } }
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
