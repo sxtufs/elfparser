@@ -290,9 +290,8 @@ val DialogButtonShape = RoundedCornerShape(9.dp)
  * Outlined on the dialog border so the pair reads as one row of controls.
  *
  * [accent] marks the one outline action that only unlocks after a selection
- * (XREFs on a picked string): primary border and label while it can be pressed,
- * a faded outline and faded label while it cannot, so the two states differ in
- * weight as well as in colour.
+ * (XREFs on a picked string): a primary 1 dp border and primary label while it
+ * can be pressed, a faded outline and faded label while it cannot.
  */
 @Composable
 fun DialogSecondaryButton(
@@ -309,7 +308,7 @@ fun DialogSecondaryButton(
         modifier = modifier.height(DialogButtonHeight),
         shape = DialogButtonShape,
         border = BorderStroke(
-            if (accent && enabled) 1.5.dp else 1.dp,
+            1.dp,
             when {
                 !accent -> colors.border
                 enabled -> colors.primary
