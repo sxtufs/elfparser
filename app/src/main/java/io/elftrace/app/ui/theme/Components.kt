@@ -289,10 +289,9 @@ val DialogButtonShape = RoundedCornerShape(9.dp)
  * A quiet footer action (Cancel / No) paired with a [DialogPrimaryButton].
  * Outlined on the dialog border so the pair reads as one row of controls.
  *
- * [accent] marks an outline action that should read as the one highlighted
- * choice in its row (XREFs on a picked string, the MCP dialog's Settings): a
- * primary 1 dp border and primary label while it can be pressed, a faded
- * outline and faded label while it cannot.
+ * [accent] marks the one outline action that only unlocks after a selection
+ * (XREFs on a picked string): a primary 1 dp border and primary label while it
+ * can be pressed, a faded outline and faded label while it cannot.
  */
 @Composable
 fun DialogSecondaryButton(
