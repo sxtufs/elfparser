@@ -85,9 +85,12 @@ public:
       if (capa == (ArchitectureCapability *)0) return false;
       conf = capa->buildArchitecture(xmlpath, "default", &log);
       conf->init(store);
-      // 11.3.2 dropped Architecture::max_baddata; the old 2000-limit hack that
-      // kept literal-pool bodies from aborting has no replacement upstream.
-      if (capa->getName() == "xml") conf->readLoaderSymbols("::");
+      // libdecomp aborts a function after four undecodable bytes. Real ARM/Thumb
+      // code carries literal pools and straddling data, so the flow hits bad
+      // bytes and the whole listing is lost. Raise the limit so Ghidra emits an
+      // artificial halt there instead and the decoded body survives.
+      conf->max_baddata = 2000;
+      if (capa->getName() == "xml") conf->readLoaderSymbols();
       return true;
     } catch (std::exception &e) {
       log << "load: " << e.what() << "\n";
@@ -170,7 +173,7 @@ public:
     try {
       Address a(conf->getDefaultCodeSpace(), addr);
       std::string basename;
-      Scope *scope = conf->symboltab->findCreateScopeFromSymbolName(name, "::", basename, (Scope *)0);
+      Scope *scope = conf->symboltab->findCreateScopeFromSymbolName(name, basename, (Scope *)0);
       Funcdata *fd = scope->addFunction(a, name)->getFunction();
       if (fd->hasNoCode()) { out = "/* no code */"; return false; }
       applySignature(fd, name);
