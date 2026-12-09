@@ -61,11 +61,28 @@ object BinaryExport {
         }
         val uri = resolver.insert(collection, values)
             ?: throw IllegalStateException("MediaStore refused $displayName")
-        resolver.openOutputStream(uri)?.use { os -> os.write(bytes) }
-            ?: throw IllegalStateException("MediaStore gave no stream for $displayName")
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return "Download/$displayName"
+        try {
+            val stream = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("MediaStore gave no stream for $displayName")
+            stream.use { it.write(bytes) }
+        } catch (t: Throwable) {
+            // A row left pending is invisible in every file manager, and only the
+            // platform's own 7-day sweep would ever remove it.
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+        val clear = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+        resolver.update(uri, clear, null, null)
+        // The store renames a name it already holds ("name (1).so"), so the
+        // path the user is shown has to be the name the row actually got.
+        return "Download/${storedName(resolver, uri) ?: displayName}"
     }
+
+    /** The display name the store gave [uri], or null when it cannot be read. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun storedName(resolver: android.content.ContentResolver, uri: android.net.Uri): String? =
+        runCatching {
+            resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
 }

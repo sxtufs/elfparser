@@ -79,8 +79,17 @@ class McpServerService : Service() {
         val port = intent?.getIntExtra(EXTRA_PORT, McpServer.port(this))
             ?: McpServer.port(this)
         // startForeground must come quickly on Android 8+; post a placeholder
-        // first, then update it with the real result.
-        startForegroundCompat(buildNotification("Starting MCP server…", null))
+        // first, then update it with the real result. Android 12+ refuses the
+        // call outright when the process was restarted in the background
+        // (`START_STICKY`) or when the dataSync budget is spent, and letting that
+        // exception escape kills the app, so the service stops instead.
+        try {
+            startForegroundCompat(buildNotification("Starting MCP server…", null))
+        } catch (_: RuntimeException) {
+            McpServer.publishRunning(false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val token = McpServer.activeToken(this)
         // The inbox under /storage/emulated/0/Android/data/<pkg>/files/mcp is the
         // one place the app can read without a storage grant, so it is where the
@@ -119,6 +128,33 @@ class McpServerService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * Android 15+ caps a `dataSync` foreground service at six hours in any
+     * 24-hour window and calls this when the budget is spent; returning without
+     * stopping raises `RemoteServiceException` and takes the process with it. A
+     * server left running overnight lands here, so it is closed cleanly and the
+     * notification says why instead of the switch silently turning itself off.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) = serverTimedOut()
+
+    override fun onTimeout(startId: Int) = serverTimedOut()
+
+    private fun serverTimedOut() {
+        val manager = getSystemService(NotificationManager::class.java)
+        JNIBridge.stopMcp()
+        McpServer.publishRunning(false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        manager.notify(
+            NOTIFICATION_ID,
+            buildNotification(
+                "Stopped by Android's foreground-service time limit. Turn the server back on to continue.",
+                null,
+                ongoing = false
+            )
+        )
+        stopSelf()
+    }
+
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -127,7 +163,7 @@ class McpServerService : Service() {
         }
     }
 
-    private fun buildNotification(text: String, url: String?): Notification {
+    private fun buildNotification(text: String, url: String?, ongoing: Boolean = true): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -149,7 +185,7 @@ class McpServerService : Service() {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setShowWhen(false)
-            .setOngoing(true)
+            .setOngoing(ongoing)
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
         return builder.build()

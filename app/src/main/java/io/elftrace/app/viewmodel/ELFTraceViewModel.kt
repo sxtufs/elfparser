@@ -325,11 +325,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
-            val text = b.decompile(addr)
-            _decompilePending.value = false
+            val text: String? = try {
+                b.decompile(addr)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Without this the panel spins forever, and because the stale
+                // build was invalidated the previous function's text would be
+                // what the new one's header shows.
+                null
+            } finally {
+                _decompilePending.value = false
+            }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            _decompileText.value = text
+            _decompileText.value = text ?: "// Decompilation failed for this function."
         }
     }
 
@@ -344,12 +354,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) {
             if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return@launch
             val b = _bridge.value ?: return@launch
-            val text = b.getFlowchartText(addr)
+            val text: String? = try {
+                b.getFlowchartText(addr)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (_currentAddress.value != addr) return@launch
             flowchartBuiltFor = want
-            _flowchartText.value = text.ifBlank {
-                "Control Flow Graph unavailable for this function."
-            }
+            _flowchartText.value = text?.takeIf { it.isNotBlank() }
+                ?: "Control Flow Graph unavailable for this function."
         }
     }
 

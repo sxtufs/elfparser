@@ -56,8 +56,13 @@ data class ElfInfo(
      *  the image carries no executable section flags to judge by, treat every
      *  address as a candidate rather than emptying the list. */
     fun isExecutable(address: Long): Boolean {
-        val exec = sections.filter { it.flags.contains('X') }
-        return exec.isEmpty() || exec.any { address >= it.vaddr && address < it.vaddr + it.size }
+        var sawExecutable = false
+        for (section in sections) {
+            if (!section.flags.contains('X')) continue
+            sawExecutable = true
+            if (address >= section.vaddr && address < section.vaddr + section.size) return true
+        }
+        return !sawExecutable
     }
 
     /** Argument-less constructor of the class that owns [address], or null.
@@ -90,6 +95,26 @@ data class ElfInfo(
         }
     }
 }
+
+/** [query] as the digits of an address prefix: what is left of `0x7F1` after
+ *  the `0x`, or null when the text holds a letter past `f`, whose needle can
+ *  never occur in a hex address. Callers use the null to skip formatting one
+ *  address per row while the user types a name. */
+fun hexQueryOf(query: String): String? {
+    val clean = query.trim().removePrefix("0x").removePrefix("0X")
+    if (clean.isEmpty()) return null
+    for (c in clean) {
+        if (!(c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F')) return null
+    }
+    return clean
+}
+
+/** [value] as upper-case hex padded to 8 digits, in ASCII digits.
+ *  `String.format("%08X", …)` follows the device locale and prints a locale's
+ *  own digits (Arabic-Indic on an `ar` device), which never matches a typed
+ *  address. */
+fun addressHex(value: Long): String =
+    java.lang.Long.toHexString(value).uppercase().padStart(8, '0')
 
 data class SymsDTO(
     val sym: String = "",
