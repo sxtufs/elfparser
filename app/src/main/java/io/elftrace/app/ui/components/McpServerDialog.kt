@@ -206,7 +206,11 @@ fun McpServerDialog(
                         Spacer(Modifier.width(8.dp))
                         DialogPrimaryButton(label = "Save", onClick = { applySettings() })
                     } else {
-                        DialogSecondaryButton(label = "Settings", onClick = { showSettings = true })
+                        DialogSecondaryButton(
+                            label = "Settings",
+                            accent = true,
+                            onClick = { showSettings = true }
+                        )
                         Spacer(Modifier.width(8.dp))
                         DialogCloseButton(onClick = onDismiss)
                     }
