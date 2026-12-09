@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +24,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.ui.WindowLayout
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow

@@ -21,11 +21,6 @@ pub const MIN_PREFIX: usize = 8;
 /// carrying it — beyond this it is a blob, not a built-up copy of the literal.
 pub const MAX_PREFIX_GROWTH: usize = 128;
 
-/// Native libraries read from one package, and how many string literals each
-/// was scanned for.
-const MAX_LIBRARIES: usize = 16;
-/// Largest native library scanned in full; bigger ones are skipped.
-const MAX_LIBRARY_BYTES: usize = 64 << 20;
 /// Upper bound on DEX strings looked at, so a huge APK cannot stall the call.
 const MAX_DEX_STRINGS: usize = 200_000;
 
@@ -281,30 +276,6 @@ pub fn dex_strings(package: &crate::apk::Package, bytes: &[u8]) -> BTreeSet<Stri
                 break;
             }
         }
-    }
-    out
-}
-
-/// Native libraries of a package that could be read, keyed by member name.
-pub fn native_sets(
-    package: &crate::apk::Package,
-    bytes: &[u8],
-) -> BTreeMap<String, BTreeSet<String>> {
-    let mut out = BTreeMap::new();
-    for entry in &package.entries {
-        if entry.kind != "native" {
-            continue;
-        }
-        if out.len() >= MAX_LIBRARIES {
-            break;
-        }
-        if entry.size as usize > MAX_LIBRARY_BYTES {
-            continue;
-        }
-        let Ok(data) = crate::apk::extract(bytes, entry) else {
-            continue;
-        };
-        out.insert(entry.name.clone(), native_strings(&data));
     }
     out
 }

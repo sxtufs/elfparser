@@ -35,7 +35,7 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
     // reducible. An indirect-branch block simply has no statically-known succ
     // edges (see CfGraph::from_blocks), so it behaves like a terminator here and
     // contributes no spurious back-edges. The single authority for "did we lose
-    // control-flow edges" is now structure_function's all_indirect_resolved gate.
+    // control-flow edges" is now structure_with_tables' all_indirect_resolved gate.
     let dom = dominators(g);
     let mut back_edges = Vec::new();
 

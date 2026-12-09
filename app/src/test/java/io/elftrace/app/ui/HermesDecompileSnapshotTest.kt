@@ -65,7 +65,6 @@ import io.elftrace.app.ui.screens.HermesCallRow
 import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesStringsEmptyState
 import io.elftrace.app.ui.screens.HermesXrefRow
-import io.elftrace.app.ui.screens.HEX_BYTES_PER_ROW
 import io.elftrace.app.ui.screens.HEX_COLUMN_WIDTH
 import io.elftrace.app.ui.screens.chunkCode
 import io.elftrace.app.ui.screens.highlightPseudoC

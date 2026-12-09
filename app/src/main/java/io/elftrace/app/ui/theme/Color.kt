@@ -79,6 +79,4 @@ val LocalELFTraceColors = compositionLocalOf { DarkThemeColors }
 // Fallback accents for code outside a composition.
 val CyanAccent get() = Color(0xFF00ACC1)
 val GreenAccent get() = Color(0xFF4CAF50)
-// Warm sand, not signal orange: annotation must never outrank disassembly text.
-val AmberAccent get() = Color(0xFFD4A72C)
 val RedAccent get() = Color(0xFFE53935)
