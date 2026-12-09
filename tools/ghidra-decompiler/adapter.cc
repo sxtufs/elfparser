@@ -215,7 +215,11 @@ static char *dupstr(const std::string &s) {
 // C entry points for JNI / tests. Load once, decompile many.
 // Nothing may propagate out of these: an escaping C++ exception terminates the
 // Android process, so every entry point reports failure through its return.
-extern "C" int ghidra_open(const char *home, const char *xmlpath) {
+// <exports.map> lists exactly these names; the Android build compiles with
+// -fvisibility=hidden, so the attribute is what keeps them exported.
+#define GHIDRA_EXPORT extern "C" __attribute__((visibility("default")))
+
+GHIDRA_EXPORT int ghidra_open(const char *home, const char *xmlpath) {
   using namespace ghidra;
   if (startFailed) return -1;
   try {
@@ -237,7 +241,7 @@ extern "C" int ghidra_open(const char *home, const char *xmlpath) {
   }
 }
 
-extern "C" char *ghidra_decompile_addr(unsigned long long addr, const char *name) {
+GHIDRA_EXPORT char *ghidra_decompile_addr(unsigned long long addr, const char *name) {
   try {
     if (!engine) return dupstr("/* no architecture */");
     std::string out;
@@ -248,7 +252,7 @@ extern "C" char *ghidra_decompile_addr(unsigned long long addr, const char *name
   }
 }
 
-extern "C" int ghidra_set_signature(const char *name, int ret, const int *params, int nparams) {
+GHIDRA_EXPORT int ghidra_set_signature(const char *name, int ret, const int *params, int nparams) {
   try {
     if (!engine) return -1;
     std::vector<int> kinds;
@@ -261,8 +265,8 @@ extern "C" int ghidra_set_signature(const char *name, int ret, const int *params
   }
 }
 
-extern "C" int ghidra_set_context(const char *name, long long value,
-                                 unsigned long long lo, unsigned long long hi) {
+GHIDRA_EXPORT int ghidra_set_context(const char *name, long long value,
+                                     unsigned long long lo, unsigned long long hi) {
   try {
     if (!engine) return -1;
     engine->setContext(std::string(name), value, lo, hi);
@@ -273,13 +277,13 @@ extern "C" int ghidra_set_context(const char *name, long long value,
   }
 }
 
-extern "C" const char *ghidra_last_error(void) {
+GHIDRA_EXPORT const char *ghidra_last_error(void) {
   static std::string s;
   s = engine ? engine->logText() : "/* no engine */";
   return s.c_str();
 }
 
-extern "C" void ghidra_close(void) {
+GHIDRA_EXPORT void ghidra_close(void) {
   try {
     delete engine;
     if (started) ghidra::shutdownDecompilerLibrary();
