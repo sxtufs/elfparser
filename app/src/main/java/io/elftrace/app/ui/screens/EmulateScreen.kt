@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
+import io.elftrace.app.core.models.addressHex
+import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
@@ -53,16 +55,18 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     var recovering by remember { mutableStateOf(false) }
 
     val functions = remember(info, filter) {
-        val all = info?.syms.orEmpty()
-            .filter { it.value != 0L && info!!.isExecutable(it.value) }
+        val image = info ?: return@remember emptyList()
+        val all = image.syms
+            .filter { it.value != 0L && image.isExecutable(it.value) }
             .distinctBy { it.value }
             .sortedBy { it.value }
         if (filter.isBlank()) all
         else {
-            val q = filter.trim().removePrefix("0x").removePrefix("0X")
+            val q = hexQueryOf(filter)
+            val needle = filter.trim()
             all.filter {
-                it.displayName.contains(filter.trim(), ignoreCase = true) ||
-                    (q.isNotEmpty() && "%08X".format(it.value).contains(q, ignoreCase = true))
+                it.displayName.contains(needle, ignoreCase = true) ||
+                    (q != null && addressHex(it.value).contains(q, ignoreCase = true))
             }
         }
     }

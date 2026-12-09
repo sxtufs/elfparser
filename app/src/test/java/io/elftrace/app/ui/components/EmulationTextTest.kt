@@ -1,10 +1,16 @@
 package io.elftrace.app.ui.components
 
+import io.elftrace.app.core.models.ElfInfo
+import io.elftrace.app.core.models.ElfSectionDTO
+import io.elftrace.app.core.models.addressHex
+import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.screens.plural
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class EmulationTextTest {
     @Test
@@ -111,5 +117,53 @@ class EmulationTextTest {
         assertEquals("0 MATCHES", plural(0, "match", "matches").uppercase())
         assertEquals("1 plugin", plural(1, "plugin"))
         assertEquals("3 plugins", plural(3, "plugin"))
+    }
+
+    private fun image(vararg sections: ElfSectionDTO) = ElfInfo(sections = sections.toList())
+
+    @Test
+    fun executableSectionsAreMatchedUpToButNotIncludingTheirEnd() {
+        val info = image(
+            ElfSectionDTO(name = ".text", flags = "AX", vaddr = 0x1000, size = 0x100),
+            ElfSectionDTO(name = ".data", flags = "WA", vaddr = 0x2000, size = 0x100)
+        )
+        assertTrue(info.isExecutable(0x1000))
+        assertTrue(info.isExecutable(0x10FF))
+        assertFalse("the end address belongs to the next section", info.isExecutable(0x1100))
+        assertFalse(info.isExecutable(0x2000))
+    }
+
+    @Test
+    fun anImageWithNoExecutableFlagsTreatsEveryAddressAsACandidate() {
+        val info = image(ElfSectionDTO(name = ".data", flags = "WA", vaddr = 0x2000, size = 0x100))
+        assertTrue(info.isExecutable(0x2000))
+        assertTrue(info.isExecutable(0x9000))
+        assertTrue(image().isExecutable(0x9000))
+    }
+
+    @Test
+    fun onlyATypedHexPrefixIsReadAsAnAddress() {
+        assertEquals("7F1", hexQueryOf(" 0x7F1 "))
+        assertEquals("10", hexQueryOf("10"))
+        assertNull("a name can never match a hex address", hexQueryOf("printf"))
+        assertNull(hexQueryOf(""))
+        assertNull(hexQueryOf("0x"))
+    }
+
+    @Test
+    fun addressesFormatInAsciiHexWhateverTheDeviceLocale() {
+        assertEquals("00000028", addressHex(0x28))
+        assertEquals("7F1234567890", addressHex(0x7F1234567890))
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            assertEquals(
+                "the same digits the user types",
+                "00000028",
+                addressHex(0x28)
+            )
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

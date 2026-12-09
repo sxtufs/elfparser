@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.StringItem
 import io.elftrace.app.core.models.XRefItem
+import io.elftrace.app.core.models.addressHex
+import io.elftrace.app.core.models.hexQueryOf
 import kotlinx.coroutines.delay
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -51,13 +53,13 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         stringXrefs.associate { it.strAddr to it.codeAddr }
     }
 
-    val cleanHex = search.trim().removePrefix("0x").removePrefix("0X")
     val filtered = remember(search, stringsList, refFilter, xrefFor) {
+        val cleanHex = hexQueryOf(search)
         val base = if (search.isBlank()) stringsList
         else {
             stringsList.filter { item ->
                 item.string.contains(search, ignoreCase = true) ||
-                (cleanHex.isNotEmpty() && "%08X".format(item.vaddr).contains(cleanHex, ignoreCase = true))
+                (cleanHex != null && addressHex(item.vaddr).contains(cleanHex, ignoreCase = true))
             }
         }
         when (refFilter) {

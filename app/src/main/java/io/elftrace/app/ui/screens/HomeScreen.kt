@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
+import io.elftrace.app.core.models.addressHex
+import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.components.McpServerIcon
 import io.elftrace.app.ui.components.ThemeToggleIcon
@@ -810,7 +812,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(4.dp))
 
             val filteredSyms = remember(searchQuery, symFilter, info.syms) {
-                val cleanHex = searchQuery.trim().removePrefix("0x").removePrefix("0X")
+                val cleanHex = hexQueryOf(searchQuery)
                 info.syms.filter { sym ->
                     val matchesTab = when (symFilter) {
                         "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
@@ -819,9 +821,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                     val matchesQuery = searchQuery.isBlank() ||
                         sym.displayName.contains(searchQuery, ignoreCase = true) ||
-                        (cleanHex.isNotEmpty() && "%08X".format(sym.value).contains(cleanHex, ignoreCase = true))
+                        (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
                     matchesTab && matchesQuery
-                }
+                }.distinctBy { it.value }
             }
 
             // Symbol list.
@@ -836,7 +838,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             ) {
                 itemsIndexed(
                     items = filteredSyms,
-                    key = { idx, sym -> "${idx}_${sym.value}_${sym.sym}" },
+                    // The address is the identity: it is unique in an image, so a
+                    // row keeps its state and its slot when the filter changes.
+                    key = { _, sym -> sym.value },
                     contentType = { _, _ -> "symbol_item" }
                 ) { _, sym ->
                     FlatRow(
