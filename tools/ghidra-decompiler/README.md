@@ -31,14 +31,16 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
 
 ## Prerequisites
 
-- Ghidra 11.3.2 sources plus the `lifting-bits/sleigh` CMake wrapper (Ghidra
-  12.2 needs JDK 25, so 11.3.2 is the safe pin).
+- Ghidra 12.2 sources plus the `lifting-bits/sleigh` CMake wrapper tag `v12.2`.
+  The pin must match the specs: `adapter.cc` uses `Architecture::max_baddata`
+  and the no-argument `readLoaderSymbols()`, which 11.3.2 does not have. Only
+  the C++ decompiler is built, so no JDK is involved.
 - `SLEIGHHOME` pointing at a directory that holds the processor specs. The set
   is not optional per-file: `startDecompilerLibrary` scans every `.ldefs` and
   resolves the `.cspec`/`.pspec` they name, so a missing sibling makes the whole
   architecture fail to open. `app/src/main/assets/sleigh/` therefore carries the
-  complete AArch64 set and the complete x86 set (specs taken from Ghidra 12.2;
-  the library is built from the 11.3.2 sources and loads them fine).
+  complete AArch64 set and the complete x86 set (specs taken from Ghidra 12.2,
+  the same version the library is built from).
 - Android: NDK r30, and `libdecomp.a` rebuilt with `CMAKE_POSITION_INDEPENDENT_CODE=ON`
   (a non-PIC archive fails to link with `R_AARCH64_ADR_PREL_PG_HI21`).
 
