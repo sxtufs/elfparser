@@ -418,3 +418,45 @@ fn function_calls_are_the_closure_edges_around_a_function() {
     }
     assert!(edges > 0, "the fixture creates no closures");
 }
+
+#[test]
+fn decompile_reflects_a_string_patch() {
+    let mut bundle = bundle("jsx_cycle_v96.hbc");
+
+    // Warm the cached parse before the bundle is rewritten.
+    bundle.decompile(0).expect("decompile before patch");
+
+    let mut chosen = None;
+    for string in bundle.strings(0, usize::MAX, "").items {
+        if string.identifier || string.value.len() < 4 {
+            continue;
+        }
+        let Some(xref) = bundle.string_xrefs(string.id).into_iter().next() else {
+            continue;
+        };
+        let js = bundle.decompile(xref.function_id).expect("decompile");
+        if js.contains(&string.value) {
+            chosen = Some((string, xref.function_id, js));
+            break;
+        }
+    }
+    let (string, function_id, before) =
+        chosen.expect("no referenced string literal in the fixture");
+
+    let replacement = "ELFTRACE_CACHE_INVALIDATION";
+    bundle
+        .patch_string(string.id, replacement)
+        .expect("patch string");
+
+    let after = bundle
+        .decompile(function_id)
+        .expect("decompile after patch");
+    assert_ne!(after, before, "decompile served the pre-patch bundle");
+    assert!(
+        after.contains(replacement),
+        "patched literal missing from the decompilation:\n{after}"
+    );
+
+    let fresh = HermesBundle::open(bundle.export().to_vec(), "patched.hbc").expect("re-parses");
+    assert_eq!(after, fresh.decompile(function_id).unwrap());
+}

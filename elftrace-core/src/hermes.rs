@@ -223,6 +223,10 @@ pub struct HermesBundle {
     /// Built on the first Calls question and reused, for the same reason: the
     /// scan decodes every function's instructions.
     closure_edges: OnceCell<Vec<(u32, u32, u32, String)>>,
+    /// Built from `parsed` on the first decompile and reused: constructing it
+    /// used to re-parse the whole bundle, which cost more than the function
+    /// being decompiled for every function under a few kilobytes.
+    decompiler: OnceCell<Decompiler>,
 }
 
 impl HermesBundle {
@@ -255,6 +259,7 @@ impl HermesBundle {
             patches: 0,
             string_xrefs: OnceCell::new(),
             closure_edges: OnceCell::new(),
+            decompiler: OnceCell::new(),
         })
     }
 
@@ -367,9 +372,10 @@ impl HermesBundle {
             stable: false,
             cascade: None,
         };
-        let bytes = &self.bytes;
+        let decompiler = self
+            .decompiler
+            .get_or_init(|| Decompiler::from_parts(self.parsed.clone(), self.format.clone()));
         with_worker_stack(|| {
-            let decompiler = Decompiler::new(bytes).map_err(|e| format!("parse bundle: {e}"))?;
             decompiler
                 .decompile_function(id, &options)
                 .map_err(|e| format!("decompile function {id}: {e}"))
@@ -592,6 +598,7 @@ impl HermesBundle {
                 // cached scan describes code that no longer exists.
                 self.string_xrefs = OnceCell::new();
                 self.closure_edges = OnceCell::new();
+                self.decompiler = OnceCell::new();
                 Ok(PatchReport {
                     patches: self.patches,
                     size_bytes: self.bytes.len(),
