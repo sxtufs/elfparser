@@ -7,16 +7,6 @@ use super::StructuredNode;
 use crate::decompiler::ir::{BinaryOp, IrBlock, IrExpr, IrFunction, IrStmt, IrType, UnaryOp};
 use std::collections::HashSet;
 
-pub fn structure_function(
-    ctx: &crate::elf_parser::ElfContext,
-    func: &IrFunction,
-    graph: &CfGraph,
-    loop_info: &LoopInfo,
-) -> Vec<StructuredNode> {
-    let jump_tables = recover_jump_tables(ctx, func);
-    structure_with_tables(func, graph, loop_info, &jump_tables)
-}
-
 /// Structure a function with an already-recovered jump-table map so callers
 /// can use the same tables for CFG edges (`CfGraph::connect_indirect_targets`)
 /// without recovering them twice.

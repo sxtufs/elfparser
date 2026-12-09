@@ -201,8 +201,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
-    fun getInfo(evaluateYara: Boolean = false): ElfInfo {
-        val json = info0(handle, evaluateYara)
+    fun getInfo(): ElfInfo {
+        val json = info0(handle, false)
         return try {
             gson.fromJson(json, ElfInfo::class.java) ?: ElfInfo()
         } catch (e: Exception) {

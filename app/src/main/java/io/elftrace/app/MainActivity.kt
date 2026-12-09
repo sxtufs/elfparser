@@ -103,8 +103,6 @@ class MainActivity : ComponentActivity() {
                                 Screen.Files -> HomeScreen(viewModel)
 
                                 Screen.Code -> {
-                                    val hermes by viewModel.hermesSummary.collectAsState()
-                                    val hermesActive = hermes != null
                                     // A bundle has no control-flow graph, so the
                                     // Flowchart tab is not offered while one is open.
                                     val codeTabs = if (hermesActive) {
@@ -115,7 +113,7 @@ class MainActivity : ComponentActivity() {
                                     // Index 2 means Hex in bundle mode and Flowchart
                                     // otherwise; the view model keeps the 0..3 ids.
                                     val selectedTab = if (hermesActive && codeTab == 3) 2 else codeTab
-                                    androidx.compose.runtime.LaunchedEffect(hermesActive) {
+                                    LaunchedEffect(hermesActive) {
                                         if (hermesActive && codeTab == 2) viewModel.codeSubTab.value = 0
                                     }
 
@@ -141,14 +139,12 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 Screen.Analysis -> {
-                                    val hermes by viewModel.hermesSummary.collectAsState()
-                                    val hermesActive = hermes != null
                                     // A bundle is not an address-mapped image, so
                                     // there is nothing to emulate: Strings stays
                                     // and Emulate is not offered.
                                     val analysisTabs =
                                         if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate")
-                                    androidx.compose.runtime.LaunchedEffect(hermesActive) {
+                                    LaunchedEffect(hermesActive) {
                                         if (hermesActive) viewModel.analysisSubTab.value = 0
                                     }
                                     Column(modifier = Modifier.fillMaxSize()) {

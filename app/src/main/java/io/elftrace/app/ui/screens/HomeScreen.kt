@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -1603,7 +1602,7 @@ private fun loadInstalledApps(pm: android.content.pm.PackageManager): List<Insta
                 appInfo.splitSourceDirs?.let { addAll(it.filterNotNull()) }
             }
             InstalledApp(
-                label = pm.getApplicationLabel(appInfo)?.toString() ?: appInfo.packageName,
+                label = pm.getApplicationLabel(appInfo).toString(),
                 pkg = appInfo.packageName,
                 apkPaths = paths
             )
