@@ -288,13 +288,19 @@ val DialogButtonShape = RoundedCornerShape(9.dp)
 /**
  * A quiet footer action (Cancel / No) paired with a [DialogPrimaryButton].
  * Outlined on the dialog border so the pair reads as one row of controls.
+ *
+ * [accent] marks the one outline action that only unlocks after a selection
+ * (XREFs on a picked string): primary border and label while it can be pressed,
+ * a faded outline and faded label while it cannot, so the two states differ in
+ * weight as well as in colour.
  */
 @Composable
 fun DialogSecondaryButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    accent: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
     OutlinedButton(
@@ -302,11 +308,18 @@ fun DialogSecondaryButton(
         enabled = enabled,
         modifier = modifier.height(DialogButtonHeight),
         shape = DialogButtonShape,
-        border = BorderStroke(1.dp, colors.border),
+        border = BorderStroke(
+            if (accent && enabled) 1.5.dp else 1.dp,
+            when {
+                !accent -> colors.border
+                enabled -> colors.primary
+                else -> colors.border.copy(alpha = 0.45f)
+            }
+        ),
         contentPadding = PaddingValues(horizontal = 16.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
-            contentColor = colors.textSecondary,
+            contentColor = if (accent) colors.primary else colors.textSecondary,
             disabledContentColor = colors.textSecondary.copy(alpha = 0.45f)
         )
     ) {
