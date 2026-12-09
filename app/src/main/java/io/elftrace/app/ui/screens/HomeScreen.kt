@@ -81,7 +81,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val coroutineScope = rememberCoroutineScope()
 
     val elfInfo by viewModel.elfInfo.collectAsState()
-    val registerNatives by viewModel.registerNatives.collectAsState()
     val currentFileName by viewModel.currentFileName.collectAsState()
     val recentSessions by viewModel.recentSessions.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -725,9 +724,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             var showSearch by remember { mutableStateOf(false) }
 
-            // Filter chips with the search toggle at the right. The chip strip
-            // scrolls sideways so the long RegisterNatives label stays whole on
-            // a narrow phone instead of being clipped by the search button.
+            // Filter chips with the search toggle at the right. The strip scrolls
+            // sideways on a narrow phone so the last chip is never clipped by the
+            // search button.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -742,8 +741,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     listOf(
                         "all" to "All",
                         "funcs" to "Functions",
-                        "jni" to "JNI",
-                        "rn" to "RegisterNatives"
+                        "jni" to "JNI"
                     ).forEach { (key, label) ->
                         ChoiceChip(
                             label = label,
@@ -826,13 +824,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
             }
 
-            // RegisterNatives rows are not symbols: the JNI_OnLoad table pairs a
-            // Java `native` method name with the native code address directly.
-            val registered = remember(searchQuery, registerNatives) {
-                val q = searchQuery.trim()
-                registerNatives.filter { q.isBlank() || it.label.contains(q, ignoreCase = true) }
-            }
-
             // Symbol list.
             LazyColumn(
                 modifier = if (windowLayout.isShort) {
@@ -843,114 +834,53 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 flingBehavior = rememberMomentumFlingBehavior(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (symFilter == "rn") {
-                    if (registered.isEmpty()) {
-                        item {
+                itemsIndexed(
+                    items = filteredSyms,
+                    key = { idx, sym -> "${idx}_${sym.value}_${sym.sym}" },
+                    contentType = { _, _ -> "symbol_item" }
+                ) { _, sym ->
+                    FlatRow(
+                        onClick = {
+                            viewModel.selectFunction(sym.value, sym.displayName)
+                            viewModel.codeSubTab.value = 0
+                            viewModel.navigateTo(Screen.Code)
+                        },
+                        onClickLabel = "Open ${sym.displayName}"
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (searchQuery.isBlank()) {
-                                    "No RegisterNatives table in this library."
-                                } else {
-                                    "No registered method matches \"$searchQuery\"."
-                                },
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(vertical = 10.dp)
+                                text = sym.displayName,
+                                color = if (sym.isJni) colors.primary else colors.textPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                    itemsIndexed(
-                        items = registered,
-                        key = { idx, rn -> "${idx}_${rn.address}_${rn.name}" },
-                        contentType = { _, _ -> "register_native_item" }
-                    ) { _, rn ->
-                        FlatRow(
-                            onClick = {
-                                viewModel.selectFunction(rn.address, rn.name)
-                                viewModel.codeSubTab.value = 0
-                                viewModel.navigateTo(Screen.Code)
-                            },
-                            onClickLabel = "Open ${rn.name} in Disasm"
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.height(2.dp))
+                            // Fixed gap, not a dot: the column keeps its width when
+                            // the THUMB chip appears, so the sizes stay in line.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = rn.label,
-                                    color = colors.primary,
+                                    text = "0x${"%08X".format(sym.value)}",
+                                    color = colors.address,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontSize = 10.sp,
+                                    maxLines = 1
                                 )
-                                Spacer(Modifier.height(2.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "0x${"%08X".format(rn.address)}",
-                                        color = colors.address,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = "native",
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    itemsIndexed(
-                        items = filteredSyms,
-                        key = { idx, sym -> "${idx}_${sym.value}_${sym.sym}" },
-                        contentType = { _, _ -> "symbol_item" }
-                    ) { _, sym ->
-                        FlatRow(
-                            onClick = {
-                                viewModel.selectFunction(sym.value, sym.displayName)
-                                viewModel.codeSubTab.value = 0
-                                viewModel.navigateTo(Screen.Code)
-                            },
-                            onClickLabel = "Open ${sym.displayName}"
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = sym.displayName,
-                                    color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                // Fixed gap, not a dot: the column keeps its width when
-                                // the THUMB chip appears, so the sizes stay in line.
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "0x${"%08X".format(sym.value)}",
-                                        color = colors.address,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = "${sym.size} B",
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            if (info.e_machine == 40 && sym.thumb) {
                                 Spacer(Modifier.width(10.dp))
-                                MetaChip("THUMB")
+                                Text(
+                                    text = "${sym.size} B",
+                                    color = colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
                             }
+                        }
+                        if (info.e_machine == 40 && sym.thumb) {
+                            Spacer(Modifier.width(10.dp))
+                            MetaChip("THUMB")
                         }
                     }
                 }
