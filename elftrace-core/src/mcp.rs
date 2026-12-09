@@ -481,10 +481,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "run_plugin",
-            "description": "Run one JSON plugin against an ELF and return its findings (rule name, address, severity, matched value). 'plugin' is a path to a .json manifest or the manifest JSON itself.",
+            "description": "Run one JSON plugin against an ELF and return its findings (rule name, address, severity, matched value). 'plugin' is a path to a .json manifest, the manifest JSON itself, or the id/name that list_plugins reports (resolved in the plugins directory). A manifest that fails to parse, targets another architecture or has an invalid rule is reported as a tool error.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "plugin": string_prop("Plugin manifest: file path, or inline JSON starting with '{'")
+                "plugin": string_prop("Plugin manifest: file path, the id or name from list_plugins, or inline JSON starting with '{'")
             }), &["path", "plugin"])
         },
         {
@@ -795,7 +795,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_patch_string",
-            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save.",
+            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save. A replacement of a different length rebuilds the string tables unpacked, so the saved bundle can grow by a few hundred KB.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("String id from hbc_strings"),
@@ -2247,6 +2247,9 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
             ))
         }
     };
+    if let Some(message) = decompile_failure(&text) {
+        return Err(message);
+    }
     let range = crate::decompiler::find_function_range(ctx, address);
     Ok(format!(
         "{}\n{}",
@@ -2258,6 +2261,18 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
         )),
         text
     ))
+}
+
+fn decompile_failure(text: &str) -> Option<String> {
+    let first = text.lines().next()?.trim();
+    for prefix in ["/* Decompilation error: ", "/* Error: "] {
+        if let Some(rest) = first.strip_prefix(prefix) {
+            if let Some(message) = rest.strip_suffix(" */") {
+                return Some(message.to_string());
+            }
+        }
+    }
+    first.strip_prefix("; Error: ").map(str::to_string)
 }
 
 fn tool_xrefs(host: &mut Host, args: &Value) -> Result<String, String> {
@@ -2464,7 +2479,7 @@ fn tool_list_plugins(args: &Value) -> Result<String, String> {
 /// when no explicit directory is given.
 fn default_plugins_dir() -> Result<std::path::PathBuf, String> {
     if let Ok(dir) = std::env::var("ELFTRACE_PLUGINS_DIR") {
-        return Ok(std::path::PathBuf::from(dir));
+        return Ok(absolute(std::path::PathBuf::from(dir)));
     }
     const CANDIDATES: [&str; 4] = [
         "app/src/main/assets/plugins",
@@ -2472,13 +2487,57 @@ fn default_plugins_dir() -> Result<std::path::PathBuf, String> {
         "assets/plugins",
         "plugins",
     ];
-    CANDIDATES
+    if let Some(path) = CANDIDATES
         .iter()
         .map(std::path::PathBuf::from)
         .find(|path| path.is_dir())
-        .ok_or_else(|| {
-            "no plugins directory found; pass 'dir' or set ELFTRACE_PLUGINS_DIR".to_string()
-        })
+    {
+        return Ok(absolute(path));
+    }
+    // The standalone binary runs from target/<profile>, where none of the
+    // relative candidates exist; walk up to the repository root.
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            let path = ancestor.join("app/src/main/assets/plugins");
+            if path.is_dir() {
+                return Ok(absolute(path));
+            }
+        }
+    }
+    Err("no plugins directory found; pass 'dir' or set ELFTRACE_PLUGINS_DIR".to_string())
+}
+
+fn absolute(path: std::path::PathBuf) -> std::path::PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
+}
+
+/// Resolve a manifest by the id or name `list_plugins` reports.
+fn plugin_manifest_by_id(key: &str) -> Result<String, String> {
+    let dir = default_plugins_dir()?;
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("cannot read plugins directory {}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    let mut known = Vec::new();
+    for path in paths {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<crate::plugins::PluginManifest>(&text) else {
+            continue;
+        };
+        if manifest.id == key || manifest.name == key {
+            return Ok(text);
+        }
+        known.push(manifest.id);
+    }
+    Err(format!(
+        "no plugin with id or name '{key}'; known ids: {}",
+        known.join(", ")
+    ))
 }
 
 fn read_package(path: &str, args: &Value) -> Result<(crate::apk::Package, Vec<u8>), String> {
@@ -2832,11 +2891,30 @@ fn tool_run_plugin(host: &mut Host, args: &Value) -> Result<String, String> {
     let manifest = if plugin.trim_start().starts_with('{') {
         plugin
     } else {
-        std::fs::read_to_string(&plugin)
-            .map_err(|e| format!("cannot read plugin '{plugin}': {e}"))?
+        match std::fs::read_to_string(&plugin) {
+            Ok(text) => text,
+            Err(read_error) => {
+                let text = plugin_manifest_by_id(&plugin).map_err(|lookup_error| {
+                    format!("cannot read plugin '{plugin}': {read_error}; {lookup_error}")
+                })?;
+                text
+            }
+        }
     };
     let ctx = host.context(&path)?;
-    Ok(crate::plugins::run_plugin_json(ctx, &manifest))
+    let report = crate::plugins::run_plugin_json(ctx, &manifest);
+    if let Some(error) = serde_json::from_str::<Value>(&report)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+    {
+        return Err(error);
+    }
+    Ok(report)
 }
 
 fn tool_read_bytes(host: &mut Host, args: &Value) -> Result<String, String> {
