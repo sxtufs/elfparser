@@ -391,3 +391,83 @@ jint Java_elftrace_probe_object_unknown(jptr env, jptr self) {
     if (!object) return -1;
     return is_instance(env, (jptr)0x1234, object);
 }
+
+/* The Context methods a packer asks. The answers come from the caller's
+   java_env, so these hand back the APK's package name and code path as real
+   jstrings; the report resolves the returned handle to its text. */
+jptr Java_elftrace_probe_context_package(jptr env, jptr self, jptr context) {
+    jptr (*object_class)(jptr, jptr);
+    jptr (*get_method)(jptr, jptr, const char *, const char *);
+    jptr (*call_object)(jptr, jptr, jptr);
+    jptr cls;
+    jptr method;
+
+    (void)self;
+    object_class = (jptr (*)(jptr, jptr))entry(env, 31);
+    get_method = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 33);
+    call_object = (jptr (*)(jptr, jptr, jptr))entry(env, 34);
+    cls = object_class(env, context);
+    method = get_method(env, cls, "getPackageName", "()Ljava/lang/String;");
+    if (!method) return 0;
+    return call_object(env, context, method);
+}
+
+jptr Java_elftrace_probe_context_code_path(jptr env, jptr self, jptr context) {
+    jptr (*object_class)(jptr, jptr);
+    jptr (*get_method)(jptr, jptr, const char *, const char *);
+    jptr (*call_object)(jptr, jptr, jptr);
+    jptr cls;
+    jptr method;
+
+    (void)self;
+    object_class = (jptr (*)(jptr, jptr))entry(env, 31);
+    get_method = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 33);
+    call_object = (jptr (*)(jptr, jptr, jptr))entry(env, 34);
+    cls = object_class(env, context);
+    method = get_method(env, cls, "getPackageCodePath", "()Ljava/lang/String;");
+    if (!method) return 0;
+    return call_object(env, context, method);
+}
+
+/* getClass().getName(): a jclass receiver answers about the class it stands
+   for, so an Application object names android.app.Application. */
+jptr Java_elftrace_probe_class_name(jptr env, jptr self, jptr object) {
+    jptr (*object_class)(jptr, jptr);
+    jptr (*get_method)(jptr, jptr, const char *, const char *);
+    jptr (*call_object)(jptr, jptr, jptr);
+    jptr cls;
+    jptr method;
+    jptr own;
+    jptr name_method;
+
+    (void)self;
+    object_class = (jptr (*)(jptr, jptr))entry(env, 31);
+    get_method = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 33);
+    call_object = (jptr (*)(jptr, jptr, jptr))entry(env, 34);
+    cls = object_class(env, object);
+    method = get_method(env, cls, "getClass", "()Ljava/lang/Class;");
+    if (!method) return 0;
+    own = call_object(env, object, method);
+    if (!own) return 0;
+    name_method = get_method(env, own, "getName", "()Ljava/lang/String;");
+    if (!name_method) return 0;
+    return call_object(env, own, name_method);
+}
+
+/* A Context method this run does not answer: it must be refused by name. */
+jptr Java_elftrace_probe_context_files_dir(jptr env, jptr self, jptr context) {
+    jptr (*object_class)(jptr, jptr);
+    jptr (*get_method)(jptr, jptr, const char *, const char *);
+    jptr (*call_object)(jptr, jptr, jptr);
+    jptr cls;
+    jptr method;
+
+    (void)self;
+    object_class = (jptr (*)(jptr, jptr))entry(env, 31);
+    get_method = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 33);
+    call_object = (jptr (*)(jptr, jptr, jptr))entry(env, 34);
+    cls = object_class(env, context);
+    method = get_method(env, cls, "getFilesDir", "()Ljava/io/File;");
+    if (!method) return 0;
+    return call_object(env, context, method);
+}

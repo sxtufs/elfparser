@@ -199,6 +199,17 @@ impl Guest {
     }
 }
 
+/// The app a native belongs to, taken from the APK under analysis: what a
+/// packer's `Context` is asked for. Only facts the caller read out of the APK go
+/// in here, so an answer is never invented.
+#[derive(Debug, Clone)]
+pub struct JavaEnv {
+    pub package_name: String,
+    /// Where the APK or base APK sits (`ApplicationInfo.sourceDir`), which is
+    /// also what `Context.getPackageCodePath` returns.
+    pub code_path: String,
+}
+
 /// What to run and under which budget.
 #[derive(Debug, Clone)]
 pub struct EmulationOptions {
@@ -246,6 +257,11 @@ pub struct EmulationOptions {
     /// a non-null one whose class `GetObjectClass` and `IsInstanceOf` report.
     /// Only the class is carried — no Android method is answered from it.
     pub object_args: Vec<(usize, String)>,
+    /// The app the native belongs to, for the `Context` methods a packer asks
+    /// (`getPackageName`, `getPackageCodePath`). The values come from the APK
+    /// the caller is analysing, so none is invented; without this, those calls
+    /// are refused rather than answered with a made-up package.
+    pub java_env: Option<JavaEnv>,
     /// Stop cleanly when execution reaches this image-relative address, which
     /// is how a crash offset becomes a breakpoint without a debugger.
     pub stop_at: Option<u64>,
@@ -285,6 +301,7 @@ impl Default for EmulationOptions {
             synthetic_this: false,
             string_args: Vec::new(),
             object_args: Vec::new(),
+            java_env: None,
             stop_at: None,
             setup: None,
             jni: None,
@@ -2062,6 +2079,8 @@ struct JniCalls {
     arrays: Vec<JniArray>,
     /// Class name each object handle was handed out as, indexed by handle.
     objects: Vec<String>,
+    /// The app the native belongs to, when the caller supplied one.
+    java_env: Option<JavaEnv>,
     /// Bump allocator for array elements inside the arena mapped at load.
     array_next: u64,
     array_end: u64,
@@ -2496,15 +2515,9 @@ fn service_jni(
         (JniTable::Env, 31) => {
             let object = call_arg(uc, guest, 1);
             let name = jni_object_class(calls, object).unwrap_or_else(|| "(object)".to_string());
-            let index = calls.classes.len() as u64;
-            if index > JNI_HANDLE_LIMIT {
-                return Err("JNI GetObjectClass is not available: too many classes in one run".into());
-            }
-            calls.classes.push(name.clone());
-            (
-                format!("GetObjectClass ({})", name),
-                JNI_CLASS_HANDLE_BASE | index,
-            )
+            let handle = class_handle(calls, &name)
+                .map_err(|e| format!("JNI GetObjectClass is not available: {}", e))?;
+            (format!("GetObjectClass ({})", name), handle)
         }
         // Answered from the class the handle was given, plus the inheritance
         // edges in `JNI_CLASS_PARENTS`. An object the run never made has no
@@ -2525,6 +2538,86 @@ fn service_jni(
                 format!("IsInstanceOf ({}, {})", class, target),
                 u64::from(answer),
             )
+        }
+        // The Java methods a packer asks a `Context` or `Application` for: the
+        // values are the ones the caller passed in `java_env` (read from the
+        // APK), so nothing here is invented. A method outside this list is
+        // refused by class and name, with the reason.
+        (JniTable::Env, 34) => {
+            let object = call_arg(uc, guest, 1);
+            let member_at = call_arg(uc, guest, 2);
+            let (_, name, signature) = jni_member(calls, member_at).ok_or_else(|| {
+                format!(
+                    "JNI CallObjectMethod is not available: {:#x} is not a method id this run \
+                     handed out (ask GetMethodID first)",
+                    member_at
+                )
+            })?;
+            let class = jni_object_class(calls, object).ok_or_else(|| {
+                format!(
+                    "JNI CallObjectMethod is not available: {:#x} is not an object this run made",
+                    object
+                )
+            })?;
+            // A `jclass` receiver answers about the class it stands for, not
+            // about `java.lang.Class`.
+            let class_of_receiver = handle_index(object, JNI_CLASS_HANDLE_BASE)
+                .and_then(|index| calls.classes.get(index).cloned());
+            let answer = match (name.as_str(), signature.as_str()) {
+                ("getClass", "()Ljava/lang/Class;") => {
+                    let target = class_of_receiver.clone().unwrap_or_else(|| class.clone());
+                    let handle = class_handle(calls, &target)?;
+                    (format!("CallObjectMethod {}.getClass()", class), handle)
+                }
+                ("getName", "()Ljava/lang/String;") => {
+                    let Some(target) = class_of_receiver else {
+                        return Err(format!(
+                            "JNI CallObjectMethod is not available: getName() on {} — only a \
+                             java.lang.Class receiver answers it",
+                            class
+                        ));
+                    };
+                    let text = target.replace('/', ".");
+                    let handle = jni_new_string(calls, uc, &text, "CallObjectMethod")?;
+                    (format!("CallObjectMethod Class.getName() = {}", text), handle)
+                }
+                ("getApplicationContext", "()Landroid/content/Context;") => (
+                    format!(
+                        "CallObjectMethod {}.getApplicationContext() (the same Context)",
+                        class
+                    ),
+                    object,
+                ),
+                ("getPackageName", "()Ljava/lang/String;")
+                | ("getPackageCodePath", "()Ljava/lang/String;") => {
+                    let env = calls.java_env.clone().ok_or_else(|| {
+                        format!(
+                            "JNI CallObjectMethod is not available: {}.{}() — pass java_env \
+                             (package_name, code_path) from the APK to answer it",
+                            class, name
+                        )
+                    })?;
+                    let text = if name == "getPackageName" {
+                        env.package_name.clone()
+                    } else {
+                        env.code_path.clone()
+                    };
+                    let handle = jni_new_string(calls, uc, &text, "CallObjectMethod")?;
+                    (
+                        format!("CallObjectMethod {}.{}() = {}", class, name, text),
+                        handle,
+                    )
+                }
+                _ => {
+                    return Err(format!(
+                        "JNI CallObjectMethod is not available: {}.{}{} is outside the Java \
+                         methods this run answers (getClass, Class.getName, getApplicationContext, \
+                         getPackageName, getPackageCodePath)",
+                        class, name, signature
+                    ))
+                }
+            };
+            answer
         }
         (JniTable::Env, 33) | (JniTable::Env, 113) | (JniTable::Env, 94) | (JniTable::Env, 144) => {
             let class_at = call_arg(uc, guest, 1);
@@ -2933,6 +3026,24 @@ fn jni_class_name(calls: &JniCalls, handle: u64) -> String {
         None => format!("class {:#x}", handle),
     }
 }
+
+/// Hand out a class handle for `name`, so `GetObjectClass`, `getClass` and the
+/// method calls agree on one class table.
+fn class_handle(calls: &mut JniCalls, name: &str) -> Result<u64, String> {
+    let index = calls.classes.len() as u64;
+    if index > JNI_HANDLE_LIMIT {
+        return Err("JNI is not available: too many classes in one run".to_string());
+    }
+    calls.classes.push(name.to_string());
+    Ok(JNI_CLASS_HANDLE_BASE | index)
+}
+
+/// The `(class, name, signature)` behind a member handle this run handed out.
+fn jni_member(calls: &JniCalls, handle: u64) -> Option<(String, String, String)> {
+    let index = handle_index(handle, JNI_MEMBER_HANDLE_BASE)?;
+    calls.members.get(index).cloned()
+}
+
 
 /// Strip a class name to the slash form `FindClass` uses, so
 /// `Landroid/content/Context;` and `android.content.Context` both become
@@ -4279,6 +4390,7 @@ pub fn emulate_function(
         array_end: array_base + JNI_ARRAY_ARENA,
         strings: arg_strings,
         objects: arg_objects,
+        java_env: opts.java_env.clone(),
         ..JniCalls::default()
     }));
     {
