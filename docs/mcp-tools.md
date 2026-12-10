@@ -52,7 +52,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `list_patches` | `path`? | Patches applied this session, newest first in `undo` order, with original and current bytes |
 | `rename_function` | `path`?, `address`, `name` | Renames in the session only, no bytes written |
 | `assemble` | `path`?, `address`, `instruction` | Encoded bytes, nothing applied |
-| `emulate_function` | `path`?, `address` or `symbol`, `args`, `stack_string`, `input_bytes`, `output_len`, `construct_this`?, `max_instructions`?, `timeout_ms`? | Sandboxed execution in the bundled Unicorn (AArch64, ARM32, x86-64, i386): `return_value`, `return_string`, `constructed`, `imports_called`, `written_strings`, `stop_reason`, `trace`. `trace` lists the control-flow targets the run reached in first-seen order — `address` (hex, image-relative), `symbol`, `kind` (`block` for a basic-block start, `call` for a call into an import stub) and `count`, so a loop is one row with a repeat count rather than one row per pass; it holds at most 200 rows and `trace_dropped` counts targets that found no room. `construct_this` runs the class's argument-less C++ constructor on a page of zeroed heap and passes that object as this/self (ignored when arguments are given). `input_bytes` (hex, or `text:...`) is copied into guest memory and passed as the first argument, and `output_len` reads that many bytes back afterwards, which is how an in-place routine such as `decrypt(buf)` is run |
+| `emulate_function` | `path`?, `address` or `symbol`, `args`, `stack_string`, `input_bytes`, `output_len`, `construct_this`?, `jni`?, `setup`?, `max_instructions`?, `timeout_ms`? | Sandboxed execution in the bundled Unicorn (AArch64, ARM32, x86-64, i386): `return_value`, `return_string`, `return_jstring`, `constructed`, `imports_called`, `written_strings`, `stop_reason`, `trace`. `jni` (`env`/`vm`) forces the dispatch table a `RegisterNatives` target needs, `setup` runs `{address, args}` first in the same image and reports it in `setup_note`. `trace` lists the control-flow targets the run reached in first-seen order — `address` (hex, image-relative), `symbol`, `kind` (`block` for a basic-block start, `call` for a call into an import stub) and `count`, so a loop is one row with a repeat count rather than one row per pass; it holds at most 200 rows and `trace_dropped` counts targets that found no room. `construct_this` runs the class's argument-less C++ constructor on a page of zeroed heap and passes that object as this/self (ignored when arguments are given). `input_bytes` (hex, or `text:...`) is copied into guest memory and passed as the first argument, and `output_len` reads that many bytes back afterwards, which is how an in-place routine such as `decrypt(buf)` is run |
 | `triage_constant` | `path`?, `address` or `symbol`, `samples`, `timeout_ms`? | Runs the function with 2–6 argument sets: `constant_return`, `same_writes`, `same_strings`, `is_constant`, `return_value`. A constant result usually marks a license/integrity gate or a stub |
 | `build_signatures` | `reference`, `out`?, `limit`? | Fingerprints every named function of a binary that still has symbols (stock libc, bionic, libssl, libc++_shared) into a signature file. Link-dependent immediates are masked, so two builds of the same source match |
 | `identify_functions` | `path`?, `signatures`, `apply`?, `limit`? | Matches a signature file against the `sub_*` functions of a stripped target: `considered`, `matched`, `renamed`, `matches:[{address, from, to}]`. With `apply`, the names go into the symbol table |
@@ -117,11 +117,22 @@ security claim. i386 has no thread pointer to set: Unicorn's 32-bit `GS_BASE`
 write is a no-op, so a `%gs` canary read still faults at its offset and the
 report says so in its warnings. The other region is a JNI
 dispatch pair handed to `JNI_OnLoad`/`JNI_OnUnload` (a `JavaVM`) and to `Java_*`
-natives (a `JNIEnv`), in the real JNI shape. That table answers only
-`GetVersion`, `ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`,
-`GetEnv`, `AttachCurrentThread`(+`AsDaemon`) and `DetachCurrentThread`; a call
-that needs a real object stops the run with `stop_reason: "jni_unsupported"` and
-names the interface entry. A branch into an import stub
+natives (a `JNIEnv`), in the real JNI shape. `jni` forces one of those two
+tables onto an entry point that has no `Java_*` name, which is how a
+`RegisterNatives` target is called. That table answers only `GetVersion`,
+`ExceptionOccurred`/`Describe`/`Clear`/`Check`, `GetJavaVM`, `GetEnv`,
+`AttachCurrentThread`(+`AsDaemon`), `DetachCurrentThread`, the string calls
+(`NewStringUTF`, `GetStringUTFChars`, `ReleaseStringUTFChars`, `GetStringLength`,
+`GetStringUTFLength`), `GetObjectClass`/`FindClass`, `GetMethodID`/`GetFieldID`,
+`GetArrayLength` and the primitive array forms, and `GetDirectBufferAddress`,
+with `NewStringUTF` handles the run created so `GetStringUTFChars` can read
+them back; a call that needs a real object stops the run with
+`stop_reason: "jni_unsupported"` and names the interface entry. `setup` runs
+`JNI_OnLoad` (or any entry point) first in the same image and keeps what it
+leaves behind — its `RegisterNatives` output is reported in `setup_note` — so
+the target runs after a packer's loader has initialised. Arguments the caller
+takes from a JNI native's declared signature are the Java-visible ones after
+the `JNIEnv*`, and an argument left out reads as 0. A branch into an import stub
 slot that no relocation owns stops the run with `bad_branch` at that address
 instead of executing padding. `abort`, `__stack_chk_fail`, `__assert2`,
 `__android_log_assert`, `_exit` and `quick_exit` stop the run with

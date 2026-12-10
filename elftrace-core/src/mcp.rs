@@ -608,7 +608,12 @@ fn tool_definitions() -> Value {
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
                 "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)"),
-                "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'")
+                "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'"),
+                "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. Needed for a RegisterNatives target, which has no symbol naming it a JNI function"),
+                "setup": {
+                    "type": ["object", "integer", "string"],
+                    "description": "Run this call first in the same image and keep what it leaves behind (carved code, heap, registered natives): {\"address\": \"0x84ed0\", \"args\": []}. Use it to run a packer's loader before a function it registers"
+                }
             }), &["path"])
         },
         {
@@ -947,25 +952,35 @@ fn optional_bool(args: &Value, key: &str, default: bool) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
+/// One register value or address: an integer, or a "0x..." string.
+fn u64_value(value: &Value, label: &str) -> Result<u64, String> {
+    match value {
+        Value::Number(number) => number
+            .as_u64()
+            .ok_or_else(|| format!("'{label}' must be a non-negative integer")),
+        Value::String(text) => parse_u64(text).map_err(|e| format!("'{label}': {e}")),
+        _ => Err(format!("'{label}' must be a number or a string")),
+    }
+}
+
+/// A list of register values: integers, or "0x..." strings.
+fn u64_values(value: &Value, label: &str) -> Result<Vec<u64>, String> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| u64_value(item, &format!("{label}[{index}]")))
+            .collect(),
+        _ => Err(format!("'{label}' must be an array of values")),
+    }
+}
+
 /// A list of register values: integers, or "0x..." strings, since models send
 /// both shapes for the same thing.
 fn u64_list(args: &Value, key: &str) -> Result<Vec<u64>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| match item {
-                Value::Number(number) => number
-                    .as_u64()
-                    .ok_or_else(|| format!("'{key}[{index}]' must be a non-negative integer")),
-                Value::String(text) => parse_u64(text).map_err(|_| {
-                    format!("'{key}[{index}]' must be an address or integer, got '{text}'")
-                }),
-                _ => Err(format!("'{key}[{index}]' must be a number or a string")),
-            })
-            .collect(),
-        Some(_) => Err(format!("'{key}' must be an array of values")),
+        Some(value) => u64_values(value, key),
     }
 }
 
@@ -1909,6 +1924,24 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             None | Some(Value::Null) => None,
             _ => Some(address_arg(args, "stop_at")?),
         },
+        jni: optional_string(args, "jni").filter(|s| !s.trim().is_empty()),
+        setup: match args.get("setup") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(map)) => Some(emulator::SetupCall {
+                address: match map.get("address") {
+                    Some(value) => u64_value(value, "setup.address")?,
+                    None => return Err("setup needs an 'address'".to_string()),
+                },
+                args: match map.get("args") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(value) => u64_values(value, "setup.args")?,
+                },
+            }),
+            Some(value) => Some(emulator::SetupCall {
+                address: u64_value(value, "setup")?,
+                args: Vec::new(),
+            }),
+        },
     };
 
     let ctx = host.context(&path)?;
@@ -1953,6 +1986,9 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
     if let Some(note) = &run.construct_note {
         warnings.push(note.clone());
     }
+    if let Some(note) = &run.setup_note {
+        warnings.push(note.clone());
+    }
     if let Some(note) = &run.lock_note {
         warnings.push(note.clone());
     }
@@ -1975,6 +2011,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "return_value": run.return_value,
         "return_value_hex": hex(run.return_value),
         "return_string": run.return_string,
+        "return_jstring": run.return_jstring,
         "arg_registers": run.arg_registers.iter().map(|v| hex(*v)).collect::<Vec<_>>(),
         "stack_pointer": hex(run.stack_pointer),
         "imports_called": run
@@ -2014,6 +2051,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "skipped_relocations": run.skipped_relocations,
         "stub_imports": run.stub_imports,
         "constructed": run.constructed.map(hex),
+        "setup_note": run.setup_note,
         "jni": run.jni.as_ref().map(|jni| {
             json!({
                 "table": jni.table,

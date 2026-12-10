@@ -72,6 +72,9 @@ const TRAP_X86: [u8; 2] = [0x0f, 0x0b];
 const MAX_ARGS: usize = 8;
 /// AAPCS32 register arguments: r0-r3.
 const MAX_ARGS_ARM32: usize = 4;
+/// Arguments past the registers are passed on the stack, and a Java native
+/// routinely takes more than eight (`JNIEnv*`, `jclass`, then the parameters).
+const MAX_STACK_ARGS: usize = 4;
 const MAX_RECORDED_WRITE_BYTES: u64 = 256 * 1024;
 /// Control-flow trace entries kept per run. A loop only raises the count of an
 /// address already listed, so this bounds distinct targets, not total hits.
@@ -187,9 +190,9 @@ impl Guest {
 
     fn max_args(self) -> usize {
         if self.is_arm32() {
-            MAX_ARGS_ARM32
+            MAX_ARGS_ARM32 + MAX_STACK_ARGS
         } else {
-            MAX_ARGS
+            MAX_ARGS + MAX_STACK_ARGS
         }
     }
 }
@@ -224,6 +227,25 @@ pub struct EmulationOptions {
     /// Stop cleanly when execution reaches this image-relative address, which
     /// is how a crash offset becomes a breakpoint without a debugger.
     pub stop_at: Option<u64>,
+    /// Run this call first, in the same image, and keep what it left behind:
+    /// carved code pages, the heap, decrypted data and any natives it
+    /// registered. A packer's loader (`JNI_OnLoad`) prepares the functions it
+    /// hands out this way, so they are only reachable after it has run.
+    pub setup: Option<SetupCall>,
+    /// Force the JNI dispatch table for the address under test: `env` hands it
+    /// a `JNIEnv*`, `vm` a `JavaVM*`. Needed for an entry point reached through
+    /// `RegisterNatives`, which has no symbol saying it is a JNI function.
+    pub jni: Option<String>,
+}
+
+/// A call made before the function under test, in the same loaded image.
+#[derive(Debug, Clone, Default)]
+pub struct SetupCall {
+    /// Image-relative address to run.
+    pub address: u64,
+    /// Register arguments; a JNI entry point gets its `JavaVM*`/`JNIEnv*`
+    /// prepended to these, the same way the function under test does.
+    pub args: Vec<u64>,
 }
 
 impl Default for EmulationOptions {
@@ -239,6 +261,8 @@ impl Default for EmulationOptions {
             construct_this: false,
             synthetic_this: false,
             stop_at: None,
+            setup: None,
+            jni: None,
         }
     }
 }
@@ -285,6 +309,11 @@ pub struct Emulation {
     pub strings: Vec<String>,
     /// C string at x0, when x0 points at printable memory.
     pub return_string: Option<String>,
+    /// Text of the `jstring` x0 stands for, when the function returned one this
+    /// run created with `NewStringUTF` (a Java native's return value).
+    pub return_jstring: Option<String>,
+    /// What the setup call did: what it returned, or why it did not finish.
+    pub setup_note: Option<String>,
     /// Address of the caller-supplied input buffer, when one was passed.
     pub buffer_address: Option<u64>,
     /// The bytes at that address after the run, when `output_len` asked for them.
@@ -2249,7 +2278,13 @@ fn service_jni(
         }
         (JniTable::Env, 168) | (JniTable::Env, 164) => {
             let handle = call_arg(uc, guest, 1);
-            let at = jni_string_ptr(calls, handle)?;
+            let name = if slot == 168 {
+                "GetStringUTFLength"
+            } else {
+                "GetStringLength"
+            };
+            let at = jni_string_ptr(calls, handle)
+                .map_err(|e| format!("{}: {}", name, e))?;
             let buf = read_span(uc, at, c_str_len(uc, at));
             let length = if slot == 168 {
                 // UTF-8 byte count.
@@ -2261,16 +2296,12 @@ fn service_jni(
                     .map(|c| c.len_utf16() as u64)
                     .sum()
             };
-            let name = if slot == 168 {
-                "GetStringUTFLength"
-            } else {
-                "GetStringLength"
-            };
             (name.to_string(), length)
         }
         (JniTable::Env, 169) => {
             let handle = call_arg(uc, guest, 1);
-            let at = jni_string_ptr(calls, handle)?;
+            let at = jni_string_ptr(calls, handle)
+                .map_err(|e| format!("GetStringUTFChars: {}", e))?;
             // `isCopy` is the third argument and is one byte wide; the returned
             // pointer is the guest's own buffer, so the flag says "not a copy".
             if call_arg(uc, guest, 2) != 0 {
@@ -3319,6 +3350,16 @@ fn merge_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     merged
 }
 
+/// `opts.jni` as a dispatch table, refusing any name other than `env`/`vm`.
+fn forced_jni_table(choice: Option<&str>) -> Result<Option<JniTable>, String> {
+    match choice.map(|text| text.trim().to_ascii_lowercase()) {
+        None => Ok(None),
+        Some(text) if text == "env" => Ok(Some(JniTable::Env)),
+        Some(text) if text == "vm" => Ok(Some(JniTable::Vm)),
+        Some(text) => Err(format!("jni must be \"env\" or \"vm\", not {:?}", text)),
+    }
+}
+
 /// Run one function from `raw`'s image. `address` is the image-relative
 /// virtual address (the value tools report, without any load bias).
 pub fn emulate_function(
@@ -3338,11 +3379,34 @@ pub fn emulate_function(
             MAX_TIMEOUT_MS
         ));
     }
-    if opts.args.len() > MAX_ARGS {
+    let arg_limit = MAX_ARGS + MAX_STACK_ARGS;
+    if opts.args.len() > arg_limit {
         return Err(format!(
-            "at most {} register arguments are supported",
+            "at most {arg_limit} arguments are supported ({} in registers, the rest on the stack)",
             MAX_ARGS
         ));
+    }
+    let forced_table = forced_jni_table(opts.jni.as_deref())?;
+    if forced_table.is_some() && opts.args.len() >= arg_limit {
+        return Err(format!(
+            "a forced JNI table takes the first register, so at most {} arguments fit",
+            arg_limit - 1
+        ));
+    }
+    if let Some(setup) = &opts.setup {
+        if setup.args.len() > arg_limit {
+            return Err(format!(
+                "at most {arg_limit} arguments are supported",
+            ));
+        }
+    }
+    if let Some(setup) = &opts.setup {
+        if setup.args.len() > MAX_ARGS {
+            return Err(format!(
+                "at most {} register arguments are supported",
+                MAX_ARGS
+            ));
+        }
     }
 
     // Held for the whole run: Unicorn must not have two instances executing at
@@ -3382,10 +3446,12 @@ pub fn emulate_function(
             guest.max_args()
         ));
     }
-    if !exec_ranges
+    let target_is_static = exec_ranges
         .iter()
-        .any(|(start, end)| target >= *start && target < *end)
-    {
+        .any(|(start, end)| target >= *start && target < *end);
+    // A setup call can carve the function's code into fresh pages, so a target
+    // outside the image is only a mistake once the setup has run.
+    if !target_is_static && opts.setup.is_none() {
         let ranges: Vec<String> = exec_ranges
             .iter()
             .map(|(start, end)| format!("{:#x}-{:#x}", start, end))
@@ -3619,6 +3685,16 @@ pub fn emulate_function(
     let trap = trap_page;
     let stack_top = stack_base + STACK_SIZE;
     let mut sp = stack_top - 64;
+    // An argument slot the caller leaves out reads as zero, never the value an
+    // earlier call left there. The stack string and input buffer are written
+    // below this area, so clearing they can't be hit.
+    if !guest.is_x86() {
+        let slot: u64 = if matches!(guest, Guest::Arm32 { .. }) { 4 } else { 8 };
+        for index in 0..MAX_STACK_ARGS {
+            emu.mem_write(sp + slot * index as u64, &vec![0u8; slot as usize])
+                .map_err(|e| format!("Failed to clear stack argument {}: {}", index, e))?;
+        }
+    }
 
     // Assemble the argument list; a stack string takes the first argument
     // slot and the numeric args move up one.
@@ -3673,9 +3749,23 @@ pub fn emulate_function(
                     RegisterARM::R2,
                     RegisterARM::R3,
                 ];
-                for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+                for (index, value) in registers.iter().enumerate().take(MAX_ARGS_ARM32) {
                     emu.reg_write(ARMV7_ARGS[index], *value)
                         .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
+                }
+                // A parameter the caller did not supply is 0, never whatever an
+                // earlier call (the setup call) left in the register.
+                for index in registers.len().min(MAX_ARGS_ARM32)..MAX_ARGS_ARM32 {
+                    emu.reg_write(ARMV7_ARGS[index], 0u64)
+                        .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
+                }
+                // AAPCS32: arguments past r3 live at [sp], [sp+4], ...
+                for (index, value) in registers.iter().enumerate().skip(MAX_ARGS_ARM32) {
+                    emu.mem_write(
+                        sp + 4 * (index - MAX_ARGS_ARM32) as u64,
+                        &(*value as u32).to_le_bytes(),
+                    )
+                    .map_err(|e| format!("Failed to set stack argument {}: {}", index, e))?;
                 }
                 emu.reg_write(RegisterARM::SP, sp)
                     .map_err(|e| format!("Failed to set SP: {}", e))?;
@@ -3683,7 +3773,7 @@ pub fn emulate_function(
                     .map_err(|e| format!("Failed to set LR: {}", e))?;
             }
             Guest::Arm64 => {
-                for (index, value) in registers.iter().enumerate().take(guest.max_args()) {
+                for (index, value) in registers.iter().enumerate().take(MAX_ARGS) {
                     let reg = [
                         RegisterARM64::X0,
                         RegisterARM64::X1,
@@ -3696,6 +3786,30 @@ pub fn emulate_function(
                     ][index];
                     emu.reg_write(reg, *value)
                         .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
+                }
+                // A parameter the caller did not supply is 0, never whatever an
+                // earlier call (the setup call) left in the register.
+                for index in registers.len().min(MAX_ARGS)..MAX_ARGS {
+                    let reg = [
+                        RegisterARM64::X0,
+                        RegisterARM64::X1,
+                        RegisterARM64::X2,
+                        RegisterARM64::X3,
+                        RegisterARM64::X4,
+                        RegisterARM64::X5,
+                        RegisterARM64::X6,
+                        RegisterARM64::X7,
+                    ][index];
+                    emu.reg_write(reg, 0u64)
+                        .map_err(|e| format!("Failed to set x{}: {}", index, e))?;
+                }
+                // AAPCS64: arguments past x7 live at [sp], [sp+8], ...
+                for (index, value) in registers.iter().enumerate().skip(MAX_ARGS) {
+                    emu.mem_write(
+                        sp + 8 * (index - MAX_ARGS) as u64,
+                        &value.to_le_bytes(),
+                    )
+                    .map_err(|e| format!("Failed to set stack argument {}: {}", index, e))?;
                 }
                 emu.reg_write(RegisterARM64::SP, sp)
                     .map_err(|e| format!("Failed to set SP: {}", e))?;
@@ -3745,6 +3859,10 @@ pub fn emulate_function(
                         } else {
                             push(emu, cur + 8 + 8 * (index - SYSV_ARGS.len()) as u64, *value)?;
                         }
+                    }
+                    for index in registers.len().min(SYSV_ARGS.len())..SYSV_ARGS.len() {
+                        emu.reg_write(SYSV_ARGS[index], 0u64)
+                            .map_err(|e| format!("Failed to set argument {}: {}", index, e))?;
                     }
                     emu.reg_write(RegisterX86::RSP, cur)
                         .map_err(|e| format!("Failed to set RSP: {}", e))?;
@@ -4062,8 +4180,11 @@ pub fn emulate_function(
     // the dispatch table so its interface calls are answered, not faults. An
     // explicit argument list wins: the caller may be passing a real table.
     let mut jni = None;
-    if let Some(table) = jni_entry_table(raw, target) {
-        if registers.is_empty() {
+    if let Some(table) = forced_table.or_else(|| jni_entry_table(raw, target)) {
+        // A forced table means the caller named this entry point's kind (a
+        // `RegisterNatives` target has no symbol saying so), so its pointer is
+        // handed over first and any arguments follow, as Java calls them.
+        if forced_table.is_some() || registers.is_empty() {
             let pointer = match table {
                 JniTable::Vm => jni_vm_handle,
                 JniTable::Env => jni_env_handle,
@@ -4086,6 +4207,105 @@ pub fn emulate_function(
                 } else {
                     "JNIEnv"
                 }
+            ));
+        }
+    }
+
+    // Setup call: a packer's loader (`JNI_OnLoad`) carves and decrypts the
+    // functions it hands out, so run it first in this same image and keep what
+    // it left behind. Its trace describes the loader, not the function under
+    // test, so the report starts clean after it.
+    let mut setup_note = None;
+    if let Some(setup) = &opts.setup {
+        let at = setup.address;
+        if at == 0 {
+            return Err(
+                "setup 0x0 is the image base, where the ELF header sits, not an entry point; \
+                 give the loader's address (JNI_OnLoad or the symbol it runs)"
+                    .to_string(),
+            );
+        }
+        let executable = runs.iter().any(|(start, end, prot)| {
+            prot.0 & PF_X != 0 && bias + at >= *start && bias + at < *end
+        });
+        if !executable {
+            return Err(format!(
+                "setup 0x{:x} is not inside an executable segment",
+                at
+            ));
+        }
+        let mut args = setup.args.clone();
+        if let Some(table) = jni_entry_table(raw, at) {
+            args.insert(
+                0,
+                match table {
+                    JniTable::Vm => jni_vm_handle,
+                    JniTable::Env => jni_env_handle,
+                },
+            );
+        }
+        set_up(&mut emu, guest, &args, sp)?;
+        let started = bias + at + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
+        let outcome = emu.emu_start(
+            started,
+            trap,
+            opts.timeout_ms * MILLISECOND_SCALE,
+            opts.max_instructions as usize,
+        );
+        let fault = state.borrow_mut().fault.take();
+        let returned = match guest {
+            Guest::Arm64 => emu.reg_read(RegisterARM64::X0).unwrap_or(0),
+            Guest::Arm32 { .. } => emu.reg_read(RegisterARM::R0).unwrap_or(0),
+            Guest::X86_64 => emu.reg_read(RegisterX86::RAX).unwrap_or(0),
+            Guest::X86_32 => emu.reg_read(RegisterX86::EAX).unwrap_or(0),
+        };
+        setup_note = Some(match (outcome, fault) {
+            (Ok(()), None) => format!("setup 0x{:x} returned {:#x}", at, returned),
+            (Err(e), _) => format!("setup 0x{:x} did not finish ({})", at, e),
+            (_, Some(f)) => format!(
+                "setup 0x{:x} faulted at {:#x} ({})",
+                at, f.address, f.access
+            ),
+        });
+        let mut st = state.borrow_mut();
+        st.writes.clear();
+        st.write_bytes = 0;
+        st.by_slot.clear();
+        st.notes.clear();
+        st.trace.clear();
+        st.trace_seen.clear();
+        st.trace_dropped = 0;
+        st.last_block = 0;
+        drop(st);
+        let mut calls = jni_calls.borrow_mut();
+        let registered: Vec<String> = calls
+            .notes
+            .iter()
+            .filter(|note| note.starts_with("RegisterNatives: "))
+            .cloned()
+            .collect();
+        calls.served.clear();
+        calls.notes.clear();
+        calls.refused = None;
+        drop(calls);
+        // What the loader registered is the point of running it, so keep it in
+        // the report even though the rest of its trace is dropped.
+        if !registered.is_empty() {
+            if let Some(note) = &mut setup_note {
+                note.push_str(&format!("; {}", registered.join("; ")));
+            }
+        }
+    }
+
+    // The setup call is what maps a carved function, so check the target is
+    // readable only once it has run.
+    if opts.setup.is_some() && !target_is_static {
+        let mut word = [0u8; 4];
+        if emu.mem_read(bias + target, &mut word).is_err() {
+            return Err(format!(
+                "{:#x} is not mapped after the setup call returned ({})",
+                address,
+                setup_note.as_deref().unwrap_or("no setup note")
             ));
         }
     }
@@ -4196,6 +4416,16 @@ pub fn emulate_function(
             strings.insert(0, text.clone());
         }
     }
+    // A Java native returns a `jstring` handle, not a pointer, so resolve the
+    // handle back to the text `NewStringUTF` was given.
+    let return_jstring = jni_string_ptr(&jni_calls.borrow(), arg_registers[0])
+        .ok()
+        .and_then(|at| c_string_at(&emu, at));
+    if let Some(text) = &return_jstring {
+        if !strings.contains(text) {
+            strings.insert(0, text.clone());
+        }
+    }
 
     let mut jni_notes: Vec<String> = Vec::new();
     let jni = jni.map(|mut dispatch| {
@@ -4277,6 +4507,8 @@ pub fn emulate_function(
         write_bytes: st_write_bytes,
         strings: strings.into_iter().take(MAX_STRINGS).collect(),
         return_string,
+        return_jstring,
+        setup_note,
         buffer_address,
         output,
         skipped_relocations,

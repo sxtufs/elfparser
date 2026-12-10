@@ -3,7 +3,7 @@
 //! Unicorn, so they check the loader, the import stubs and the report together.
 
 use elftrace::elf_parser::ElfContext;
-use elftrace::emulator::{emulate_function, EmulationOptions, MAX_INSTRUCTIONS_LIMIT};
+use elftrace::emulator::{emulate_function, EmulationOptions, SetupCall, MAX_INSTRUCTIONS_LIMIT};
 
 fn fixture_path() -> String {
     format!(
@@ -202,11 +202,11 @@ fn enforces_the_instruction_and_argument_limits() {
         ..EmulationOptions::default()
     };
     assert!(emulate_function(&ctx.raw[..], address, &too_many).is_err());
-    let too_few_args = EmulationOptions {
-        args: vec![0; 9],
+    let too_many_args = EmulationOptions {
+        args: vec![0; 13],
         ..EmulationOptions::default()
     };
-    assert!(emulate_function(&ctx.raw[..], address, &too_few_args).is_err());
+    assert!(emulate_function(&ctx.raw[..], address, &too_many_args).is_err());
     let zero_budget = EmulationOptions {
         timeout_ms: 0,
         ..EmulationOptions::default()
@@ -313,12 +313,15 @@ fn emulates_arm32_arm_code_at_an_even_address() {
 }
 
 #[test]
-fn arm32_rejects_more_than_four_register_arguments() {
+fn arm32_passes_arguments_past_r3_on_the_stack() {
     let ctx = arm32_context();
     let address = function_address(&ctx, "arm_entry");
-    let error = emulate_function(&ctx.raw[..], address, &args(&[0, 1, 2, 3, 4]))
-        .expect_err("AAPCS32 takes four register arguments");
-    assert!(error.contains("at most 4"), "{error}");
+    // AAPCS32 keeps four in r0-r3 and puts the fifth at [sp], so a fifth
+    // argument is carried rather than refused.
+    let run = emulate_function(&ctx.raw[..], address, &args(&[4, 0, 0, 0, 9]))
+        .expect("AAPCS32 takes four register arguments and the rest on the stack");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 13, "the register argument is what counts");
 }
 
 // x86-64 and i386 fixtures: tests/fixtures/x86_sample{,32}.so
@@ -1292,4 +1295,87 @@ fn dlsym_resolves_names_the_image_never_imported() {
         "the new stub reaches the serviced import path: {:?}",
         run.stub_notes
     );
+}
+/// A Java native routinely takes more than eight parameters: AAPCS64 keeps the
+/// first eight in x0-x7 and puts the rest at [sp], so the tenth argument has to
+/// arrive where the callee reads it.
+#[test]
+fn arguments_past_the_registers_arrive_on_the_stack() {
+    let ctx = ElfContext::open(&heap_path("many_args.so")).expect("fixture parses as ELF");
+    let address = function_address(&ctx, "stack_args");
+    let opts = args(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let run =
+        emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("stack args: {e}"));
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 9 * 1000 + 10, "the two stack arguments");
+}
+
+/// A parameter the caller leaves out is zero, not whatever the setup call left
+/// in the register: `emu_add(5)` after a setup call that used the second
+/// argument must still add zero.
+#[test]
+fn a_missing_argument_is_zero_not_a_setup_calls_leftover() {
+    let ctx = ElfContext::open(&heap_path("emu_sample.so")).expect("fixture parses as ELF");
+    let address = function_address(&ctx, "emu_add");
+    let opts = EmulationOptions {
+        args: vec![5],
+        setup: Some(SetupCall {
+            address,
+            args: vec![0, 42],
+        }),
+        ..EmulationOptions::default()
+    };
+    let run = emulate_function(&ctx.raw[..], address, &opts).expect("setup then add");
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(
+        run.return_value, 5,
+        "the missing second argument reads as 0, not the setup call's 42"
+    );
+}
+
+/// A setup call at 0 would execute the ELF header as code; it is refused with a
+/// message naming the mistake instead of reporting a fake success.
+#[test]
+fn a_setup_call_at_the_image_base_is_refused() {
+    let ctx = ElfContext::open(&heap_path("emu_sample.so")).expect("fixture parses as ELF");
+    let address = function_address(&ctx, "emu_add");
+    let opts = EmulationOptions {
+        args: vec![1, 2],
+        setup: Some(SetupCall {
+            address: 0,
+            args: Vec::new(),
+        }),
+        ..EmulationOptions::default()
+    };
+    let error = emulate_function(&ctx.raw[..], address, &opts).expect_err("0 is not an entry");
+    assert!(error.contains("image base"), "{error}");
+}
+
+/// A native that returns a `jstring` returns a handle, not a pointer: the report
+/// resolves it back to the text, which is how a decrypted string is read out.
+#[test]
+fn a_returned_jstring_is_reported_as_its_text() {
+    let ctx = ElfContext::open(&heap_path("string_return.so")).expect("fixture parses as ELF");
+    let address = function_address(&ctx, "Java_elftrace_string_return");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .unwrap_or_else(|e| panic!("string return: {e}"));
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(
+        run.return_jstring.as_deref(),
+        Some("decrypted"),
+        "the returned handle resolves to its text: {:#x} {:?}",
+        run.return_value,
+        run.stub_notes
+    );
+}
+
+/// An ordinary integer return is not a string handle, so the report keeps
+/// `return_jstring` empty instead of inventing text for it.
+#[test]
+fn an_integer_return_is_not_read_as_a_string_handle() {
+    let ctx = ElfContext::open(&heap_path("many_args.so")).expect("fixture parses as ELF");
+    let address = function_address(&ctx, "stack_args");
+    let run = emulate_function(&ctx.raw[..], address, &args(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 2]))
+        .expect("stack args run");
+    assert_eq!(run.return_jstring, None, "{:#x}", run.return_value);
 }
