@@ -109,6 +109,43 @@ fn records_written_strings_and_ranges() {
 }
 
 #[test]
+fn reads_back_any_guest_address_not_just_the_input_buffer() {
+    // The function writes into its own .bss block; the address a caller has is
+    // the image-relative one from the symbol table, so this also checks the
+    // fallback from absolute to image-relative.
+    let ctx = fixture_context();
+    let scratch = function_address(&ctx, "emu_scratch");
+    let address = function_address(&ctx, "emu_fill_scratch");
+    let options = EmulationOptions {
+        output_from: Some((scratch, 6)),
+        ..EmulationOptions::default()
+    };
+    let run = emulate_function(&ctx.raw[..], address, &options).expect("run emu_fill_scratch");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.output.as_deref(), Some(&b"ABCDE\0"[..]));
+    assert_eq!(run.output_address, Some(run.return_value));
+
+    // The same run pointed at the absolute address the function returned works
+    // without the fallback, and an unmapped address reports no bytes instead of
+    // inventing them.
+    let absolute = EmulationOptions {
+        output_from: Some((run.return_value, 6)),
+        ..EmulationOptions::default()
+    };
+    let again = emulate_function(&ctx.raw[..], address, &absolute).expect("run again");
+    assert_eq!(again.output.as_deref(), Some(&b"ABCDE\0"[..]));
+    assert_eq!(again.output_address, Some(run.return_value));
+
+    let unmapped = EmulationOptions {
+        output_from: Some((0xdead_0000, 6)),
+        ..EmulationOptions::default()
+    };
+    let empty = emulate_function(&ctx.raw[..], address, &unmapped).expect("run on an unmapped address");
+    assert!(empty.returned);
+    assert_eq!(empty.output, None);
+}
+
+#[test]
 fn trace_lists_branch_and_call_targets_and_collapses_loops() {
     // emu_fill runs its body ten times: the loop must collapse into rows with a
     // count, not one row per pass, or ten iterations would eat the whole cap.
@@ -977,6 +1014,33 @@ fn a_guest_string_survives_the_round_trip_unchanged() {
                 .any(|got| got.starts_with("ReleaseStringUTFChars")),
             "{file}: {served:?}"
         );
+    }
+}
+
+#[test]
+fn a_supplied_string_argument_reads_back_as_its_text() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            string_args: vec![(2, "héllo".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_arg_string", opts);
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        // Six UTF-8 bytes summing to 795: 'h', 0xC3, 0xA9, 'l', 'l', 'o'.
+        assert_eq!(run.return_value, 6795, "{file}: {:?}", run.stub_notes);
+
+        // Nothing supplied: the slot stays null, which the native detects.
+        let plain = heap_run(
+            file,
+            "Java_elftrace_probe_arg_string",
+            EmulationOptions::default(),
+        );
+        assert!(plain.returned, "{file}: stop {}", plain.stop_reason);
+        assert_eq!(plain.return_value as u32, u32::MAX, "{file}: null String");
     }
 }
 

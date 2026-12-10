@@ -1411,3 +1411,76 @@ fn hbc_tools_follow_the_open_bundle_without_a_path() {
     assert_eq!(closed["open"], false);
     assert!(closed["kind"].is_null(), "{closed}");
 }
+
+// ---- Emulation read-back -----------------------------------------------------
+
+#[test]
+fn emulate_function_reads_back_any_guest_address() {
+    let fixture = format!(
+        "{}/tests/fixtures/emu_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = elftrace::elf_parser::ElfContext::open(&fixture).expect("fixture parses");
+    let symbol = |name: &str| {
+        ctx.syms_map
+            .values()
+            .find(|sym| sym.sym == name)
+            .map(|sym| sym.value)
+            .unwrap_or_else(|| panic!("fixture exports {name}"))
+    };
+    let scratch = symbol("emu_scratch");
+    let function = symbol("emu_fill_scratch");
+
+    let mut host = Host::new();
+    let arguments = json!({
+        "path": fixture,
+        "address": format!("0x{function:x}"),
+        "output_from": {"address": format!("0x{scratch:x}"), "len": 6},
+    });
+    let (text, is_error) = call_tool(&mut host, "emulate_function", arguments);
+    assert!(!is_error, "emulate_function failed: {text}");
+    let report: Value = serde_json::from_str(&text).expect("emulation JSON");
+    assert_eq!(report["output_text"], "ABCDE", "{text}");
+    assert_eq!(
+        report["output_address"], report["return_value_hex"],
+        "the image-relative address resolves to the block the function returned: {text}"
+    );
+
+    // The same bytes land in a file when output_out names one, and the reply
+    // then carries the hash instead of the hex.
+    let target = std::env::temp_dir().join("elftrace-output-from.txt");
+    let _ = std::fs::remove_file(&target);
+    let arguments = json!({
+        "path": fixture,
+        "address": format!("0x{function:x}"),
+        "output_from": {"address": format!("0x{scratch:x}"), "len": 6},
+        "output_out": target.to_string_lossy(),
+    });
+    let (text, is_error) = call_tool(&mut host, "emulate_function", arguments);
+    assert!(!is_error, "emulate_function with output_out failed: {text}");
+    let report: Value = serde_json::from_str(&text).expect("emulation JSON");
+    assert_eq!(report["output_bytes"], 6, "{text}");
+    assert_eq!(report["output"], Value::Null, "{text}");
+    assert_eq!(
+        std::fs::read(&target).expect("output file written"),
+        b"ABCDE\0"
+    );
+    let digest = {
+        // SHA-256 of "ABCDE\0".
+        "777c88f8fbae983e8bf31ca6fd120b3c525cf59a2585bfa171287475834c6f82"
+    };
+    assert_eq!(report["output_sha256"], digest);
+    let _ = std::fs::remove_file(&target);
+
+    // Both read-back modes at once is ambiguous, not silently one of them.
+    let arguments = json!({
+        "path": fixture,
+        "address": format!("0x{function:x}"),
+        "input_bytes": "0000",
+        "output_len": 2,
+        "output_from": {"address": format!("0x{scratch:x}"), "len": 2},
+    });
+    let (text, is_error) = call_tool(&mut host, "emulate_function", arguments);
+    assert!(is_error, "ambiguous read-back was accepted: {text}");
+    assert!(text.contains("not both"), "{text}");
+}

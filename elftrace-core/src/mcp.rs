@@ -607,7 +607,29 @@ fn tool_definitions() -> Value {
                 "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
+                "string_args": {
+                    "type": "array",
+                    "description": "Java strings for the call's parameters: [{\"index\": 1, \"value\": \"text\"}]. The slot holds an opaque jstring handle, so a native that reads a String parameter with GetStringUTFChars gets this text instead of a null. The index numbers slots the same way args does (a native's second parameter, after JNIEnv*, is index 1).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "index": int_prop("Argument slot the string goes in"),
+                            "value": string_prop("The string's text")
+                        },
+                        "required": ["index", "value"]
+                    }
+                },
                 "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)"),
+                "output_from": {
+                    "type": "object",
+                    "description": "Read bytes back from any guest address after the run, not just the input buffer: {\"address\": \"0x...\", \"len\": 193268}. Where a routine decrypts into its own heap block or code page, this is how the result is read. The address may be guest-absolute (as 'writes' reports it) or image-relative (as disassembly shows it); the absolute form is tried first. Up to 16 MiB.",
+                    "properties": {
+                        "address": address_prop("Guest-absolute or image-relative address to read from"),
+                        "len": int_prop("How many bytes to read (at least 1)")
+                    },
+                    "required": ["address", "len"]
+                },
+                "output_out": string_prop("Write the bytes read back to this file instead of returning them as hex in the reply (good for a decrypted payload of hundreds of KB); the reply then gives output_file, output_bytes and output_sha256"),
                 "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'"),
                 "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. Needed for a RegisterNatives target, which has no symbol naming it a JNI function"),
                 "setup": {
@@ -1903,14 +1925,75 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         );
     }
     let register_args = u64_list(args, "args")?;
+    let output_from = match args.get("output_from") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => {
+            let address = match map.get("address") {
+                Some(value) => u64_value(value, "output_from.address")?,
+                None => return Err("output_from needs an 'address'".to_string()),
+            };
+            let len = match map.get("len") {
+                Some(value) => u64_value(value, "output_from.len")? as usize,
+                None => return Err("output_from needs a 'len'".to_string()),
+            };
+            if len == 0 {
+                return Err("output_from.len must be at least 1".to_string());
+            }
+            Some((address, len))
+        }
+        Some(_) => {
+            return Err(
+                "output_from is {\"address\": \"0x1234\", \"len\": 64}, not a bare value".to_string(),
+            )
+        }
+    };
+    let output_len = match optional_usize(args, "output_len", 0)? {
+        0 => None,
+        len => Some(len),
+    };
+    if output_from.is_some() && output_len.is_some() {
+        return Err(
+            "give 'output_len' (reads the input buffer) or 'output_from' (reads any address), not both"
+                .to_string(),
+        );
+    }
+    let output_out = optional_string(args, "output_out").filter(|s| !s.trim().is_empty());
+    if output_out.is_some() && output_from.is_none() && output_len.is_none() {
+        return Err(
+            "output_out writes what a run reads back, so give 'output_from' or 'output_len' too"
+                .to_string(),
+        );
+    }
+    let string_args = match args.get("string_args") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                let index = match item.get("index") {
+                    Some(value) => u64_value(value, "string_args.index")? as usize,
+                    None => return Err("each string_args entry needs an 'index'".to_string()),
+                };
+                let value = match item.get("value").and_then(Value::as_str) {
+                    Some(value) => value.to_string(),
+                    None => {
+                        return Err("each string_args entry needs a 'value' string".to_string())
+                    }
+                };
+                list.push((index, value));
+            }
+            list
+        }
+        Some(_) => {
+            return Err("string_args is [{\"index\": 1, \"value\": \"text\"}]".to_string())
+        }
+    };
     let options = EmulationOptions {
         args: register_args,
+        string_args,
         stack_string: optional_string(args, "stack_string"),
         input_buffer: optional_bytes(args, "input_bytes")?,
-        output_len: match optional_usize(args, "output_len", 0)? {
-            0 => None,
-            len => Some(len),
-        },
+        output_len,
+        output_from,
         max_instructions: optional_u64(
             args,
             "max_instructions",
@@ -2002,7 +2085,37 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         ));
     }
 
-    Ok(json!({
+    let mut output_hex = run
+        .output
+        .as_ref()
+        .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut output_text = run
+        .output
+        .as_ref()
+        .map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string());
+    let mut file_note = json!({});
+    if let Some(target) = &output_out {
+        let bytes = run.output.as_deref().ok_or_else(|| {
+            format!(
+                "nothing was read back from {}, so {target} was not written; that address is not mapped after the run — use an address 'writes' reports, or a mapped image offset",
+                run.output_address.map(hex).unwrap_or_else(|| "the requested address".to_string())
+            )
+        })?;
+        std::fs::write(target, bytes).map_err(|e| format!("cannot write {target}: {e}"))?;
+        let sha256 = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(bytes))
+        };
+        file_note = json!({
+            "output_file": target,
+            "output_bytes": bytes.len(),
+            "output_sha256": sha256,
+        });
+        output_hex = None;
+        output_text = None;
+    }
+
+    let mut reply = json!({
         "path": ctx.path,
         "function": hex(run.function),
         "symbol": symbol,
@@ -2038,14 +2151,9 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "trace_dropped": run.trace_dropped,
         "strings": run.strings,
         "buffer_address": run.buffer_address.map(hex),
-        "output": run
-            .output
-            .as_ref()
-            .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()),
-        "output_text": run
-            .output
-            .as_ref()
-            .map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()),
+        "output_address": run.output_address.map(hex),
+        "output": output_hex,
+        "output_text": output_text,
         "output_len": run.output.as_ref().map(Vec::len),
         "fault": run.fault.as_ref().map(|f| json!({"access": f.access, "address": hex(f.address)})),
         "skipped_relocations": run.skipped_relocations,
@@ -2066,8 +2174,13 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         }),
         "warnings": warnings,
         "summary": run.summary(),
-    })
-    .to_string())
+    });
+    if let (Some(map), Some(extra)) = (reply.as_object_mut(), file_note.as_object()) {
+        for (key, value) in extra {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(reply.to_string())
 }
 
 /// Static path to a crash offset: function, block and the branch decisions on
