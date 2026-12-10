@@ -2047,8 +2047,10 @@ struct JniCalls {
     strings: Vec<u64>,
     /// Class names `FindClass` handed out, indexed by class handle.
     classes: Vec<String>,
-    /// Method and field names `GetMethodID`/`GetFieldID` handed out.
-    members: Vec<String>,
+    /// Method and field names `GetMethodID`/`GetFieldID` handed out, as
+    /// `(class, name, signature)`; name and signature are kept apart because a
+    /// signature starts with a letter too (`MODEL` + `Ljava/lang/String;`).
+    members: Vec<(String, String, String)>,
     /// Arrays handed out, indexed by handle.
     arrays: Vec<JniArray>,
     /// Bump allocator for array elements inside the arena mapped at load.
@@ -2481,22 +2483,62 @@ fn service_jni(
             }
             calls
                 .members
-                .push(format!("{}.{}{}", class, member, signature));
+                .push((class, member, signature));
             let name = match slot {
                 33 => "GetMethodID",
                 113 => "GetStaticMethodID",
                 94 => "GetFieldID",
                 _ => "GetStaticFieldID",
             };
+            let (class, member, signature) = &calls.members[index as usize];
             (
-                format!("{} ({})", name, calls.members[index as usize]),
+                format!("{} ({}.{}{})", name, class, member, signature),
                 JNI_MEMBER_HANDLE_BASE | index,
             )
+        }
+        // A static `String` field, the way code reads `Build.MODEL`: there is
+        // no live JVM to ask, so the value comes from the documented Android
+        // build profile and every assumed value is reported.
+        (JniTable::Env, 145) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let (class, field, signature) = calls
+                .members
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| (String::new(), String::new(), String::new()));
+            let member = format!("{}.{}{}", class, field, signature);
+            let value = if signature == "Ljava/lang/String;" {
+                android_build_string(&class, &field)
+            } else {
+                None
+            };
+            match value {
+                Some(text) => {
+                    let string = jni_new_string(calls, uc, text, "GetStaticObjectField")?;
+                    calls.notes.push(format!(
+                        "GetStaticObjectField {} -> \"{}\" (Android build value assumed)",
+                        member, text
+                    ));
+                    (format!("GetStaticObjectField ({})", member), string)
+                }
+                None => {
+                    calls.notes.push(format!(
+                        "GetStaticObjectField {} -> null (no assumed value for this field)",
+                        member
+                    ));
+                    (format!("GetStaticObjectField ({})", member), 0)
+                }
+            }
         }
         (JniTable::Env, 150) => {
             let handle = call_arg(uc, guest, 2);
             let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
-            let member = calls.members.get(index).cloned().unwrap_or_default();
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{}.{}{}", class, name, signature))
+                .unwrap_or_default();
             let value = if member.ends_with(".SDK_INTI") { 34 } else { 0 };
             calls.notes.push(format!(
                 "GetStaticIntField {} -> {} (assumed value)",
@@ -2629,6 +2671,70 @@ fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
     ))
 }
 
+/// The Android `Build` values assumed for a field read. These are the AOSP
+/// emulator's API 34 values, published so code that inspects the build gets a
+/// plausible, consistent answer; each use is reported as assumed.
+fn android_build_string(class: &str, field: &str) -> Option<&'static str> {
+    let class = class.rsplit('/').next().unwrap_or(class);
+    match (class, field) {
+        ("Build", "MANUFACTURER") => Some("Google"),
+        ("Build", "BRAND") => Some("google"),
+        ("Build", "MODEL") => Some("sdk_gphone64_arm64"),
+        ("Build", "DEVICE") => Some("emu64a"),
+        ("Build", "PRODUCT") => Some("sdk_gphone64_arm64"),
+        ("Build", "HARDWARE") => Some("ranchu"),
+        ("Build", "BOARD") => Some("goldfish_arm64"),
+        ("Build", "FINGERPRINT") => Some(
+            "google/sdk_gphone64_arm64/emu64a:14/UE1A.230829.036/10832105:userdebug/dev-keys",
+        ),
+        ("Build", "ID") => Some("UE1A.230829.036"),
+        ("Build", "DISPLAY") => Some("UE1A.230829.036"),
+        ("Build", "TAGS") => Some("dev-keys"),
+        ("Build", "TYPE") => Some("userdebug"),
+        ("Build", "SERIAL") => Some("EMULATOR64"),
+        ("Build", "USER") => Some("android-build"),
+        ("Build", "HOST") => Some("abfarm-release"),
+        ("Build$VERSION", "RELEASE") => Some("14"),
+        ("Build$VERSION", "INCREMENTAL") => Some("10832105"),
+        ("Build$VERSION", "CODENAME") => Some("REL"),
+        ("Build$VERSION", "SECURITY_PATCH") => Some("2023-09-05"),
+        _ => None,
+    }
+}
+
+/// Give `text` a block of the arena and a string handle, so a String the
+/// emulator itself produces reads back through the ordinary string slots.
+fn jni_new_string(
+    calls: &mut JniCalls,
+    uc: &mut Unicorn<'_, ()>,
+    text: &str,
+    called: &str,
+) -> Result<u64, String> {
+    let index = calls.strings.len() as u64;
+    if index >= 0xFFFF {
+        return Err(format!(
+            "JNI {} is not available: too many strings in one run",
+            called
+        ));
+    }
+    let bytes = text.as_bytes();
+    let at = calls.array_next;
+    let end = at + bytes.len() as u64 + 1;
+    if end > calls.array_end {
+        return Err(format!(
+            "JNI {} is not available: the string arena is full",
+            called
+        ));
+    }
+    uc.mem_write(at, bytes)
+        .map_err(|e| format!("JNI {}: storing the string failed: {}", called, e))?;
+    uc.mem_write(end - 1, &[0])
+        .map_err(|e| format!("JNI {}: storing the string failed: {}", called, e))?;
+    calls.array_next = end;
+    calls.strings.push(at);
+    Ok(JNI_STRING_HANDLE_BASE | index)
+}
+
 /// Address of one element of an object array, bounds-checked.
 fn jni_object_element(array: &JniArray, index: u64) -> Result<u64, String> {
     if index >= array.len {
@@ -2737,7 +2843,9 @@ fn jni_class_name(calls: &JniCalls, handle: u64) -> String {
 /// Resolve a `jstring` handle to the guest address it stands for. Anything the
 /// run did not create is refused: the emulator has no string objects of its own.
 fn jni_string_ptr(calls: &JniCalls, handle: u64) -> Result<u64, String> {
-    if handle & !JNI_STRING_HANDLE_TAG == JNI_STRING_HANDLE_BASE & !JNI_STRING_HANDLE_TAG {
+    // The index lives in the low 16 bits, so the base is compared with them
+    // cleared; comparing them too made every string past the first unresolvable.
+    if handle & JNI_STRING_HANDLE_TAG == JNI_STRING_HANDLE_BASE & JNI_STRING_HANDLE_TAG {
         if let Some(at) = calls
             .strings
             .get((handle & !JNI_STRING_HANDLE_TAG) as usize)
@@ -2746,8 +2854,11 @@ fn jni_string_ptr(calls: &JniCalls, handle: u64) -> Result<u64, String> {
         }
     }
     Err(format!(
-        "JNI string operation is not available: {:#x} is not a string this run created",
-        handle
+        "JNI string operation is not available: {:#x} is not a string this run created \
+         (it has {} of them, indexed from {:#x})",
+        handle,
+        calls.strings.len(),
+        JNI_STRING_HANDLE_BASE
     ))
 }
 
