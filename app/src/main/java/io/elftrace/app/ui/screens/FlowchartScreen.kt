@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
@@ -150,6 +151,13 @@ private fun parseFlowchartAddress(operand: String): Long? {
     }
     return null
 }
+
+/// Call targets in [block], first-seen order, duplicates dropped: the footer
+/// shows one chip per distinct callee.
+internal fun flowchartCalleeTargets(block: CfgBlock): List<Long> =
+    block.instructions
+        .mapNotNull { flowchartJumpTarget(it.mnemonic, it.operands) }
+        .distinct()
 
 /// Pan that puts a block's centre on the point the tab opens at (horizontal
 /// centre, upper third) at [scale]. Used both when the canvas draws itself for
@@ -387,9 +395,14 @@ internal fun layoutCfgGraph(
 
     val byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
 
-    // The footer exists for the same reason the card draws one.
+    // The footer exists for the same reason the card draws one: an exit badge,
+    // branch chips, or a callee chip for a block that ends in a call.
     val withFooter = graph.blocks.associate { b ->
-        b.id to (b.isExit || graph.edges.any { it.fromId == b.id })
+        b.id to (
+            b.isExit ||
+                graph.edges.any { it.fromId == b.id } ||
+                flowchartCalleeTargets(b).isNotEmpty()
+            )
     }
 
     fun blockHeight(b: CfgBlock): Float =
@@ -436,6 +449,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
+    // Symbol names for the callee chips' labels.
+    val elfInfo by viewModel.elfInfo.collectAsState()
 
     val density = LocalDensity.current
     val cardDims = cardDimsFor(density.fontScale)
@@ -529,6 +544,12 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             ) { value, _ -> pan = value }
         }
     }
+
+    fun calleeLabel(target: Long): String =
+        elfInfo?.syms?.firstOrNull { it.value == target }
+            ?.let { it.demangled?.takeIf { d -> d.isNotBlank() } ?: it.sym }
+            ?.takeIf { it.isNotBlank() }
+            ?: "sub_%08X".format(target)
 
     LaunchedEffect(entryId) {
         if (selectedBlockId == null && entryId != null) selectedBlockId = entryId
@@ -883,8 +904,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
 
-                                // Footer: Exit badge or clickable branch chips
-                                if (node.block.isExit || outEdges.isNotEmpty()) {
+                                // Footer: Exit badge, branch chips, and callee
+                                // jump chips (one per distinct call target).
+                                val callees = remember(node.block) { flowchartCalleeTargets(node.block) }
+                                if (node.block.isExit || outEdges.isNotEmpty() || callees.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -907,19 +930,16 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             val (label, chipColor) = when (e.kind) {
                                                 CfgEdgeKind.TRUE -> "T: B${e.toId}" to GreenAccent
                                                 CfgEdgeKind.FALSE -> "F: B${e.toId}" to RedAccent
-                                                CfgEdgeKind.JUMP -> "J: B${e.toId}" to colors.primary
-                                                CfgEdgeKind.FALLTHROUGH -> "B${e.toId}" to colors.textSecondary
+                                                CfgEdgeKind.JUMP -> "→ B${e.toId}" to colors.primary
+                                                CfgEdgeKind.FALLTHROUGH -> "→ B${e.toId}" to colors.textSecondary
                                             }
-                                            // A chip, so the label reads as a control: tap to
-                                            // centre the block it names.
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(colors.card)
-                                                    .clickable(onClickLabel = "Centre $label") {
-                                                        centerOnBlock(e.toId, smooth = true)
-                                                    }
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            // A bordered chip, so the label reads as a
+                                            // control: tap to centre the block it names.
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = colors.card,
+                                                border = BorderStroke(1.dp, chipColor.copy(alpha = 0.45f)),
+                                                onClick = { centerOnBlock(e.toId, smooth = true) }
                                             ) {
                                                 Text(
                                                     text = label,
@@ -927,8 +947,39 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                     fontFamily = FontFamily.Monospace,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 9.5.sp,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                            }
+                                        }
+                                        for (callee in callees) {
+                                            val label = calleeLabel(callee)
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = colors.card,
+                                                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
+                                                onClick = { viewModel.flowchartJumpToCallee(callee, label) }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                                        contentDescription = "Jump to $label",
+                                                        tint = colors.primary,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = label,
+                                                        color = colors.primary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
