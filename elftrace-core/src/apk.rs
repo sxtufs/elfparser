@@ -1143,6 +1143,61 @@ pub struct Protection {
     /// the claim instead of trusting it.
     pub evidence: Vec<String>,
     pub payloads: Vec<Payload>,
+    /// DEX members that rename classes with non-ASCII descriptors, the way
+    /// LIAPP hides its stub classes. Read from the string section, so it is a
+    /// fact about the file, not a guess about who packed it.
+    pub obfuscated_names: Vec<ObfuscatedNames>,
+}
+
+/// How many class descriptors in one DEX are non-ASCII.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ObfuscatedNames {
+    pub dex: String,
+    /// Strings shaped `L...;` that hold at least one byte above ASCII.
+    pub class_descriptors: u32,
+    /// The whole string table size, for context: 9 of 2,037 says a lot more
+    /// than 9 on its own.
+    pub strings: u32,
+}
+
+/// Count `L...;` descriptors holding a non-ASCII byte, reading the DEX string
+/// table (`string_ids` at 0x3c, each entry a uleb128 length then MUTF-8). A
+/// malformed table yields 0 rather than a failure: this only annotates.
+fn dex_obfuscated_class_names(data: &[u8]) -> Option<(u32, u32)> {
+    let read = |at: usize| -> Option<u32> {
+        data.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let count = read(0x38)? as usize;
+    let table = read(0x3c)? as usize;
+    let mut strings = 0u32;
+    let mut obfuscated = 0u32;
+    for index in 0..count {
+        let Some(offset) = read(table + 4 * index) else {
+            break;
+        };
+        let mut at = offset as usize;
+        // uleb128 utf16 length, then MUTF-8 up to the NUL.
+        loop {
+            let Some(byte) = data.get(at) else { break };
+            at += 1;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        let Some(rest) = data.get(at..) else { break };
+        let end = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+        let text = &rest[..end];
+        strings += 1;
+        if text.len() >= 3
+            && text[0] == b'L'
+            && text[text.len() - 1] == b';'
+            && text.iter().any(|b| *b >= 0x80)
+        {
+            obfuscated += 1;
+        }
+    }
+    Some((obfuscated, strings))
 }
 
 /// A DEX member whose header declares fewer bytes than the member holds.
@@ -1232,6 +1287,15 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
         };
         if data.len() < 0x24 || data.get(..4) != Some(b"dex\n") {
             continue;
+        }
+        if let Some((obfuscated, total)) = dex_obfuscated_class_names(&data) {
+            if obfuscated > 0 {
+                report.obfuscated_names.push(ObfuscatedNames {
+                    dex: entry.name.clone(),
+                    class_descriptors: obfuscated,
+                    strings: total,
+                });
+            }
         }
         let Some(declared) = read_u32(&data, 0x20).map(u64::from) else {
             continue;
