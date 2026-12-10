@@ -362,6 +362,80 @@ fn the_nested_container_id_is_reported() {
     let payload = &summary.protection.payloads[0];
     assert!(payload.nested_dex);
     assert_eq!(payload.container_id.as_deref(), Some("ecd2a4df4678d80d52ae"));
+    assert!(payload.embedded_dex.is_none(), "the header is cut off here");
+}
+
+#[test]
+fn the_header_a_container_keeps_in_the_clear_is_reported() {
+    // LIAPP 5.1.1 keeps the wrapped DEX's header readable: `dex\n038`, four
+    // bytes, a 20-char id, then header bytes 0x20..0x70, then the encrypted
+    // body. The header says which DEX the payload is, and matching it against
+    // a member says which one.
+    let mut real = dex_header("038", 0x25e3, 0xfd4f, 0xe592);
+    let declared = 0xd68a14u32;
+    real[0x20..0x24].copy_from_slice(&declared.to_le_bytes());
+    real[0x24..0x28].copy_from_slice(&0x70u32.to_le_bytes());
+    real[0x28..0x2c].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+
+    let mut blob = vec![0u8; 0x80];
+    blob[..8].copy_from_slice(b"dex\n035\0");
+    blob[0x20..0x24].copy_from_slice(&0x80u32.to_le_bytes());
+    blob.extend_from_slice(b"dex\n038\0");
+    blob.extend_from_slice(&[0xa6, 0x29, 0xa1, 0xbb]);
+    blob.extend_from_slice(b"ecd2a4df4678d80d52ae");
+    blob.extend_from_slice(&real[0x20..0x70]);
+    let body = 4096;
+    blob.extend((0..body).map(|byte| (byte * 7) as u8));
+
+    let mut zip = ZipBuilder::new();
+    zip.add("classes.dex", &real, true);
+    zip.add("assets/.xxezvw.dex", &blob, true);
+    let summary = apk::summarize("liapp.apk", &zip.finish()).expect("summarizes");
+
+    let payload = summary
+        .protection
+        .payloads
+        .iter()
+        .find(|payload| payload.name == "assets/.xxezvw.dex")
+        .expect("the stub is a payload");
+    let embedded = payload.embedded_dex.as_ref().expect("header in the clear");
+    assert_eq!(embedded.version, "038");
+    assert_eq!(embedded.file_size, u64::from(declared));
+    assert_eq!(embedded.string_ids, 0xe592);
+    assert_eq!(embedded.method_ids, 0xfd4f);
+    assert_eq!(embedded.class_defs, 0x25e3);
+    assert_eq!(embedded.matches.as_deref(), Some("classes.dex"));
+    // 0x80 stub + magic 8 + four bytes + 20-char id + 0x50 header copy.
+    assert_eq!(embedded.body_offset, 0x80 + 8 + 4 + 20 + 0x50);
+    assert_eq!(embedded.body_size, body);
+}
+
+#[test]
+fn a_container_without_a_header_copy_claims_nothing() {
+    // A header-shaped run whose `file_size` is smaller than the payload is not
+    // the DEX it wraps, so nothing is claimed for it.
+    let mut blob = vec![0u8; 0x80];
+    blob[..8].copy_from_slice(b"dex\n035\0");
+    blob[0x20..0x24].copy_from_slice(&0x80u32.to_le_bytes());
+    blob.extend_from_slice(b"dex\n038\0");
+    blob.extend_from_slice(&[0u8; 4]);
+    blob.extend_from_slice(b"ecd2a4df4678d80d52ae");
+    let mut header = vec![0u8; 0x50];
+    header[0..4].copy_from_slice(&0x100u32.to_le_bytes());
+    header[4..8].copy_from_slice(&0x70u32.to_le_bytes());
+    header[8..12].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    blob.extend_from_slice(&header);
+    let mut zip = ZipBuilder::new();
+    zip.add("assets/.xxezvw.dex", &blob, true);
+    let summary = apk::summarize("stub.apk", &zip.finish()).expect("summarizes");
+    assert_eq!(
+        summary.protection.payloads[0].container_id.as_deref(),
+        Some("ecd2a4df4678d80d52ae")
+    );
+    assert!(
+        summary.protection.payloads[0].embedded_dex.is_none(),
+        "file_size smaller than the payload"
+    );
 }
 
 #[test]
