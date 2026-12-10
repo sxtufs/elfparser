@@ -1212,6 +1212,10 @@ pub struct Payload {
     pub tail_entropy: f32,
     /// A nested `dex\n038` magic sits exactly where the stub's header ends.
     pub nested_dex: bool,
+    /// The printable id the nested container carries right after its magic and
+    /// a 4-byte field (20 hex characters on LIAPP 5.1.1), when there is one.
+    /// It names the payload build and is worth keeping with a dump.
+    pub container_id: Option<String>,
 }
 
 /// Shannon entropy of `data`, in bits per byte.
@@ -1305,12 +1309,28 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
             continue;
         }
         let tail = &data[declared as usize..];
+        let nested_dex = tail.starts_with(b"dex\n038\0");
+        let container_id = if nested_dex {
+            tail.get(12..)
+                .and_then(|rest| {
+                    let end = rest
+                        .iter()
+                        .position(|b| !b.is_ascii_graphic())
+                        .unwrap_or(rest.len());
+                    (8..=40)
+                        .contains(&end)
+                        .then(|| String::from_utf8_lossy(&rest[..end]).into_owned())
+                })
+        } else {
+            None
+        };
         report.payloads.push(Payload {
             name: entry.name.clone(),
             declared_size: declared,
             actual_size: size,
             tail_entropy: entropy_of(tail),
-            nested_dex: tail.starts_with(b"dex\n038\0"),
+            nested_dex,
+            container_id,
         });
     }
     report.evidence.dedup();
