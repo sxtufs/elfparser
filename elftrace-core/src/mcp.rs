@@ -619,6 +619,18 @@ fn tool_definitions() -> Value {
                         "required": ["index", "value"]
                     }
                 },
+                "object_args": {
+                    "type": "array",
+                    "description": "Java objects for the call's parameters: [{\"index\": 1, \"class\": \"android/content/Context\"}]. The slot holds a non-null handle carrying that class (slash or dotted, with or without L...;), so a native that needs a Context, Application or Object parameter gets one whose class GetObjectClass and IsInstanceOf report. Only the class is carried: no Android method is answered from it.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "index": int_prop("Argument slot the object goes in"),
+                            "class": string_prop("Class name, e.g. android/content/Context or Landroid/app/Application;")
+                        },
+                        "required": ["index", "class"]
+                    }
+                },
                 "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)"),
                 "output_from": {
                     "type": "object",
@@ -1987,9 +1999,35 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             return Err("string_args is [{\"index\": 1, \"value\": \"text\"}]".to_string())
         }
     };
+    let object_args = match args.get("object_args") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                let index = match item.get("index") {
+                    Some(value) => u64_value(value, "object_args.index")? as usize,
+                    None => return Err("each object_args entry needs an 'index'".to_string()),
+                };
+                let class = match item.get("class").and_then(Value::as_str) {
+                    Some(value) if !value.trim().is_empty() => value.to_string(),
+                    _ => {
+                        return Err("each object_args entry needs a 'class' name".to_string())
+                    }
+                };
+                list.push((index, class));
+            }
+            list
+        }
+        Some(_) => {
+            return Err(
+                "object_args is [{\"index\": 1, \"class\": \"android/content/Context\"}]".to_string(),
+            )
+        }
+    };
     let options = EmulationOptions {
         args: register_args,
         string_args,
+        object_args,
         stack_string: optional_string(args, "stack_string"),
         input_buffer: optional_bytes(args, "input_bytes")?,
         output_len,
