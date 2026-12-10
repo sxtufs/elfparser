@@ -183,21 +183,95 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
         }
     }
 
+    // Classify the target by section: a string lives in .rodata even when the
+    // linker folded .rodata into a read+exec PT_LOAD, so segment flags alone
+    // would call it code. Relocation and metadata sections are skipped for the
+    // pointer pass — their bytes are not stored pointers.
+    let mut code_ranges: Vec<(u64, u64)> = Vec::new();
+    let mut data_ranges: Vec<(u64, u64)> = Vec::new();
+    let mut data_regions: Vec<(u64, &[u8])> = Vec::new();
+    for section in obj_file.sections() {
+        let object::SectionFlags::Elf { sh_flags, .. } = section.flags() else {
+            continue;
+        };
+        if sh_flags.0 & 0x2 == 0 || section.size() == 0 {
+            continue;
+        }
+        if sh_flags.0 & 0x4 != 0 {
+            code_ranges.push((section.address(), section.size()));
+            continue;
+        }
+        if !matches!(
+            section.kind(),
+            object::SectionKind::Data
+                | object::SectionKind::ReadOnlyData
+                | object::SectionKind::ReadOnlyDataWithRel
+                | object::SectionKind::ReadOnlyString
+                | object::SectionKind::UninitializedData
+                | object::SectionKind::Tls
+        ) {
+            continue;
+        }
+        data_ranges.push((section.address(), section.size()));
+        if let Ok(data) = section.data() {
+            if !data.is_empty() {
+                data_regions.push((section.address(), data));
+            }
+        }
+    }
+    if code_ranges.is_empty() && data_ranges.is_empty() {
+        // Heavily stripped images may have no usable section headers: classify
+        // by program header flags instead.
+        for segment in obj_file.segments() {
+            if let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() {
+                if (p_flags.0 & 1) != 0 {
+                    code_ranges.push((segment.address(), segment.size()));
+                } else if (p_flags.0 & 6) != 0 {
+                    data_ranges.push((segment.address(), segment.size()));
+                    if let Ok(data) = segment.data() {
+                        if !data.is_empty() {
+                            data_regions.push((segment.address(), data));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let in_ranges = |ranges: &[(u64, u64)], addr: u64| {
+        ranges
+            .iter()
+            .any(|(base, size)| addr >= *base && addr < base.saturating_add(*size))
+    };
+
     // False-positive filtering: the branch scanners below decode EVERY aligned
     // word of every executable segment, including literal pools and padding
-    // embedded in .text. A data
-    // word that happens to look like `bl <target>` is not a real caller.
-    //
-    // The ONLY safe filter here is: the target must actually live in an
-    // executable region. XREFing into .rodata/.data has no real branch callers,
-    // and this never drops a real caller. (An earlier attempt also required the
-    // caller to fall inside a *sized* symbol, but that silently dropped real
-    // call sites in stripped/packed libraries where most functions have size 0
-    // or no local symbol — turning 40+ matches into 0. Reverted.)
-    let target_in_exec = exec_regions.iter().any(|(base, d)| {
-        target_vaddr >= *base && target_vaddr < base.saturating_add(d.len() as u64)
-    });
+    // embedded in .text. A data word that happens to look like `bl <target>` is
+    // not a real caller, so branch callers are only collected when the target
+    // really is code.
+    let target_in_exec = in_ranges(&code_ranges, target_vaddr);
     if !target_in_exec {
+        // A string or global: there are no branches to it, so collect the
+        // instructions and pointer words that address it instead of returning
+        // an empty answer.
+        if !in_ranges(&data_ranges, target_vaddr) {
+            return refs;
+        }
+        collect_data_refs(
+            &obj_file,
+            &exec_regions,
+            &data_regions,
+            e_machine,
+            target_vaddr,
+            &find_caller,
+            &mut refs,
+        );
+        refs.sort_by(|a, b| {
+            a.from_address
+                .cmp(&b.from_address)
+                .then_with(|| a.kind.cmp(&b.kind))
+        });
+        refs.dedup_by(|a, b| a.from_address == b.from_address && a.kind == b.kind);
         return refs;
     }
 
@@ -337,6 +411,446 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
     }
 
     refs
+}
+
+/// Collect every reference to a data address (`target`) in `data_regions`:
+/// instruction sites that materialise the address, and pointer-sized words
+/// that store it (including slots filled in by a RELATIVE relocation).
+fn collect_data_refs(
+    obj_file: &object::File<'_>,
+    exec_regions: &[(u64, &[u8])],
+    data_regions: &[(u64, &[u8])],
+    e_machine: u32,
+    target: u64,
+    find_caller: &dyn Fn(u64) -> Option<String>,
+    refs: &mut Vec<XRefItem>,
+) {
+    use object::{Object, ObjectSection};
+
+    // Literal-pool words live in .text, so ARM32 `ldr rn, [pc, #off]` resolves
+    // through the executable regions.
+    let read_word = |addr: u64| -> Option<u32> {
+        exec_regions.iter().find_map(|(base, d)| {
+            if addr >= *base && addr.saturating_add(4) <= base.saturating_add(d.len() as u64) {
+                let off = (addr - base) as usize;
+                Some(u32::from_le_bytes([
+                    d[off],
+                    d[off + 1],
+                    d[off + 2],
+                    d[off + 3],
+                ]))
+            } else {
+                None
+            }
+        })
+    };
+
+    let mut push = |from: u64, kind: &str, instruction: String| {
+        refs.push(XRefItem {
+            from_address: from,
+            to_address: target,
+            kind: kind.to_string(),
+            instruction,
+            caller_func: find_caller(from),
+        });
+    };
+
+    for (base, data) in exec_regions {
+        let hits = match e_machine {
+            183 => scan_data_refs_aarch64(*base, data, target),
+            40 => scan_data_refs_arm32(*base, data, target, &read_word),
+            62 => scan_data_refs_x86_64(*base, data, target),
+            _ => Vec::new(),
+        };
+        for (from, kind, instruction) in hits {
+            push(from, kind, instruction);
+        }
+    }
+
+    // Pointer words stored directly in the file (REL-style binaries, or a
+    // non-PIE image where the link-time value is present).
+    let ptr_size = if e_machine == 183 { 8usize } else { 4usize };
+    let mut seen: BTreeSet<(u64, &'static str)> = BTreeSet::new();
+    for (base, data) in data_regions {
+        let mut off = 0usize;
+        while off + ptr_size <= data.len() {
+            let value = if ptr_size == 8 {
+                u64::from_le_bytes(data[off..off + 8].try_into().unwrap())
+            } else {
+                u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as u64
+            };
+            if value == target {
+                let slot = base + off as u64;
+                if seen.insert((slot, "Pointer")) {
+                    let mnem = if ptr_size == 8 { ".quad" } else { ".word" };
+                    push(slot, "Pointer", format!("{:<7} #0x{:x}", mnem, target));
+                }
+            }
+            off += ptr_size;
+        }
+    }
+
+    // RELA binaries keep the addend in the relocation, not in the slot: a
+    // R_*_RELATIVE record whose addend is the target is a pointer to it.
+    let mut push_reloc = |site: u64, kind: &'static str| {
+        if seen.insert((site, kind)) {
+            push(site, kind, format!("{:<7} #0x{:x}", ".quad", target));
+        }
+    };
+    for section in obj_file.sections() {
+        for (offset, reloc) in section.relocations() {
+            if reloc.addend() as u64 == target && target != 0 {
+                push_reloc(section.address().saturating_add(offset), "Pointer");
+            }
+        }
+    }
+    if let Some(relocs) = obj_file.dynamic_relocations() {
+        for (offset, reloc) in relocs {
+            if reloc.addend() as u64 == target && target != 0 {
+                push_reloc(offset, "Pointer");
+            }
+        }
+    }
+}
+
+/// AArch64 data addressing: `adrp` + `add`, `adrp` + `ldr`/`ldrb`/`ldrh`,
+/// and `adr`. Register values are tracked for a few instructions and dropped
+/// across calls, which is enough for the compiler idiom without guessing.
+fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+    const REG_TTL: u32 = 12;
+    let mut out = Vec::new();
+    let mut regs: HashMap<u32, (u64, u32)> = HashMap::new();
+    let mut seq: u32 = 0;
+    let mut i = 0usize;
+    while i + 4 <= data.len() {
+        seq += 1;
+        let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        let addr = base + i as u64;
+        let rd = word & 0x1F;
+        let rn = (word >> 5) & 0x1F;
+
+        // ADRP Xd, label
+        if (word & 0x9F00_0000) == 0x9000_0000 {
+            let immlo = ((word >> 29) & 0x3) as i64;
+            let immhi = ((word >> 5) & 0x7_FFFF) as i64;
+            let mut imm = immhi << 2 | immlo;
+            if imm & (1 << 20) != 0 {
+                imm -= 1 << 21;
+            }
+            let page = (addr & !0xFFF) as i64;
+            let value = page.wrapping_add(imm << 12) as u64;
+            regs.insert(rd, (value, seq));
+            i += 4;
+            continue;
+        }
+        // ADR Xd, label
+        if (word & 0x9F00_0000) == 0x1000_0000 {
+            let immlo = ((word >> 29) & 0x3) as i64;
+            let immhi = ((word >> 5) & 0x7_FFFF) as i64;
+            let mut imm = immhi << 2 | immlo;
+            if imm & (1 << 20) != 0 {
+                imm -= 1 << 21;
+            }
+            let value = (addr as i64).wrapping_add(imm) as u64;
+            if value == target {
+                out.push((addr, "Data", format!("adr     x{}, #0x{:x}", rd, target)));
+            }
+            regs.insert(rd, (value, seq));
+            i += 4;
+            continue;
+        }
+        // ADD (immediate): add Xd, Xn, #imm{, lsl #12}
+        if (word & 0x7F00_0000) == 0x1100_0000 {
+            let imm12 = ((word >> 10) & 0xFFF) as u64;
+            let imm = imm12 << (((word >> 22) & 1) * 12);
+            match regs.get(&rn) {
+                Some(&(v, _)) => {
+                    let value = v.wrapping_add(imm);
+                    if value == target {
+                        out.push((addr, "Data", format!("adrp+add x{}, #0x{:x}", rd, target)));
+                    }
+                    regs.insert(rd, (value, seq));
+                }
+                None => {
+                    regs.remove(&rd);
+                }
+            }
+            i += 4;
+            continue;
+        }
+        // LDR/LDRB/LDRH/LDRSW (unsigned offset): ldr Xt, [Xn, #imm]
+        if (word & 0x3B00_0000) == 0x3900_0000 && ((word >> 26) & 1) == 0 && ((word >> 22) & 3) == 1
+        {
+            let size = word >> 30;
+            let off = (((word >> 10) & 0xFFF) as u64) << size;
+            if let Some(&(v, _)) = regs.get(&rn) {
+                if v.wrapping_add(off) == target {
+                    let mnem = match size {
+                        0 => "ldrb",
+                        1 => "ldrh",
+                        _ => "ldr",
+                    };
+                    out.push((addr, "Data", format!("{:<7} [x{}, #{:#x}]", mnem, rn, off)));
+                }
+            }
+            regs.remove(&rd);
+            i += 4;
+            continue;
+        }
+        // A call clobbers the argument registers; a return ends the function.
+        if (word & 0xFC00_0000) == 0x9400_0000
+            || (word & 0xFFFF_FC1F) == 0xD63F_0000
+            || word == 0xD65F_03C0
+        {
+            regs.clear();
+        }
+        regs.retain(|_, (_, at)| seq.saturating_sub(*at) <= REG_TTL);
+        i += 4;
+    }
+    out
+}
+
+/// ARM32 data addressing: PC-relative literal loads (`ldr rn, [pc, #off]`,
+/// A32 and Thumb) and `movw`/`movt` pairs that assemble the address.
+fn scan_data_refs_arm32(
+    base: u64,
+    data: &[u8],
+    target: u64,
+    read_word: &dyn Fn(u64) -> Option<u32>,
+) -> Vec<(u64, &'static str, String)> {
+    if target > u32::MAX as u64 {
+        return Vec::new();
+    }
+    const HALF_TTL: u32 = 16;
+    let mut out = Vec::new();
+    // reg -> (low half + site, high half + site)
+    let mut halves: HashMap<u32, ((Option<(u16, u64)>, u32), (Option<(u16, u64)>, u32))> =
+        HashMap::new();
+    // register -> (signed literal-pool delta, instruction)
+    let mut pc_rel: HashMap<u32, (i64, u32)> = HashMap::new();
+    let mut seq: u32 = 0;
+    let mut i = 0usize;
+    while i + 2 <= data.len() {
+        seq += 1;
+        let addr = base + i as u64;
+        let hw = u16::from_le_bytes([data[i], data[i + 1]]);
+
+        // Thumb-2 32-bit encodings
+        if i + 4 <= data.len() && (hw >> 11) == 0b11110 {
+            let hw2 = u16::from_le_bytes([data[i + 2], data[i + 3]]);
+            let class = hw & 0xFB80;
+            if class == 0xF200 || class == 0xF280 {
+                let movt = class == 0xF280;
+                let imm16 = (((hw & 0xF) as u32) << 12
+                    | (((hw >> 10) & 1) as u32) << 11
+                    | (((hw2 >> 12) & 0x7) as u32) << 8
+                    | (hw2 & 0xFF) as u32) as u16;
+                let rd = ((hw2 >> 8) & 0xF) as u32;
+                record_mov_half(&mut out, &mut halves, rd, imm16, movt, addr, target, seq);
+                i += 4;
+                continue;
+            }
+            // LDR.W Rt, [pc, #imm12]
+            if hw == 0xF8DF && (hw2 & 0x0F00) == 0x0F00 {
+                let imm12 = (hw2 & 0xFFF) as u64;
+                let pool = ((addr + 4) & !3).wrapping_add(imm12);
+                let rt = ((hw2 >> 12) & 0xF) as u32;
+                if let Some(v) = read_word(pool) {
+                    if v as u64 == target {
+                        out.push((
+                            addr,
+                            "Data",
+                            format!("ldr.w   [pc, #0x{:x}] -> #0x{:x}", imm12, target),
+                        ));
+                    }
+                    pc_rel.insert(rt, (v as i32 as i64, seq));
+                }
+                halves.remove(&rt);
+            }
+            i += 4;
+            continue;
+        }
+
+        // Thumb 16-bit literal load: ldr Rt, [pc, #imm8*4]
+        if (hw & 0xF800) == 0x4800 {
+            let rt = (hw & 0x7) as u32;
+            let imm = ((hw & 0xFF) as u64) * 4;
+            let pool = ((addr + 4) & !3).wrapping_add(imm);
+            if let Some(v) = read_word(pool) {
+                if v as u64 == target {
+                    out.push((
+                        addr,
+                        "Data",
+                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm, target),
+                    ));
+                }
+                pc_rel.insert(rt, (v as i32 as i64, seq));
+            }
+            halves.remove(&rt);
+            i += 2;
+            continue;
+        }
+
+        // Thumb ADR: add Rd, pc, #imm8*4
+        if (hw & 0xF800) == 0xA000 {
+            let rd = (hw & 0x7) as u32;
+            let imm = ((hw & 0xFF) as u64) * 4;
+            let value = ((addr + 4) & !3).wrapping_add(imm);
+            if value == target {
+                out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
+            }
+            i += 2;
+            continue;
+        }
+
+        if i + 4 <= data.len() && (addr & 3) == 0 {
+            let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+            // A32 MOVW / MOVT
+            let class = word & 0x0FF0_0000;
+            if class == 0x0300_0000 || class == 0x0340_0000 {
+                let imm16 = ((((word >> 16) & 0xF) << 12) | (word & 0xFFF)) as u16;
+                let rd = (word >> 12) & 0xF;
+                record_mov_half(
+                    &mut out,
+                    &mut halves,
+                    rd,
+                    imm16,
+                    class == 0x0340_0000,
+                    addr,
+                    target,
+                    seq,
+                );
+                i += 4;
+                continue;
+            }
+            // A32 ADR: add/sub Rd, pc, #imm12
+            let dp_class = (word >> 16) & 0xFFF;
+            if dp_class == 0x28F || dp_class == 0x24F {
+                let imm = (word & 0xFFF) as u64;
+                let rd = (word >> 12) & 0xF;
+                let pc = addr.wrapping_add(8);
+                let value = if dp_class == 0x28F {
+                    pc.wrapping_add(imm)
+                } else {
+                    pc.wrapping_sub(imm)
+                };
+                if value == target {
+                    out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
+                }
+                i += 4;
+                continue;
+            }
+            // A32 add Rd, pc, Rm: Rm came from a literal pool holding a
+            // PC-relative delta (PIC string addressing).
+            if (word & 0x0FFF_0000) == 0x008F_0000 && (word & 0xFF0) == 0 {
+                let rd = (word >> 12) & 0xF;
+                let rm = word & 0xF;
+                if let Some((delta, _)) = pc_rel.get(&rm) {
+                    let value = (addr as i64 + 8).wrapping_add(*delta);
+                    if value as u64 == target {
+                        out.push((
+                            addr,
+                            "Data",
+                            format!("ldr+add r{}, pc, r{} -> #0x{:x}", rd, rm, target),
+                        ));
+                    }
+                }
+                i += 4;
+                continue;
+            }
+            // A32 LDR Rt, [pc, #±imm12]
+            if (word & 0x0C00_0000) == 0x0400_0000
+                && (word & 0x0200_0000) == 0
+                && (word & 0x0100_0000) != 0
+                && (word & 0x0040_0000) == 0
+                && (word & 0x0020_0000) == 0
+                && (word & 0x0010_0000) != 0
+                && ((word >> 16) & 0xF) == 15
+            {
+                let imm12 = (word & 0xFFF) as u64;
+                let pool = if (word & 0x0080_0000) != 0 {
+                    addr.wrapping_add(8).wrapping_add(imm12)
+                } else {
+                    addr.wrapping_add(8).wrapping_sub(imm12)
+                };
+                let rt = (word >> 12) & 0xF;
+                if let Some(v) = read_word(pool) {
+                    if v as u64 == target {
+                        out.push((
+                            addr,
+                            "Data",
+                            format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm12, target),
+                        ));
+                    }
+                    pc_rel.insert(rt, (v as i32 as i64, seq));
+                }
+                halves.remove(&rt);
+            }
+        }
+        halves.retain(|_, (lo, hi)| {
+            seq.saturating_sub(lo.1) <= HALF_TTL && seq.saturating_sub(hi.1) <= HALF_TTL
+        });
+        pc_rel.retain(|_, (_, at)| seq.saturating_sub(*at) <= HALF_TTL);
+        i += 2;
+    }
+    out
+}
+
+fn record_mov_half(
+    out: &mut Vec<(u64, &'static str, String)>,
+    halves: &mut HashMap<u32, ((Option<(u16, u64)>, u32), (Option<(u16, u64)>, u32))>,
+    reg: u32,
+    imm16: u16,
+    movt: bool,
+    addr: u64,
+    target: u64,
+    seq: u32,
+) {
+    let entry = halves.entry(reg).or_insert(((None, seq), (None, seq)));
+    if movt {
+        entry.1 = (Some((imm16, addr)), seq);
+    } else {
+        entry.0 = (Some((imm16, addr)), seq);
+    }
+    let (lo, hi) = *entry;
+    if let (Some((lo, _)), Some((hi, _))) = (lo.0, hi.0) {
+        let value = ((hi as u32) << 16) | lo as u32;
+        if value as u64 == target {
+            out.push((addr, "Data", format!("movw/movt #0x{:x}", target)));
+        }
+        halves.remove(&reg);
+    }
+}
+
+/// x86-64 RIP-relative data addressing: `lea r64, [rip + disp]` and
+/// `mov r64, [rip + disp]`.
+fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 7 <= data.len() {
+        if data[i] == 0x48
+            && (data[i + 1] == 0x8D || data[i + 1] == 0x8B)
+            && (data[i + 2] & 0xC7) == 0x05
+        {
+            let addr = base + i as u64;
+            let disp =
+                i32::from_le_bytes([data[i + 3], data[i + 4], data[i + 5], data[i + 6]]) as i64;
+            let ea = (addr as i64).wrapping_add(7).wrapping_add(disp) as u64;
+            if ea == target {
+                let reg = ((data[i + 2] >> 3) & 7) + 8;
+                let mnem = if data[i + 1] == 0x8D { "lea" } else { "mov" };
+                out.push((
+                    addr,
+                    "Data",
+                    format!("{:<7} r{}, [rip + {:#x}]", mnem, reg, disp),
+                ));
+            }
+            i += 7;
+            continue;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
@@ -843,4 +1357,76 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object::{Object, ObjectSection, ObjectSymbol};
+    use std::sync::Arc;
+
+    fn fixture(name: &str) -> (Arc<ElfContext>, Vec<u8>) {
+        let path = format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), name);
+        let raw = std::fs::read(&path).unwrap();
+        let ctx = Arc::new(ElfContext::open(&path).unwrap());
+        (ctx, raw)
+    }
+
+    fn symbol(f: &object::File<'_>, name: &str) -> u64 {
+        f.symbols()
+            .find(|s| s.name().ok() == Some(name))
+            .unwrap_or_else(|| panic!("no symbol {name}"))
+            .address()
+    }
+
+    fn rodata_string(f: &object::File<'_>, needle: &str) -> u64 {
+        let sec = f.section_by_name(".rodata").expect("no .rodata");
+        let data = sec.data().unwrap();
+        let needle = needle.as_bytes();
+        let at = data
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap_or_else(|| panic!("no string {needle:?} in .rodata"));
+        sec.address() + at as u64
+    }
+
+    #[test]
+    fn string_xrefs_return_data_references() {
+        let (ctx, raw) = fixture("string_ref_aarch64.so");
+        let f = object::File::parse(&*raw).unwrap();
+
+        // adrp x0, page ; add x0, x0, #off — the .rodata string load.
+        let add_str = rodata_string(&f, "xref add string");
+        let use_add = symbol(&f, "use_add");
+        let refs = find_callers_to(&ctx, add_str);
+        assert_eq!(refs.len(), 1, "refs for 0x{add_str:x}: {refs:?}");
+        assert_eq!(refs[0].kind, "Data");
+        assert_eq!(refs[0].to_address, add_str);
+        assert_eq!(refs[0].instruction, format!("adrp+add x0, #{add_str:#x}"));
+        assert_eq!(refs[0].caller_func.as_deref(), Some("use_add"));
+        // The adrp is the first word of use_add, so the hit is the `add` after it.
+        assert_eq!(refs[0].from_address, use_add + 4);
+
+        // adrp x8, page ; ldrb w0, [x8, #off] — the string read in place.
+        let buf_str = symbol(&f, "string_ref_buf");
+        let use_ldr = symbol(&f, "use_ldr");
+        let refs = find_callers_to(&ctx, buf_str);
+        assert_eq!(refs.len(), 1, "refs for 0x{buf_str:x}: {refs:?}");
+        assert_eq!(refs[0].kind, "Data");
+        assert!(refs[0].instruction.starts_with("ldrb"), "{:?}", refs[0]);
+        assert_eq!(refs[0].caller_func.as_deref(), Some("use_ldr"));
+        assert_eq!(refs[0].from_address, use_ldr + 4);
+
+        // R_AARCH64_RELATIVE addend in .data.rel.ro pointing at the string.
+        let table_str = rodata_string(&f, "xref table string");
+        let table = symbol(&f, "string_ref_tbl");
+        let refs = find_callers_to(&ctx, table_str);
+        assert_eq!(refs.len(), 1, "refs for 0x{table_str:x}: {refs:?}");
+        assert_eq!(refs[0].kind, "Pointer");
+        assert_eq!(refs[0].from_address, table);
+        assert_eq!(refs[0].caller_func.as_deref(), Some("string_ref_tbl"));
+
+        // An address that belongs to no section still answers empty.
+        assert!(find_callers_to(&ctx, 0xdead_0000).is_empty());
+    }
 }
