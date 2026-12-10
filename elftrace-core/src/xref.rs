@@ -610,6 +610,12 @@ fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'st
     out
 }
 
+/// One half of a `movw`/`movt` pair: the immediate and the site that wrote it,
+/// plus the instruction sequence number it was seen at.
+type HalfWrite = (Option<(u16, u64)>, u32);
+/// reg -> (low half, high half)
+type MovHalves = HashMap<u32, (HalfWrite, HalfWrite)>;
+
 /// ARM32 data addressing: PC-relative literal loads (`ldr rn, [pc, #off]`,
 /// A32 and Thumb) and `movw`/`movt` pairs that assemble the address.
 fn scan_data_refs_arm32(
@@ -623,9 +629,7 @@ fn scan_data_refs_arm32(
     }
     const HALF_TTL: u32 = 16;
     let mut out = Vec::new();
-    // reg -> (low half + site, high half + site)
-    let mut halves: HashMap<u32, ((Option<(u16, u64)>, u32), (Option<(u16, u64)>, u32))> =
-        HashMap::new();
+    let mut halves: MovHalves = HashMap::new();
     // register -> (signed literal-pool delta, instruction)
     let mut pc_rel: HashMap<u32, (i64, u32)> = HashMap::new();
     let mut seq: u32 = 0;
@@ -646,7 +650,13 @@ fn scan_data_refs_arm32(
                     | (((hw2 >> 12) & 0x7) as u32) << 8
                     | (hw2 & 0xFF) as u32) as u16;
                 let rd = ((hw2 >> 8) & 0xF) as u32;
-                record_mov_half(&mut out, &mut halves, rd, imm16, movt, addr, target, seq);
+                let half = MovHalf {
+                    reg: rd,
+                    imm16,
+                    movt,
+                    addr,
+                };
+                record_mov_half(&mut out, &mut halves, half, target, seq);
                 i += 4;
                 continue;
             }
@@ -710,16 +720,13 @@ fn scan_data_refs_arm32(
             if class == 0x0300_0000 || class == 0x0340_0000 {
                 let imm16 = ((((word >> 16) & 0xF) << 12) | (word & 0xFFF)) as u16;
                 let rd = (word >> 12) & 0xF;
-                record_mov_half(
-                    &mut out,
-                    &mut halves,
-                    rd,
+                let half = MovHalf {
+                    reg: rd,
                     imm16,
-                    class == 0x0340_0000,
+                    movt: class == 0x0340_0000,
                     addr,
-                    target,
-                    seq,
-                );
+                };
+                record_mov_half(&mut out, &mut halves, half, target, seq);
                 i += 4;
                 continue;
             }
@@ -796,16 +803,28 @@ fn scan_data_refs_arm32(
     out
 }
 
-fn record_mov_half(
-    out: &mut Vec<(u64, &'static str, String)>,
-    halves: &mut HashMap<u32, ((Option<(u16, u64)>, u32), (Option<(u16, u64)>, u32))>,
+/// One `movw` or `movt` write: the register it half-fills, the immediate, which
+/// half it is, and the site that issued it.
+struct MovHalf {
     reg: u32,
     imm16: u16,
     movt: bool,
     addr: u64,
+}
+
+fn record_mov_half(
+    out: &mut Vec<(u64, &'static str, String)>,
+    halves: &mut MovHalves,
+    half: MovHalf,
     target: u64,
     seq: u32,
 ) {
+    let MovHalf {
+        reg,
+        imm16,
+        movt,
+        addr,
+    } = half;
     let entry = halves.entry(reg).or_insert(((None, seq), (None, seq)));
     if movt {
         entry.1 = (Some((imm16, addr)), seq);
