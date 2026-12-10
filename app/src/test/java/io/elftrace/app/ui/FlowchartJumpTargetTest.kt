@@ -48,11 +48,11 @@ class FlowchartJumpTargetTest {
         hGapPx = 44f,
         vGapPx = 32f,
         minLayerGapPx = 32f,
-        headerPx = 30f,
-        insnRowPx = 16f,
-        insnGapPx = 2f,
-        insnPadPx = 6f,
-        footerPx = 28f
+        headerPx = 26f,
+        insnRowPx = 14.5f,
+        insnGapPx = 1.5f,
+        insnPadPx = 4f,
+        footerPx = 24f
     )
 
     @Test
@@ -63,16 +63,34 @@ class FlowchartJumpTargetTest {
         val layout = layoutCfgGraph(graph, cardMetrics)
 
         val top = layout.getValue(0)
-        val drawnHeader = 30f
-        val drawnPadding = 6f * 2f
-        val drawnRows = 12 * 16f
-        val drawnSpacing = 11 * 2f
-        val drawnFooter = 28f
+        val drawnHeader = 26f
+        val drawnPadding = 4f * 2f
+        val drawnRows = 12 * 14.5f
+        val drawnSpacing = 11 * 1.5f
+        val drawnFooter = 24f
         assertEquals(
             drawnHeader + drawnPadding + drawnRows + drawnSpacing + drawnFooter,
             top.height,
             0.01f
         )
+    }
+
+    @Test
+    fun `each block is as wide as its own line and rows stay centred`() {
+        // Per-block widths: a two-row block no longer inherits the width of the
+        // graph's longest instruction, and the row is centred on their sum.
+        val graph = parseCfgText(tallBranchingFunction())
+        val layout = layoutCfgGraph(graph, cardMetrics) { b -> if (b.id == 1) 300f else 200f }
+
+        val left = layout.getValue(1)
+        val right = layout.getValue(2)
+        assertEquals(300f, left.width, 0.01f)
+        assertEquals(200f, right.width, 0.01f)
+        assertTrue(
+            "side-by-side blocks must not overlap",
+            left.x + left.width <= right.x
+        )
+        assertEquals("the row must be centred on the graph origin", 0f, left.x + right.x + right.width, 0.01f)
     }
 
     @Test
@@ -159,10 +177,10 @@ class FlowchartJumpTargetTest {
         )
         val layout = layoutCfgGraph(graph, cardMetrics)
 
-        val drawnHeader = 30f
-        val drawnPadding = 6f * 2f
-        val drawnRows = 16f
-        val drawnFooter = 28f
+        val drawnHeader = 26f
+        val drawnPadding = 4f * 2f
+        val drawnRows = 14.5f
+        val drawnFooter = 24f
         assertEquals(
             drawnHeader + drawnPadding + drawnRows + drawnFooter,
             layout.getValue(0).height,
