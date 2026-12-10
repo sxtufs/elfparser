@@ -1,6 +1,10 @@
 package io.elftrace.app.ui
 
+import io.elftrace.app.ui.screens.CfgBlock
+import io.elftrace.app.ui.screens.CfgGraph
+import io.elftrace.app.ui.screens.CfgInsn
 import io.elftrace.app.ui.screens.CfgMetrics
+import io.elftrace.app.ui.screens.flowchartCalleeTargets
 import io.elftrace.app.ui.screens.flowchartJumpTarget
 import io.elftrace.app.ui.screens.layoutCfgGraph
 import io.elftrace.app.ui.screens.parseCfgText
@@ -107,5 +111,62 @@ class FlowchartJumpTargetTest {
         appendLine("  0x1048: mov w0, #2")
         appendLine("  0x104c: ret")
         appendLine("[EXIT / RETURN]")
+    }
+
+    @Test
+    fun `callee targets are the block's distinct call addresses`() {
+        val block = CfgBlock(
+            id = 0,
+            rangeLabel = "0x1000-0x100c",
+            instructions = listOf(
+                CfgInsn("0x1000", "mov", "w0, #1"),
+                CfgInsn("0x1004", "bl", "#0x458410"),
+                CfgInsn("0x1008", "bl", "#0x458410"),
+                CfgInsn("0x100c", "b", "sub_85b20"),
+                CfgInsn("0x1010", "blr", "x8")
+            )
+        )
+        assertEquals(listOf(0x458410L, 0x85b20L), flowchartCalleeTargets(block))
+    }
+
+    @Test
+    fun `a block with no calls has no callee targets`() {
+        val block = CfgBlock(
+            id = 0,
+            rangeLabel = "0x1000-0x1004",
+            instructions = listOf(
+                CfgInsn("0x1000", "mov", "w0, #0"),
+                CfgInsn("0x1004", "ret", "")
+            )
+        )
+        assertTrue(flowchartCalleeTargets(block).isEmpty())
+    }
+
+    @Test
+    fun `a call-only block still reserves the footer its chips draw in`() {
+        // The call block has no CFG edges, so without the callee chip the
+        // layout would drop the footer the card draws when the chips exist.
+        val graph = CfgGraph(
+            summary = "",
+            blocks = listOf(
+                CfgBlock(
+                    id = 0,
+                    rangeLabel = "0x1000-0x1004",
+                    instructions = listOf(CfgInsn("0x1000", "bl", "#0x458410"))
+                )
+            ),
+            edges = emptyList()
+        )
+        val layout = layoutCfgGraph(graph, cardMetrics)
+
+        val drawnHeader = 30f
+        val drawnPadding = 6f * 2f
+        val drawnRows = 16f
+        val drawnFooter = 28f
+        assertEquals(
+            drawnHeader + drawnPadding + drawnRows + drawnFooter,
+            layout.getValue(0).height,
+            0.01f
+        )
     }
 }
