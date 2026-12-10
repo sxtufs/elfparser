@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -55,15 +57,15 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private enum class CfgEdgeKind { TRUE, FALSE, JUMP, FALLTHROUGH }
+internal enum class CfgEdgeKind { TRUE, FALSE, JUMP, FALLTHROUGH }
 
-private data class CfgEdge(
+internal data class CfgEdge(
     val fromId: Int,
     val toId: Int,
     val kind: CfgEdgeKind
 )
 
-private data class CfgInsn(
+internal data class CfgInsn(
     val addr: String,
     val mnemonic: String,
     val operands: String
@@ -72,7 +74,7 @@ private data class CfgInsn(
     val address: Long get() = addr.removePrefix("0x").toLongOrNull(16) ?: 0L
 }
 
-private data class CfgBlock(
+internal data class CfgBlock(
     val id: Int,
     val rangeLabel: String,
     val instructions: List<CfgInsn>,
@@ -83,7 +85,7 @@ private data class CfgBlock(
     val returnHint: String? = null
 )
 
-private data class CfgGraph(
+internal data class CfgGraph(
     val summary: String,
     val blocks: List<CfgBlock>,
     val edges: List<CfgEdge>
@@ -111,7 +113,14 @@ private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxHintChars = graph.blocks
         .mapNotNull { it.returnHint }
         .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
-    val contentDp = 72f + 54f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
+    // A call row ends in the link glyph (12dp icon + 4dp gap), which the operand
+    // column has to leave room for.
+    val callGlyphDp = if (graph.blocks.any { b ->
+            b.instructions.any { flowchartJumpTarget(it.mnemonic, it.operands) != null }
+        }
+    ) 16f else 0f
+    val contentDp = 72f + 54f + 16f + callGlyphDp +
+        (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
     return contentDp.coerceIn(210f, 380f)
 }
 
@@ -162,7 +171,7 @@ internal fun flowchartPanFor(
     y = viewportHeight / 3f - (y + height / 2f) * scale
 )
 
-private data class NodeLayout(
+internal data class NodeLayout(
     val block: CfgBlock,
     val x: Float,
     val y: Float,
@@ -170,7 +179,58 @@ private data class NodeLayout(
     val height: Float
 )
 
-private fun parseCfgText(text: String): CfgGraph {
+// Sizes the block cards draw at, in dp. The graph layout predicts each block's
+// height from these same numbers, so what it reserves is what the card occupies.
+private val CfgHeaderHeight = 30.dp
+private val CfgInsnRowHeight = 26.dp
+private val CfgInsnSpacing = 2.dp
+private val CfgInsnPaddingV = 6.dp
+private val CfgFooterHeight = 28.dp
+private val CfgMinLayerGap = 48.dp
+
+/// Pixel sizes shared by the layout and the cards it places.
+///
+/// The layout used to guess 16dp instruction rows while the card drew them at
+/// 26dp, so a block with a dozen instructions was 150dp taller than reserved and
+/// ran over the layer below, covering its footer labels and the arrows into it.
+internal data class CfgMetrics(
+    val nodeWidthPx: Float,
+    val hGapPx: Float,
+    val vGapPx: Float,
+    val minLayerGapPx: Float,
+    val headerPx: Float,
+    val insnRowPx: Float,
+    val insnGapPx: Float,
+    val insnPadPx: Float,
+    val footerPx: Float
+) {
+    /// Height of a block drawn with [insnCount] instructions and, when
+    /// [hasFooter], a footer row.
+    fun blockHeight(insnCount: Int, hasFooter: Boolean): Float {
+        val rows = max(0, insnCount)
+        val body = insnPadPx * 2f +
+            rows * insnRowPx +
+            if (rows > 1) (rows - 1) * insnGapPx else 0f
+        return headerPx + body + if (hasFooter) footerPx else 0f
+    }
+}
+
+/// Card heights in dp, grown with the system font scale so a large-text setting
+/// makes the rows taller instead of clipping them. The layout is given the same
+/// figures, so a scaled block still reserves exactly what it draws.
+private data class CfgCardDims(
+    val header: Dp,
+    val insnRow: Dp,
+    val footer: Dp
+)
+
+private fun cardDimsFor(fontScale: Float): CfgCardDims = CfgCardDims(
+    header = maxOf(CfgHeaderHeight, (15.4f * fontScale).dp + 10.dp),
+    insnRow = maxOf(CfgInsnRowHeight, (14f * fontScale).dp + 4.dp),
+    footer = maxOf(CfgFooterHeight, (13.3f * fontScale).dp + 8.dp)
+)
+
+internal fun parseCfgText(text: String): CfgGraph {
     if (text.isBlank()) return CfgGraph("", emptyList(), emptyList())
 
     val lines = text.lines()
@@ -286,16 +346,14 @@ private fun parseCfgText(text: String): CfgGraph {
     )
 }
 
-private fun layoutCfgGraph(
+internal fun layoutCfgGraph(
     graph: CfgGraph,
-    nodeWidthPx: Float,
-    hGapPx: Float,
-    vGapPx: Float,
-    headerHeightPx: Float,
-    lineHeightPx: Float,
-    footerHeightPx: Float
+    metrics: CfgMetrics
 ): Map<Int, NodeLayout> {
     if (graph.blocks.isEmpty()) return emptyMap()
+
+    val nodeWidthPx = metrics.nodeWidthPx
+    val hGapPx = metrics.hGapPx
 
     val blockMap = graph.blocks.associateBy { it.id }
     val adj = mutableMapOf<Int, MutableList<Int>>()
@@ -332,13 +390,17 @@ private fun layoutCfgGraph(
 
     val byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
 
-    fun estimateHeight(b: CfgBlock): Float {
-        val insnCount = max(1, b.instructions.size)
-        return headerHeightPx + insnCount * lineHeightPx + footerHeightPx
+    // The footer exists for the same reason the card draws one.
+    val withFooter = graph.blocks.associate { b ->
+        b.id to (b.isExit || graph.edges.any { it.fromId == b.id })
     }
+
+    fun blockHeight(b: CfgBlock): Float =
+        metrics.blockHeight(b.instructions.size, withFooter[b.id] == true)
 
     val result = mutableMapOf<Int, NodeLayout>()
     var curY = 40f
+    val layerGap = maxOf(metrics.vGapPx, metrics.minLayerGapPx)
 
     for ((_, rowBlocks) in byLevel) {
         val sortedRow = rowBlocks.sortedBy { it.id }
@@ -347,12 +409,12 @@ private fun layoutCfgGraph(
         var rowMaxH = 0f
 
         for (b in sortedRow) {
-            val h = estimateHeight(b)
+            val h = blockHeight(b)
             result[b.id] = NodeLayout(b, curX, curY, nodeWidthPx, h)
             curX += nodeWidthPx + hGapPx
             if (h > rowMaxH) rowMaxH = h
         }
-        curY += rowMaxH + vGapPx
+        curY += rowMaxH + layerGap
     }
 
     return result
@@ -379,11 +441,20 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     }
 
     val density = LocalDensity.current
-    val hGapPx = with(density) { 44.dp.toPx() }
-    val vGapPx = with(density) { 64.dp.toPx() }
-    val headerHeightPx = with(density) { 34.dp.toPx() }
-    val lineHeightPx = with(density) { 16.dp.toPx() }
-    val footerHeightPx = with(density) { 28.dp.toPx() }
+    val cardDims = cardDimsFor(density.fontScale)
+    val metrics = with(density) {
+        CfgMetrics(
+            nodeWidthPx = 0f,
+            hGapPx = 44.dp.toPx(),
+            vGapPx = 64.dp.toPx(),
+            minLayerGapPx = CfgMinLayerGap.toPx(),
+            headerPx = cardDims.header.toPx(),
+            insnRowPx = cardDims.insnRow.toPx(),
+            insnGapPx = CfgInsnSpacing.toPx(),
+            insnPadPx = CfgInsnPaddingV.toPx(),
+            footerPx = cardDims.footer.toPx()
+        )
+    }
 
     // Parsing the CFG and laying out every block costs tens of milliseconds on a
     // sizeable function, and both used to run inside `remember`, i.e. on the UI
@@ -395,12 +466,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val parsed by produceState<CfgView?>(
         null,
         flowchartText,
-        density,
-        hGapPx,
-        vGapPx,
-        headerHeightPx,
-        lineHeightPx,
-        footerHeightPx
+        metrics
     ) {
         value = withContext(Dispatchers.Default) {
             val g = parseCfgText(flowchartText)
@@ -410,12 +476,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 graph = g,
                 layouts = layoutCfgGraph(
                     graph = g,
-                    nodeWidthPx = widthPx,
-                    hGapPx = hGapPx,
-                    vGapPx = vGapPx,
-                    headerHeightPx = headerHeightPx,
-                    lineHeightPx = lineHeightPx,
-                    footerHeightPx = footerHeightPx
+                    metrics = metrics.copy(nodeWidthPx = widthPx)
                 )
             )
         }
@@ -492,7 +553,21 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            // Standard Android navigation: the back arrow sits before the title.
+            if (navHistory.isNotEmpty()) {
+                IconButton(
+                    onClick = { viewModel.flowchartBack() },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to caller ${navHistory.last().name}",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f).padding(start = 2.dp, end = 8.dp)) {
                 Text(
                     text = displayTitle,
                     color = colors.primary,
@@ -514,19 +589,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (navHistory.isNotEmpty()) {
-                    IconButton(
-                        onClick = { viewModel.flowchartBack() },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to caller ${navHistory.last().name}",
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
                 IconButton(
                     onClick = {
                         scale = 0.85f
@@ -771,8 +833,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(cardDims.header)
                                         .background(colors.primary.copy(alpha = 0.14f))
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .padding(horizontal = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -794,8 +857,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 }
 
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    modifier = Modifier.padding(
+                                        horizontal = 8.dp,
+                                        vertical = CfgInsnPaddingV
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(CfgInsnSpacing)
                                 ) {
                                     for ((index, insn) in node.block.instructions.withIndex()) {
                                         val isLast = index == node.block.instructions.lastIndex
@@ -805,7 +871,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         val rowModifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(4.dp))
-                                            .heightIn(min = 26.dp)
+                                            .height(cardDims.insnRow)
                                         Row(
                                             modifier = if (jumpTarget != null) {
                                                 // Tap follows the call (as in IDA); hold opens the
@@ -864,13 +930,15 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 )
                                             }
                                             if (jumpTarget != null) {
-                                                Text(
-                                                    text = " ↗",
-                                                    color = colors.primary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    maxLines = 1
+                                                // A call target, not a branch: a quiet link glyph
+                                                // instead of a raw arrow glued to the operands.
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector =
+                                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                                    contentDescription = "Called function",
+                                                    tint = colors.primary,
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                             }
                                         }
@@ -882,9 +950,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .height(cardDims.footer)
                                             .background(colors.bg.copy(alpha = 0.5f))
                                             .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (node.block.isExit) {
                                             Text(
@@ -902,19 +972,26 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 CfgEdgeKind.JUMP -> "J: B${e.toId}" to colors.primary
                                                 CfgEdgeKind.FALLTHROUGH -> "B${e.toId}" to colors.textSecondary
                                             }
-                                            Text(
-                                                text = label,
-                                                color = chipColor,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 9.5.sp,
+                                            // A chip, so the label reads as a control: tap to
+                                            // centre the block it names.
+                                            Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
+                                                    .background(colors.card)
                                                     .clickable(onClickLabel = "Centre $label") {
                                                         centerOnBlock(e.toId, smooth = true)
                                                     }
-                                                    .padding(horizontal = 2.dp, vertical = 4.dp)
-                                            )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = chipColor,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 9.5.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
