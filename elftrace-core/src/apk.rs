@@ -1130,6 +1130,129 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
     signing
 }
 
+/// What a packer left in the package: its name, the members that gave it away,
+/// and any DEX member that only declares a fraction of itself (the stub a
+/// loader decrypts into at runtime).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Protection {
+    /// `LIAPP`, `PairIP`, or absent when nothing matched. A stub DEX alone is
+    /// reported as a payload, not as a named packer: the stub says "packed",
+    /// not "packed by X".
+    pub packer: Option<String>,
+    /// The members or header values the name rests on, so a reader can check
+    /// the claim instead of trusting it.
+    pub evidence: Vec<String>,
+    pub payloads: Vec<Payload>,
+}
+
+/// A DEX member whose header declares fewer bytes than the member holds.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Payload {
+    pub name: String,
+    /// `file_size` from the DEX header, 0x20.
+    pub declared_size: u64,
+    pub actual_size: u64,
+    /// Shannon entropy of the bytes past the declared size, in bits per byte:
+    /// about 8 says encrypted (or compressed), so it is reported, not guessed.
+    pub tail_entropy: f32,
+    /// A nested `dex\n038` magic sits exactly where the stub's header ends.
+    pub nested_dex: bool,
+}
+
+/// Shannon entropy of `data`, in bits per byte.
+fn entropy_of(data: &[u8]) -> f32 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0u32; 256];
+    for byte in data {
+        counts[*byte as usize] += 1;
+    }
+    let total = data.len() as f32;
+    counts
+        .iter()
+        .filter(|count| **count > 0)
+        .map(|count| {
+            let p = *count as f32 / total;
+            -p * p.log2()
+        })
+        .sum()
+}
+
+/// LIAPP and PairIP identification, plus a stub report for any DEX member whose
+/// header covers less than the member. Every match is a fact read from the
+/// package (an entry name, or the header's own `file_size`), never a heuristic
+/// on content.
+pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
+    let mut report = Protection::default();
+    for entry in &package.entries {
+        let name = entry.name.as_str();
+        let lower = name.to_ascii_lowercase();
+        if lower == "assets/liapp.ini" {
+            let version = extract(bytes, entry)
+                .ok()
+                .and_then(|data| String::from_utf8(data).ok())
+                .and_then(|text| {
+                    text.lines()
+                        .find(|line| line.trim_start().starts_with("Version"))
+                        .map(|line| line.trim().to_string())
+                });
+            report.packer = Some("LIAPP".to_string());
+            report.evidence.push(match version {
+                Some(line) => format!("{name} ({line})"),
+                None => name.to_string(),
+            });
+        }
+        if lower.starts_with("lib/") && lower.contains("libxxezvw") {
+            if report.packer.is_none() {
+                report.packer = Some("LIAPP".to_string());
+            }
+            report.evidence.push(format!("loader {name}"));
+        }
+        if lower.starts_with("lib/") && lower.contains("libpairipcore") {
+            report.packer = Some("PairIP".to_string());
+            report.evidence.push(format!("VM library {name}"));
+        }
+        if lower.starts_with("assets/pairip") {
+            report.packer = Some("PairIP".to_string());
+            report.evidence.push(format!("asset {name}"));
+        }
+    }
+    // A stub DEX can be named anything, so a `.dex` by name and every small
+    // asset is read; large media is skipped rather than unpacked for nothing.
+    for entry in &package.entries {
+        let lower = entry.name.to_ascii_lowercase();
+        let candidate = lower.ends_with(".dex")
+            || (lower.starts_with("assets/") && entry.size < 8 * 1024 * 1024);
+        if !candidate {
+            continue;
+        }
+        let Ok(data) = extract(bytes, entry) else {
+            continue;
+        };
+        if data.len() < 0x24 || data.get(..4) != Some(b"dex\n") {
+            continue;
+        }
+        let Some(declared) = read_u32(&data, 0x20).map(u64::from) else {
+            continue;
+        };
+        let size = data.len() as u64;
+        if declared == 0 || declared + 0x24 > size {
+            continue;
+        }
+        let tail = &data[declared as usize..];
+        report.payloads.push(Payload {
+            name: entry.name.clone(),
+            declared_size: declared,
+            actual_size: size,
+            tail_entropy: entropy_of(tail),
+            nested_dex: tail.starts_with(b"dex\n038\0"),
+        });
+    }
+    report.evidence.dedup();
+    report
+}
+
 /// Everything phase one of APK support reports about a package.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Summary {
@@ -1154,6 +1277,8 @@ pub struct Summary {
     /// Named resources in `resources.arsc`, per type; absent without a table.
     pub resources: Option<ResourceSummary>,
     pub resources_error: Option<String>,
+    /// Packer identification and DEX stubs, read from the package itself.
+    pub protection: Protection,
 }
 
 /// The parsed resource table of an APK. `resources.arsc` is optional in a
@@ -1418,6 +1543,7 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         Err(error) => (None, Some(error)),
     };
     let detail = manifest.as_ref();
+    let protection = protection(&package, bytes);
     Ok(Summary {
         path: package.path.clone(),
         package: detail.and_then(|m| m.package.clone()),
@@ -1435,5 +1561,6 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         manifest_error,
         resources,
         resources_error,
+        protection,
     })
 }
