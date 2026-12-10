@@ -9,13 +9,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
@@ -44,8 +42,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import kotlinx.coroutines.Dispatchers
@@ -113,14 +109,7 @@ private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxHintChars = graph.blocks
         .mapNotNull { it.returnHint }
         .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
-    // A call row ends in the link glyph (12dp icon + 4dp gap), which the operand
-    // column has to leave room for.
-    val callGlyphDp = if (graph.blocks.any { b ->
-            b.instructions.any { flowchartJumpTarget(it.mnemonic, it.operands) != null }
-        }
-    ) 16f else 0f
-    val contentDp = 72f + 54f + 16f + callGlyphDp +
-        (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
+    val contentDp = 72f + 54f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
     return contentDp.coerceIn(210f, 380f)
 }
 
@@ -497,8 +486,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     // frame later, which read as a blink from text to graph.
     var pan by remember(currentAddr) { mutableStateOf<Offset?>(null) }
     var selectedBlockId by remember(currentAddr) { mutableStateOf<Int?>(null) }
-    // The instruction whose patch dialog is open; null keeps it closed.
-    var patchTarget by remember(currentAddr) { mutableStateOf<CfgInsn?>(null) }
     val navHistory by viewModel.flowchartNavHistory.collectAsState()
     val scope = rememberCoroutineScope()
     val entryId = remember(layouts) {
@@ -622,43 +609,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         }
 
         Spacer(Modifier.height(4.dp))
-
-        patchTarget?.let { target ->
-            InstructionPatchDialog(
-                insn = target,
-                onDismiss = { patchTarget = null },
-                onPatch = { patchType ->
-                    viewModel.applyQuickPatch(target.address, patchType) { result ->
-                        val message = if (result.success) {
-                            "Patched 0x%08X".format(target.address)
-                        } else {
-                            result.error ?: "Patch failed"
-                        }
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    }
-                    patchTarget = null
-                },
-                onAssemble = { text ->
-                    viewModel.assemblePatch(target.address, text) { result ->
-                        val message = if (result.success) {
-                            "Assembled 0x%08X".format(target.address)
-                        } else {
-                            result.error ?: "Assembly failed"
-                        }
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    }
-                    patchTarget = null
-                },
-                jumpTarget = flowchartJumpTarget(target.mnemonic, target.operands),
-                onJump = {
-                    val jumpTo = flowchartJumpTarget(target.mnemonic, target.operands)
-                    if (jumpTo != null) {
-                        patchTarget = null
-                        viewModel.flowchartJumpToCallee(jumpTo)
-                    }
-                }
-            )
-        }
 
         if (graph.blocks.isEmpty()) {
             Box(
@@ -827,7 +777,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 .offset { IntOffset(node.x.roundToInt(), node.y.roundToInt()) }
                                 .width(nodeWidthDp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedBlockId = if (isSelected) null else id }
+                                .clickable(
+                                    onClickLabel = "Select block",
+                                    onClick = { selectedBlockId = id }
+                                )
                         ) {
                             Column {
                                 Row(
@@ -867,28 +820,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         val isLast = index == node.block.instructions.lastIndex
                                         // The native side only hints blocks that end in `ret`.
                                         val hint = if (isLast) node.block.returnHint else null
-                                        val jumpTarget = flowchartJumpTarget(insn.mnemonic, insn.operands)
-                                        val rowModifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .height(cardDims.insnRow)
                                         Row(
-                                            modifier = if (jumpTarget != null) {
-                                                // Tap follows the call (as in IDA); hold opens the
-                                                // patch dialog, so a call can still be rewritten.
-                                                rowModifier.combinedClickable(
-                                                    onClickLabel = "Follow call",
-                                                    onLongClickLabel = "Patch this instruction",
-                                                    onLongClick = { patchTarget = insn },
-                                                    onClick = {
-                                                        viewModel.flowchartJumpToCallee(jumpTarget)
-                                                    }
-                                                )
-                                            } else {
-                                                rowModifier.clickable(
-                                                    onClickLabel = "Patch this instruction"
-                                                ) { patchTarget = insn }
-                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(cardDims.insnRow),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
@@ -927,18 +862,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                     fontSize = 10.sp,
                                                     maxLines = 1,
                                                     softWrap = false
-                                                )
-                                            }
-                                            if (jumpTarget != null) {
-                                                // A call target, not a branch: a quiet link glyph
-                                                // instead of a raw arrow glued to the operands.
-                                                Spacer(Modifier.width(4.dp))
-                                                Icon(
-                                                    imageVector =
-                                                        Icons.AutoMirrored.Rounded.OpenInNew,
-                                                    contentDescription = "Called function",
-                                                    tint = colors.primary,
-                                                    modifier = Modifier.size(12.dp)
                                                 )
                                             }
                                         }
@@ -998,123 +921,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Patch sheet for one instruction, opened from a Flowchart block.
- *
- * The same actions the Disassembly tab offers — the shared [InstructionPatchBar]
- * presets plus an assembled replacement — but addressed from the graph, so a
- * wrong branch or return can be fixed where it is seen.
- */
-@Composable
-private fun InstructionPatchDialog(
-    insn: CfgInsn,
-    onDismiss: () -> Unit,
-    onPatch: (Int) -> Unit,
-    onAssemble: (String) -> Unit,
-    jumpTarget: Long?,
-    onJump: () -> Unit
-) {
-    val colors = LocalELFTraceColors.current
-    var asmText by remember(insn) {
-        mutableStateOf(listOf(insn.mnemonic, insn.operands).filter { it.isNotBlank() }.joinToString(" "))
-    }
-
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            color = colors.surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, colors.border),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .heightIn(max = dialogMaxHeight(0.8f, 480.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "INSTRUCTION",
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "0x%08X".format(insn.address),
-                    color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = listOf(insn.mnemonic, insn.operands).filter { it.isNotBlank() }.joinToString(" "),
-                    color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                if (jumpTarget != null) {
-                    Spacer(Modifier.height(10.dp))
-                    DialogSecondaryButton(
-                        label = "Go to 0x%08X".format(jumpTarget),
-                        onClick = onJump,
-                        accent = true
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "REPLACE WITH",
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                InstructionPatchBar(
-                    presets = patchPresetsFor(isReturnInstruction(insn.mnemonic, insn.operands)),
-                    onPatch = { type, _ -> onPatch(type) }
-                )
-
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = asmText,
-                    onValueChange = { asmText = it },
-                    label = { Text("Assemble") },
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedLabelColor = colors.primary,
-                        unfocusedLabelColor = colors.textSecondary,
-                        cursorColor = colors.primary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    DialogSecondaryButton(label = "CLOSE", onClick = onDismiss)
-                    Spacer(Modifier.width(8.dp))
-                    DialogPrimaryButton(
-                        label = "ASSEMBLE",
-                        onClick = { if (asmText.isNotBlank()) onAssemble(asmText.trim()) },
-                        enabled = asmText.isNotBlank()
-                    )
                 }
             }
         }
