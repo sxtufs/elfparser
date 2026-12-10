@@ -98,27 +98,27 @@ private data class CfgView(
     val layouts: Map<Int, NodeLayout>
 )
 
-/// Block width that fits the widest instruction line instead of a fixed width
-/// (a fixed 290dp left dead space on short blocks; a fixed 230dp truncated long
-/// operands). Monospace 10sp advance is ~6.2dp/char; the addr column is a fixed
-/// 72dp and the mnemonic column is its widest text plus an 8dp gap, so the
-/// operands sit right after the mnemonic instead of behind a fixed void.
-private fun nodeWidthFor(graph: CfgGraph): Float {
-    val maxOperandChars = graph.blocks
-        .flatMap { it.instructions }
-        .maxOfOrNull { it.operands.length } ?: 0
-    val maxMnemonicChars = graph.blocks
-        .flatMap { it.instructions }
-        .maxOfOrNull { it.mnemonic.length } ?: 0
+/// Width a single block needs to fit its own longest instruction line. Sizing
+/// every block by the widest line in the whole graph stretched short blocks (a
+/// two-row entry block ran to 380dp with a wide empty void on the right), so the
+/// width is per block. Monospace 10sp advance is ~6.2dp/char; the addr column is
+/// a fixed 72dp and the mnemonic column is the block's widest mnemonic plus an
+/// 8dp gap, so the operands sit right after the mnemonic instead of behind a
+/// fixed void. The 24dp margin absorbs the card's horizontal padding and border.
+private fun nodeWidthFor(block: CfgBlock): Float {
+    val maxOperandChars = block.instructions.maxOfOrNull { it.operands.length } ?: 0
+    val maxMnemonicChars = block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
     // The return hint sits on the block's `ret` line, whose operand column is
     // usually empty, so the hint — not the operands — sets the width there.
-    val maxHintChars = graph.blocks
-        .mapNotNull { it.returnHint }
-        .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
+    val maxHintChars = block.returnHint
+        ?.let { it.length + RETURN_HINT_PREFIX.length } ?: 0
     val mnemonicColDp = maxMnemonicChars * 6.3f + MNEMONIC_GAP_DP
-    val contentDp = 72f + mnemonicColDp + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
-    return contentDp.coerceIn(210f, 380f)
+    val contentDp = 72f + mnemonicColDp + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 24f
+    return contentDp.coerceIn(MIN_NODE_WIDTH_DP, MAX_NODE_WIDTH_DP)
 }
+
+private const val MIN_NODE_WIDTH_DP = 200f
+private const val MAX_NODE_WIDTH_DP = 350f
 
 /// Gap between the mnemonic column and its operands, in dp.
 private const val MNEMONIC_GAP_DP = 8f
@@ -187,11 +187,11 @@ internal data class NodeLayout(
 
 // Sizes the block cards draw at, in dp. The graph layout predicts each block's
 // height from these same numbers, so what it reserves is what the card occupies.
-private val CfgHeaderHeight = 30.dp
-private val CfgInsnRowHeight = 16.dp
-private val CfgInsnSpacing = 2.dp
-private val CfgInsnPaddingV = 6.dp
-private val CfgFooterHeight = 28.dp
+private val CfgHeaderHeight = 26.dp
+private val CfgInsnRowHeight = 14.5.dp
+private val CfgInsnSpacing = 1.5.dp
+private val CfgInsnPaddingV = 4.dp
+private val CfgFooterHeight = 24.dp
 private val CfgMinLayerGap = 32.dp
 
 /// Pixel sizes shared by the layout and the cards it places.
@@ -232,7 +232,9 @@ private data class CfgCardDims(
 
 private fun cardDimsFor(fontScale: Float): CfgCardDims = CfgCardDims(
     header = maxOf(CfgHeaderHeight, (15.4f * fontScale).dp + 10.dp),
-    insnRow = maxOf(CfgInsnRowHeight, (12f * fontScale).dp + 4.dp),
+    // 14.5dp at the default scale: a 10sp monospace line is ~12.8dp, so the row
+    // is the tight line-height rather than a stretched box.
+    insnRow = maxOf(CfgInsnRowHeight, (12f * fontScale).dp + 2.5.dp),
     footer = maxOf(CfgFooterHeight, (13.3f * fontScale).dp + 8.dp)
 )
 
@@ -352,13 +354,16 @@ internal fun parseCfgText(text: String): CfgGraph {
     )
 }
 
+/// Places every block. Each block is as wide as its own longest instruction line
+/// ([widthPx]), so short blocks stay narrow and long ones fit their operands; a
+/// row is centred on the graph origin using those individual widths.
 internal fun layoutCfgGraph(
     graph: CfgGraph,
-    metrics: CfgMetrics
+    metrics: CfgMetrics,
+    widthPx: (CfgBlock) -> Float = { metrics.nodeWidthPx }
 ): Map<Int, NodeLayout> {
     if (graph.blocks.isEmpty()) return emptyMap()
 
-    val nodeWidthPx = metrics.nodeWidthPx
     val hGapPx = metrics.hGapPx
 
     val blockMap = graph.blocks.associateBy { it.id }
@@ -396,9 +401,8 @@ internal fun layoutCfgGraph(
 
     val byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
 
-    // Every block reserves a footer. The selected block always draws one (its
-    // "view in Disasm" chip); otherwise an exit badge, branch chips or callee
-    // chips fill it. Reserving it unconditionally means the card can never draw
+    // Every block reserves a footer. An exit badge, branch chips or callee chips
+    // fill it, and reserving it unconditionally means the card can never draw
     // taller than its measured height and overlap the layer below.
     fun blockHeight(b: CfgBlock): Float =
         metrics.blockHeight(b.instructions.size, hasFooter = true)
@@ -409,14 +413,16 @@ internal fun layoutCfgGraph(
 
     for ((_, rowBlocks) in byLevel) {
         val sortedRow = rowBlocks.sortedBy { it.id }
-        val totalRowWidth = sortedRow.size * nodeWidthPx + (sortedRow.size - 1) * hGapPx
+        val widths = sortedRow.map { widthPx(it) }
+        val totalRowWidth = widths.sum() + (sortedRow.size - 1) * hGapPx
         var curX = -totalRowWidth / 2f
         var rowMaxH = 0f
 
-        for (b in sortedRow) {
+        for ((index, b) in sortedRow.withIndex()) {
+            val w = widths[index]
             val h = blockHeight(b)
-            result[b.id] = NodeLayout(b, curX, curY, nodeWidthPx, h)
-            curX += nodeWidthPx + hGapPx
+            result[b.id] = NodeLayout(b, curX, curY, w, h)
+            curX += w + hGapPx
             if (h > rowMaxH) rowMaxH = h
         }
         curY += rowMaxH + layerGap
@@ -477,13 +483,14 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     ) {
         value = withContext(Dispatchers.Default) {
             val g = parseCfgText(flowchartText)
-            val widthPx = with(density) { nodeWidthFor(g).dp.toPx() }
+            val widths = g.blocks.associate { it.id to with(density) { nodeWidthFor(it).dp.toPx() } }
             CfgView(
                 forText = flowchartText,
                 graph = g,
                 layouts = layoutCfgGraph(
                     graph = g,
-                    metrics = metrics.copy(nodeWidthPx = widthPx)
+                    metrics = metrics,
+                    widthPx = { b -> widths[b.id] ?: metrics.nodeWidthPx }
                 )
             )
         }
@@ -491,7 +498,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val ready = parsed?.takeIf { it.forText == flowchartText }
     val graph = ready?.graph ?: CfgGraph("", emptyList(), emptyList())
     val layouts = ready?.layouts ?: emptyMap()
-    val nodeWidthDp = remember(graph) { nodeWidthFor(graph).dp }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     // Keyed on the function, not on its text: a patch rebuilds the text, and the
@@ -821,7 +827,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             shadowElevation = if (isSelected) 6.dp else 2.dp,
                             modifier = Modifier
                                 .offset { IntOffset(node.x.roundToInt(), node.y.roundToInt()) }
-                                .width(nodeWidthDp)
+                                // Each card is as wide as the layout measured
+                                // that block's own longest line, not the graph's.
+                                .width(with(density) { node.width.toDp() })
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(
                                     onClickLabel = "Select block",
@@ -925,7 +933,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             .fillMaxWidth()
                                             .height(cardDims.footer)
                                             .background(colors.bg.copy(alpha = 0.5f))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
