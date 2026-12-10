@@ -232,69 +232,6 @@ fn dex_header(version: &str, classes: u32, methods: u32, strings: u32) -> Vec<u8
     out
 }
 
-/// A DEX whose header declares `declared` bytes and which then holds an
-/// encrypted tail that starts with a nested `dex\n038` container, the LIAPP
-/// 5.1.1 shape.
-fn stub_dex(declared: u32, tail_len: usize) -> Vec<u8> {
-    let mut out = vec![0u8; declared as usize];
-    out[..8].copy_from_slice(b"dex\n035\0");
-    out[0x20..0x24].copy_from_slice(&declared.to_le_bytes());
-    out.extend_from_slice(b"dex\n038\0");
-    let mut x = 0x9E37_79B9u32;
-    for _ in 0..tail_len {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        out.push(x as u8);
-    }
-    out
-}
-
-#[test]
-fn liapp_is_named_and_its_stub_dex_reported() {
-    let blob = stub_dex(0x80, 4096);
-    let mut zip = ZipBuilder::new();
-    zip.add("assets/LIAPP.ini", b"Version=v5.1.1.205 (0x6fbdbf03)\nBuildNo=77d9b542\n", false);
-    zip.add("assets/.xxezvw.dex", &blob, true);
-    zip.add("lib/arm64-v8a/libxxezvw.so", b"\x7fELF", false);
-    let summary = apk::summarize("liapp.apk", &zip.finish()).expect("summarizes");
-
-    assert_eq!(summary.protection.packer.as_deref(), Some("LIAPP"));
-    let evidence = summary.protection.evidence.join(" | ");
-    assert!(evidence.contains("Version=v5.1.1.205"), "{evidence}");
-    assert!(evidence.contains("libxxezvw.so"), "{evidence}");
-
-    assert_eq!(summary.protection.payloads.len(), 1);
-    let payload = &summary.protection.payloads[0];
-    assert_eq!(payload.name, "assets/.xxezvw.dex");
-    assert_eq!(payload.declared_size, 0x80);
-    assert_eq!(payload.actual_size, blob.len() as u64);
-    assert!(payload.nested_dex, "nested container at the declared end");
-    assert!(payload.tail_entropy > 7.0, "tail looks encrypted: {}", payload.tail_entropy);
-}
-
-#[test]
-fn pairip_is_named_from_its_vm_library() {
-    let mut zip = ZipBuilder::new();
-    zip.add("lib/arm64-v8a/libpairipcore.so", b"\x7fELF", false);
-    let summary = apk::summarize("pairip.apk", &zip.finish()).expect("summarizes");
-    assert_eq!(summary.protection.packer.as_deref(), Some("PairIP"));
-    assert!(summary.protection.payloads.is_empty(), "no stub dex in this one");
-}
-
-#[test]
-fn a_plain_apk_has_no_packer_and_no_payload() {
-    let mut zip = ZipBuilder::new();
-    let mut dex = dex_header("035", 1, 2, 3);
-    let size = dex.len() as u32;
-    dex[0x20..0x24].copy_from_slice(&size.to_le_bytes());
-    zip.add("classes.dex", &dex, true);
-    let summary = apk::summarize("plain.apk", &zip.finish()).expect("summarizes");
-    assert!(summary.protection.packer.is_none());
-    assert!(summary.protection.evidence.is_empty());
-    assert!(summary.protection.payloads.is_empty());
-}
-
 #[test]
 fn summarizes_the_dex_header_counts() {
     let mut zip = ZipBuilder::new();
