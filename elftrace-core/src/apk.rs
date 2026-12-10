@@ -1200,77 +1200,6 @@ fn dex_obfuscated_class_names(data: &[u8]) -> Option<(u32, u32)> {
     Some((obfuscated, strings))
 }
 
-/// The DEX header a packer left in the clear at the front of its encrypted
-/// container: what the payload claims to be once it is decrypted.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct EmbeddedDex {
-    /// From the container's own magic, `038` for LIAPP 5.1.1.
-    pub version: String,
-    /// `file_size` of the DEX the container wraps, larger than the payload.
-    pub file_size: u64,
-    pub string_ids: u32,
-    pub method_ids: u32,
-    pub class_defs: u32,
-    /// Where the encrypted body starts, relative to the payload member.
-    pub body_offset: u64,
-    pub body_size: u64,
-    /// A DEX member of this package whose header bytes 0x20..0x70 are the
-    /// same, so the payload is that member's encrypted copy and decrypting it
-    /// can be checked against plaintext we already hold.
-    pub matches: Option<String>,
-}
-
-/// Where a container's plaintext header copy starts: the first offset whose
-/// `header_size` is 0x70, whose `endian_tag` is 0x12345678 and whose
-/// `file_size` is larger than the payload that holds it. Locating it by its own
-/// fields keeps the container id's length out of the guess.
-fn embedded_header_at(tail: &[u8], actual: u64) -> Option<usize> {
-    let word = |at: usize| {
-        u32::from_le_bytes([tail[at], tail[at + 1], tail[at + 2], tail[at + 3]])
-    };
-    (12..tail.len().checked_sub(0x50)?).find(|at| {
-        word(at + 4) == 0x70 && word(at + 8) == 0x1234_5678 && u64::from(word(*at)) > actual
-    })
-}
-
-/// Read the plaintext header a container keeps before its encrypted body. The
-/// copy starts where the container id ends and covers header bytes 0x20..0x70
-/// only: magic, checksum and signature are not repeated. Anything that does
-/// not look like a header yields None rather than a wrong claim.
-fn embedded_dex(tail: &[u8], at: usize, declared: u64, actual: u64) -> Option<(EmbeddedDex, Vec<u8>)> {
-    let header = tail.get(at..at + 0x50)?.to_vec();
-    let word = |offset: usize| {
-        u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], header[offset + 3]])
-    };
-    // In this copy `header_size` sits at 4 and `endian_tag` at 8.
-    if word(4) != 0x70 || word(8) != 0x1234_5678 {
-        return None;
-    }
-    let file_size = u64::from(word(0));
-    // The point of a container is a DEX bigger than the payload that holds it.
-    if file_size <= actual {
-        return None;
-    }
-    let body_offset = declared + at as u64 + 0x50;
-    let version = String::from_utf8_lossy(&tail[..8])
-        .trim_start_matches("dex\n")
-        .trim_end_matches('\0')
-        .to_string();
-    Some((
-        EmbeddedDex {
-            version,
-            file_size,
-            string_ids: word(0x18),
-            method_ids: word(0x38),
-            class_defs: word(0x40),
-            body_offset,
-            body_size: actual.saturating_sub(body_offset),
-            matches: None,
-        },
-        header,
-    ))
-}
-
 /// A DEX member whose header declares fewer bytes than the member holds.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Payload {
@@ -1287,8 +1216,6 @@ pub struct Payload {
     /// a 4-byte field (20 hex characters on LIAPP 5.1.1), when there is one.
     /// It names the payload build and is worth keeping with a dump.
     pub container_id: Option<String>,
-    /// The plaintext header a container keeps ahead of its encrypted body.
-    pub embedded_dex: Option<EmbeddedDex>,
 }
 
 /// Shannon entropy of `data`, in bits per byte.
@@ -1352,8 +1279,6 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
     }
     // A stub DEX can be named anything, so a `.dex` by name and every small
     // asset is read; large media is skipped rather than unpacked for nothing.
-    let mut headers: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut pending: Vec<(usize, Vec<u8>)> = Vec::new();
     for entry in &package.entries {
         let lower = entry.name.to_ascii_lowercase();
         let candidate = lower.ends_with(".dex")
@@ -1366,11 +1291,6 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
         };
         if data.len() < 0x24 || data.get(..4) != Some(b"dex\n") {
             continue;
-        }
-        // Kept whether or not this member turns out to be a payload: a
-        // container's plaintext header is compared against every DEX here.
-        if let Some(header) = data.get(0x20..0x70) {
-            headers.push((entry.name.clone(), header.to_vec()));
         }
         if let Some((obfuscated, total)) = dex_obfuscated_class_names(&data) {
             if obfuscated > 0 {
@@ -1390,23 +1310,20 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
         }
         let tail = &data[declared as usize..];
         let nested_dex = tail.starts_with(b"dex\n038\0");
-        let mut container_id = None;
-        let mut embedded = None;
-        if nested_dex {
-            let header_at = embedded_header_at(tail, size);
-            let rest = tail.get(12..).unwrap_or(&[]);
-            let id_end = header_at.unwrap_or_else(|| {
-                12 + rest
-                    .iter()
-                    .position(|b| !b.is_ascii_graphic())
-                    .unwrap_or(rest.len())
-            });
-            let id = tail.get(12..id_end).unwrap_or(&[]);
-            if (8..=40).contains(&id.len()) && id.is_ascii() && !id.is_empty() {
-                container_id = Some(String::from_utf8_lossy(id).into_owned());
-            }
-            embedded = header_at.and_then(|at| embedded_dex(tail, at, declared, size));
-        }
+        let container_id = if nested_dex {
+            tail.get(12..)
+                .and_then(|rest| {
+                    let end = rest
+                        .iter()
+                        .position(|b| !b.is_ascii_graphic())
+                        .unwrap_or(rest.len());
+                    (8..=40)
+                        .contains(&end)
+                        .then(|| String::from_utf8_lossy(&rest[..end]).into_owned())
+                })
+        } else {
+            None
+        };
         report.payloads.push(Payload {
             name: entry.name.clone(),
             declared_size: declared,
@@ -1414,23 +1331,7 @@ pub fn protection(package: &Package, bytes: &[u8]) -> Protection {
             tail_entropy: entropy_of(tail),
             nested_dex,
             container_id,
-            embedded_dex: embedded.as_ref().map(|(dex, _)| dex.clone()),
         });
-        if let Some((_, header)) = embedded {
-            pending.push((report.payloads.len() - 1, header));
-        }
-    }
-    for (index, header) in pending {
-        if let Some(dex) = report
-            .payloads
-            .get_mut(index)
-            .and_then(|payload| payload.embedded_dex.as_mut())
-        {
-            dex.matches = headers
-                .iter()
-                .find(|(_, other)| *other == header)
-                .map(|(name, _)| name.clone());
-        }
     }
     report.evidence.dedup();
     report
