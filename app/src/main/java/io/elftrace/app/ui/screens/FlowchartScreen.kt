@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
@@ -927,11 +928,14 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             )
                                         }
                                         for (e in outEdges) {
-                                            val (label, chipColor) = when (e.kind) {
-                                                CfgEdgeKind.TRUE -> "T: B${e.toId}" to GreenAccent
-                                                CfgEdgeKind.FALSE -> "F: B${e.toId}" to RedAccent
-                                                CfgEdgeKind.JUMP -> "→ B${e.toId}" to colors.primary
-                                                CfgEdgeKind.FALLTHROUGH -> "→ B${e.toId}" to colors.textSecondary
+                                            // Unconditional jumps keep the arrow, but
+                                            // as a vector: the monospace font renders
+                                            // "→" as a box, not an arrow.
+                                            val (label, chipColor, arrow) = when (e.kind) {
+                                                CfgEdgeKind.TRUE -> Triple("T: B${e.toId}", GreenAccent, false)
+                                                CfgEdgeKind.FALSE -> Triple("F: B${e.toId}", RedAccent, false)
+                                                CfgEdgeKind.JUMP -> Triple("B${e.toId}", colors.primary, true)
+                                                CfgEdgeKind.FALLTHROUGH -> Triple("B${e.toId}", colors.textSecondary, true)
                                             }
                                             // A bordered chip, so the label reads as a
                                             // control: tap to centre the block it names.
@@ -941,15 +945,28 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 border = BorderStroke(1.dp, chipColor.copy(alpha = 0.45f)),
                                                 onClick = { centerOnBlock(e.toId, smooth = true) }
                                             ) {
-                                                Text(
-                                                    text = label,
-                                                    color = chipColor,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 9.5.sp,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (arrow) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                                            contentDescription = null,
+                                                            tint = chipColor,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                    }
+                                                    Text(
+                                                        text = label,
+                                                        color = chipColor,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                         for (callee in callees) {
