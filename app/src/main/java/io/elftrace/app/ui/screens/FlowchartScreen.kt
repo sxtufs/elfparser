@@ -99,7 +99,7 @@ private data class CfgView(
 /// Block width that fits the widest instruction line instead of a fixed width
 /// (a fixed 290dp left dead space on short blocks; a fixed 230dp truncated long
 /// operands). Monospace 10sp advance is ~6.2dp/char; the addr (72dp) and
-/// mnemonic (54dp) columns are fixed, plus horizontal padding.
+/// mnemonic (44dp) columns are fixed, plus horizontal padding.
 private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxOperandChars = graph.blocks
         .flatMap { it.instructions }
@@ -109,7 +109,7 @@ private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxHintChars = graph.blocks
         .mapNotNull { it.returnHint }
         .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
-    val contentDp = 72f + 54f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
+    val contentDp = 72f + 44f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
     return contentDp.coerceIn(210f, 380f)
 }
 
@@ -841,7 +841,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 10.sp,
-                                                modifier = Modifier.width(54.dp),
+                                                modifier = Modifier.width(44.dp),
                                                 maxLines = 1
                                             )
                                             Text(
