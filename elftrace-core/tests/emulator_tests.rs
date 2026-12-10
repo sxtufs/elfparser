@@ -63,12 +63,20 @@ fn reports_the_string_x0_points_at() {
 
 #[test]
 fn names_the_import_an_indirect_call_reaches() {
-    // The stub returns without touching x0, so x0 stays 1 and the function adds 7.
+    // An unmodelled import answers failure (x0 = 0) instead of leaving its
+    // argument in place, so the caller adds 7 to 0.
     let run = run("emu_call_import", args(&[1, 2]));
     assert!(run.returned, "stop: {}", run.stop_reason);
-    assert_eq!(run.return_value, 8);
+    assert_eq!(run.return_value, 7);
     assert_eq!(run.imports_called, vec![("emu_import_add".to_string(), 1)]);
     assert_eq!(run.stub_imports, 2);
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|note| note.contains("emu_import_add") && note.contains("returns 0")),
+        "{:?}",
+        run.stub_notes
+    );
 }
 
 #[test]
@@ -876,7 +884,7 @@ fn method_and_field_lookups_are_handles_not_objects() {
         assert!(
             run.stub_notes
                 .iter()
-                .any(|note| note.contains("registered 1 native methods")),
+                .any(|note| note.contains("RegisterNatives: probe ()V")),
             "{file}: {:?}",
             run.stub_notes
         );
@@ -1219,5 +1227,69 @@ fn stop_at_outside_an_executable_segment_is_refused() {
     assert!(
         error.contains("not inside an executable segment"),
         "{error}"
+    );
+}
+
+#[test]
+fn imported_objects_get_storage_and_unmodelled_calls_return_zero() {
+    // `__progname` is an object imported through the GOT: the guest loads the
+    // slot and dereferences it as a string. A code stub there would hand it the
+    // `ret` opcode as a pointer and fault on the first byte.
+    let run = heap_run("data_imports.so", "progname_first", EmulationOptions::default());
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, b'a' as u64, "the emulated process name");
+
+    let run = heap_run(
+        "data_imports.so",
+        "progname_has_colon",
+        EmulationOptions::default(),
+    );
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0, "no colon in an app process name");
+
+    // A call the emulator cannot model must answer failure, not the callee's
+    // own first argument: `while (fgets(..))` must terminate.
+    let run = heap_run(
+        "data_imports.so",
+        "unmodelled_call",
+        EmulationOptions::default(),
+    );
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0);
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|note| note.contains("missing_import") && note.contains("returns 0")),
+        "the missing import is named: {:?}",
+        run.stub_notes
+    );
+}
+
+#[test]
+fn dlsym_resolves_names_the_image_never_imported() {
+    // A packed loader resolves `open`/`ptrace` through `dlsym` without importing
+    // them, so there is no bound symbol to hand back. A null answer turns the
+    // first call through the pointer into a jump to 0; the name instead gets its
+    // own stub, which the same hook services (and the second `dlsym` reuses it).
+    let run = heap_run(
+        "data_imports.so",
+        "dlsym_unimported",
+        EmulationOptions::default(),
+    );
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0, "the unmodelled import answers 0");
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|note| note.contains("dlsym ptrace -> 0x")),
+        "dlsym hands back a stub address, not null: {:?}",
+        run.stub_notes
+    );
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|note| note.contains("ptrace") && note.contains("returns 0")),
+        "the new stub reaches the serviced import path: {:?}",
+        run.stub_notes
     );
 }

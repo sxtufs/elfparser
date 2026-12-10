@@ -21,6 +21,11 @@
 - Adding a JNI entry point means rebuilding `app/src/main/jniLibs/arm64-v8a/libelftrace.so` (it is gitignored; the release APK build cannot rebuild it here) or the app aborts on the first call. Use the full CI env: `ANDROID_NDK_HOME=/opt/android-ndk-r30`, `LDFLAGS=-L<abs>/elftrace-core/android`, `CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=<abs>/elftrace-core/android/android.toolchain.cmake`, bindgen args against `$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot`, then `cargo ndk -t arm64-v8a -p 24 -o ../app/src/main/jniLibs build --release`. Toolchain paths must be absolute; a relative one fails with `CMAKE_C_COMPILER not set`. Needs `ninja-build`. A stale Unicorn cmake cache keeps `-mcx16` for the aarch64 compiler: delete `target/aarch64-linux-android/release/build/unicorn-engine-sys-*` first. Verify with `llvm-nm -D --defined-only`.
 - Never mark a JNI `external fun` `internal`: Kotlin mangles the name (`hbcOpen0$app`) and JNI then wants `Java_..._hbcOpen0_00024app`, which the `.so` does not export — UnsatisfiedLinkError on the first call. Use `@JvmStatic private external fun` plus an `internal` wrapper, as the ELF natives do. `-keep class io.elftrace.app.core.JNIBridge { *; }` carries the names through R8; check with `dexdump` on the release APK's `classes*.dex`.
 
+## Emulator imports
+- Names are bound at load to one page of `ret` stubs; a code hook services allocator, print and linker imports and fills `imports_called`, and any other import answers 0.
+- `dlsym` falls back to `StubTable::function_stub`, so a name the image never imported is serviced instead of null; the table is `Rc<RefCell<_>>` so mid-run names reach the report.
+- `data_imports.so` / `dlsym_unimported` pins it.
+
 ## MCP file access
 - The app holds no storage grant: `MANAGE_EXTERNAL_STORAGE` was removed, so `file_arg`/`dir_arg` refuse paths under `/storage`, `/sdcard` and `/mnt/media` unless they resolve lexically inside `import_dir()` (`in_inbox`) — the private inbox `Android/data/<pkg>/files/mcp` that `list_imports` reports. Do not reintroduce a home folder or a shared-access flag.
 
