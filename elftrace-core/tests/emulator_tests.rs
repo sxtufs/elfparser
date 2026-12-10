@@ -3,7 +3,9 @@
 //! Unicorn, so they check the loader, the import stubs and the report together.
 
 use elftrace::elf_parser::ElfContext;
-use elftrace::emulator::{emulate_function, EmulationOptions, SetupCall, MAX_INSTRUCTIONS_LIMIT};
+use elftrace::emulator::{
+    emulate_function, EmulationOptions, JavaEnv, SetupCall, MAX_INSTRUCTIONS_LIMIT,
+};
 
 fn fixture_path() -> String {
     format!(
@@ -1152,6 +1154,96 @@ fn is_instance_of_on_an_unknown_handle_is_refused() {
             .and_then(|jni| jni.refused.clone())
             .unwrap_or_default();
         assert!(refused.contains("IsInstanceOf"), "{file}: {refused}");
+    }
+}
+
+#[test]
+fn a_context_answers_with_the_app_the_run_was_given() {
+    // The values are the caller's: facts read from the APK, so no package is
+    // invented and a probe can compare the exact text.
+    for file in jni_files() {
+        let env = JavaEnv {
+            package_name: "com.example.probe".to_string(),
+            code_path: "/data/app/com.example.probe-1/base.apk".to_string(),
+        };
+        let opts = EmulationOptions {
+            object_args: vec![(2, "Landroid/content/Context;".to_string())],
+            java_env: Some(env.clone()),
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_context_package", opts.clone());
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(
+            run.return_jstring.as_deref(),
+            Some("com.example.probe"),
+            "{file}: {:?}",
+            run.stub_notes
+        );
+        let run = heap_run(file, "Java_elftrace_probe_context_code_path", opts);
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(run.return_jstring.as_deref(), Some(env.code_path.as_str()), "{file}");
+    }
+}
+
+#[test]
+fn a_class_receiver_names_the_class_it_stands_for() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            object_args: vec![(2, "android/app/Application".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_class_name", opts);
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        assert_eq!(
+            run.return_jstring.as_deref(),
+            Some("android.app.Application"),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_context_method_without_java_env_is_refused() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            object_args: vec![(2, "Landroid/content/Context;".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_context_package", opts);
+        assert!(!run.returned, "{file}: answered a package it was never given");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.clone())
+            .unwrap_or_default();
+        assert!(
+            refused.contains("getPackageName") && refused.contains("java_env"),
+            "{file}: {refused}"
+        );
+    }
+}
+
+#[test]
+fn an_unmodelled_context_method_is_refused_by_name() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            object_args: vec![(2, "Landroid/content/Context;".to_string())],
+            java_env: Some(JavaEnv {
+                package_name: "com.example.probe".to_string(),
+                code_path: "/data/app/probe/base.apk".to_string(),
+            }),
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_context_files_dir", opts);
+        assert!(!run.returned, "{file}: answered a method it does not model");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.clone())
+            .unwrap_or_default();
+        assert!(refused.contains("getFilesDir"), "{file}: {refused}");
     }
 }
 

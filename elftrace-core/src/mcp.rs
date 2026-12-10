@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::elf_parser::{arch_name, ElfContext};
-use crate::emulator::{self, EmulationOptions};
+use crate::emulator::{self, EmulationOptions, JavaEnv};
 use crate::hermes::HermesBundle;
 use crate::model::{CodeIns, SymsDTO};
 
@@ -630,6 +630,15 @@ fn tool_definitions() -> Value {
                         },
                         "required": ["index", "class"]
                     }
+                },
+                "java_env": {
+                    "type": "object",
+                    "description": "The app the native belongs to, for the Context methods a packer asks: {\"package_name\": \"com.example.app\", \"code_path\": \"/data/app/.../base.apk\"}. Read the values from the APK under analysis (its manifest and its install path); answers to getPackageName and getPackageCodePath come from here, and without it those calls are refused instead of invented.",
+                    "properties": {
+                        "package_name": string_prop("Package name from the manifest"),
+                        "code_path": string_prop("Path the base APK would sit at on the device")
+                    },
+                    "required": ["package_name", "code_path"]
                 },
                 "output_len": int_prop("With input_bytes: how many bytes to read back from that buffer after the run (the in-place result)"),
                 "output_from": {
@@ -2024,10 +2033,36 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             )
         }
     };
+    let java_env = match args.get("java_env") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(object)) => {
+            let package_name = object
+                .get("package_name")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or("java_env needs a 'package_name' read from the APK's manifest")?;
+            let code_path = object
+                .get("code_path")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or("java_env needs a 'code_path' (where the base APK sits on the device)")?;
+            Some(JavaEnv {
+                package_name: package_name.to_string(),
+                code_path: code_path.to_string(),
+            })
+        }
+        Some(_) => {
+            return Err(
+                "java_env is {\"package_name\": \"com.example.app\", \"code_path\": \"/data/app/.../base.apk\"}"
+                    .to_string(),
+            )
+        }
+    };
     let options = EmulationOptions {
         args: register_args,
         string_args,
         object_args,
+        java_env,
         stack_string: optional_string(args, "stack_string"),
         input_buffer: optional_bytes(args, "input_bytes")?,
         output_len,
