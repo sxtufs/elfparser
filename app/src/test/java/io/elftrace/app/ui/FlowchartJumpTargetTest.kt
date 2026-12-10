@@ -42,10 +42,10 @@ class FlowchartJumpTargetTest {
     private val cardMetrics = CfgMetrics(
         nodeWidthPx = 250f,
         hGapPx = 44f,
-        vGapPx = 64f,
-        minLayerGapPx = 48f,
+        vGapPx = 32f,
+        minLayerGapPx = 32f,
         headerPx = 30f,
-        insnRowPx = 26f,
+        insnRowPx = 16f,
         insnGapPx = 2f,
         insnPadPx = 6f,
         footerPx = 28f
@@ -61,7 +61,7 @@ class FlowchartJumpTargetTest {
         val top = layout.getValue(0)
         val drawnHeader = 30f
         val drawnPadding = 6f * 2f
-        val drawnRows = 12 * 26f
+        val drawnRows = 12 * 16f
         val drawnSpacing = 11 * 2f
         val drawnFooter = 28f
         assertEquals(
@@ -72,7 +72,7 @@ class FlowchartJumpTargetTest {
     }
 
     @Test
-    fun `consecutive layers keep at least 48dp between them`() {
+    fun `consecutive layers keep at least 32dp between them`() {
         val graph = parseCfgText(tallBranchingFunction())
         val layout = layoutCfgGraph(graph, cardMetrics)
 
@@ -82,7 +82,7 @@ class FlowchartJumpTargetTest {
 
         assertTrue(
             "block 0 ends at ${top.y + top.height}, layer 1 starts at ${left.y}",
-            top.y + top.height + 48f <= left.y
+            top.y + top.height + 32f <= left.y
         )
         assertEquals(left.y, right.y, 0.01f)
         assertTrue(

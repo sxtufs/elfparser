@@ -98,20 +98,28 @@ private data class CfgView(
 
 /// Block width that fits the widest instruction line instead of a fixed width
 /// (a fixed 290dp left dead space on short blocks; a fixed 230dp truncated long
-/// operands). Monospace 10sp advance is ~6.2dp/char; the addr (72dp) and
-/// mnemonic (44dp) columns are fixed, plus horizontal padding.
+/// operands). Monospace 10sp advance is ~6.2dp/char; the addr column is a fixed
+/// 72dp and the mnemonic column is its widest text plus an 8dp gap, so the
+/// operands sit right after the mnemonic instead of behind a fixed void.
 private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxOperandChars = graph.blocks
         .flatMap { it.instructions }
         .maxOfOrNull { it.operands.length } ?: 0
+    val maxMnemonicChars = graph.blocks
+        .flatMap { it.instructions }
+        .maxOfOrNull { it.mnemonic.length } ?: 0
     // The return hint sits on the block's `ret` line, whose operand column is
     // usually empty, so the hint — not the operands — sets the width there.
     val maxHintChars = graph.blocks
         .mapNotNull { it.returnHint }
         .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
-    val contentDp = 72f + 44f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
+    val mnemonicColDp = maxMnemonicChars * 6.3f + MNEMONIC_GAP_DP
+    val contentDp = 72f + mnemonicColDp + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
     return contentDp.coerceIn(210f, 380f)
 }
+
+/// Gap between the mnemonic column and its operands, in dp.
+private const val MNEMONIC_GAP_DP = 8f
 
 private const val RETURN_HINT_PREFIX = "; returns "
 
@@ -171,11 +179,11 @@ internal data class NodeLayout(
 // Sizes the block cards draw at, in dp. The graph layout predicts each block's
 // height from these same numbers, so what it reserves is what the card occupies.
 private val CfgHeaderHeight = 30.dp
-private val CfgInsnRowHeight = 26.dp
+private val CfgInsnRowHeight = 16.dp
 private val CfgInsnSpacing = 2.dp
 private val CfgInsnPaddingV = 6.dp
 private val CfgFooterHeight = 28.dp
-private val CfgMinLayerGap = 48.dp
+private val CfgMinLayerGap = 32.dp
 
 /// Pixel sizes shared by the layout and the cards it places.
 ///
@@ -215,7 +223,7 @@ private data class CfgCardDims(
 
 private fun cardDimsFor(fontScale: Float): CfgCardDims = CfgCardDims(
     header = maxOf(CfgHeaderHeight, (15.4f * fontScale).dp + 10.dp),
-    insnRow = maxOf(CfgInsnRowHeight, (14f * fontScale).dp + 4.dp),
+    insnRow = maxOf(CfgInsnRowHeight, (12f * fontScale).dp + 4.dp),
     footer = maxOf(CfgFooterHeight, (13.3f * fontScale).dp + 8.dp)
 )
 
@@ -435,7 +443,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         CfgMetrics(
             nodeWidthPx = 0f,
             hGapPx = 44.dp.toPx(),
-            vGapPx = 64.dp.toPx(),
+            vGapPx = CfgMinLayerGap.toPx(),
             minLayerGapPx = CfgMinLayerGap.toPx(),
             headerPx = cardDims.header.toPx(),
             insnRowPx = cardDims.insnRow.toPx(),
@@ -764,6 +772,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     for ((id, node) in layouts) {
                         val isSelected = selectedBlockId == id
                         val outEdges = graph.edges.filter { it.fromId == id }
+                        // Mnemonic column: the widest mnemonic this block holds
+                        // plus an 8dp gap, so operands follow the text closely
+                        // instead of starting behind a fixed, mostly empty box.
+                        val mnemonicCol = with(density) {
+                            val chars = node.block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
+                            (chars * 6.1f).sp.toDp() + MNEMONIC_GAP_DP.dp
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -839,9 +854,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 text = insn.mnemonic,
                                                 color = colors.mnemonic,
                                                 fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Normal,
                                                 fontSize = 10.sp,
-                                                modifier = Modifier.width(44.dp),
+                                                modifier = Modifier.width(mnemonicCol),
                                                 maxLines = 1
                                             )
                                             Text(
