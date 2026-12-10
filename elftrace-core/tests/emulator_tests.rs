@@ -1045,6 +1045,63 @@ fn a_supplied_string_argument_reads_back_as_its_text() {
 }
 
 #[test]
+fn a_string_argument_past_the_first_still_resolves() {
+    // String handles carry their index in the low bits; a check that compared
+    // the whole low half resolved only the first string a run created.
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            string_args: vec![(1, "first".to_string()), (2, "héllo".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_arg_string", opts);
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 6795, "{file}: {:?}", run.stub_notes);
+    }
+}
+
+#[test]
+fn a_static_string_field_reads_the_assumed_build_value() {
+    // `Build.MODEL` is answered from the documented Android build profile, and
+    // the note says the value was assumed rather than measured on a device.
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_static_string",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        // "sdk_gphone64_arm64": 18 bytes, first byte 's'.
+        assert_eq!(run.return_value, 18_115, "{file}: {:?}", run.stub_notes);
+        let note = run
+            .stub_notes
+            .iter()
+            .find(|note| note.contains("GetStaticObjectField"))
+            .unwrap_or_else(|| panic!("{file}: no field note in {:?}", run.stub_notes));
+        assert!(
+            note.contains("Build.MODEL") && note.contains("assumed"),
+            "{file}: {note}"
+        );
+
+        // A field the profile has no value for comes back null, not invented.
+        let missing = heap_run(
+            file,
+            "Java_elftrace_probe_static_string_missing",
+            EmulationOptions::default(),
+        );
+        assert!(missing.returned, "{file}: stop {}", missing.stop_reason);
+        assert_eq!(missing.return_value, 1, "{file}: {:?}", missing.stub_notes);
+    }
+}
+
+#[test]
 fn a_string_handle_the_run_did_not_create_is_refused_by_name() {
     // Passing a plain address where a jstring belongs must stop the run and
     // name the call, never dereference it as if it were a host object.

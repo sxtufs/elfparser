@@ -124,9 +124,12 @@ tables onto an entry point that has no `Java_*` name, which is how a
 `AttachCurrentThread`(+`AsDaemon`), `DetachCurrentThread`, the string calls
 (`NewStringUTF`, `GetStringUTFChars`, `ReleaseStringUTFChars`, `GetStringLength`,
 `GetStringUTFLength`), `GetObjectClass`/`FindClass`, `GetMethodID`/`GetFieldID`,
-`GetArrayLength` and the primitive array forms, and `GetDirectBufferAddress`,
-with `NewStringUTF` handles the run created so `GetStringUTFChars` can read
-them back; a call that needs a real object stops the run with
+`GetArrayLength` and the primitive array forms, `GetDirectBufferAddress`,
+`GetStaticIntField` and `GetStaticObjectField`, with `NewStringUTF` handles the
+run created so `GetStringUTFChars` can read them back. A static `String` field
+read (`Build.MODEL` and its neighbours) is answered from the AOSP emulator's
+API 34 build values, and every such answer is reported as assumed; a field with
+no assumed value comes back null. A call that needs a real object stops the run with
 `stop_reason: "jni_unsupported"` and names the interface entry. `setup` runs
 `JNI_OnLoad` (or any entry point) first in the same image and keeps what it
 leaves behind — its `RegisterNatives` output is reported in `setup_note` — so

@@ -143,6 +143,61 @@ jint Java_elftrace_probe_arg_string(jptr env, jptr self, jptr text) {
     return n * 1000 + sum % 1000;
 }
 
+/* A static String field read the way code reads `Build.MODEL`: GetStaticFieldID
+   (144) then GetStaticObjectField (145). The host answers from the Android
+   build profile it assumes, so the length and first byte must match that
+   value's text. Returns `len * 1000 + first byte`. */
+jint Java_elftrace_probe_static_string(jptr env, jptr self) {
+    jptr (*find_class)(jptr, const char *);
+    jptr (*get_static_field)(jptr, jptr, const char *, const char *);
+    jptr (*get_static_object)(jptr, jptr, jptr);
+    jint (*utf_length)(jptr, jptr);
+    const char *(*utf_chars)(jptr, jptr, unsigned char *);
+    unsigned char is_copy = 1;
+    const char *back;
+    jptr cls;
+    jptr field;
+    jptr str;
+    jint n;
+
+    (void)self;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    get_static_field = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 144);
+    get_static_object = (jptr (*)(jptr, jptr, jptr))entry(env, 145);
+    utf_length = (jint (*)(jptr, jptr))entry(env, 168);
+    utf_chars = (const char *(*)(jptr, jptr, unsigned char *))entry(env, 169);
+    cls = find_class(env, "android/os/Build");
+    if (!cls) return -1;
+    field = get_static_field(env, cls, "MODEL", "Ljava/lang/String;");
+    if (!field) return -2;
+    str = get_static_object(env, cls, field);
+    if (!str) return -3;
+    n = utf_length(env, str);
+    back = utf_chars(env, str, &is_copy);
+    if (!back) return -4;
+    return n * 1000 + (unsigned char)back[0];
+}
+
+/* A field the emulator has no value for: the read must come back null instead
+   of a made-up string. Returns 1 when it is null. */
+jint Java_elftrace_probe_static_string_missing(jptr env, jptr self) {
+    jptr (*find_class)(jptr, const char *);
+    jptr (*get_static_field)(jptr, jptr, const char *, const char *);
+    jptr (*get_static_object)(jptr, jptr, jptr);
+    jptr cls;
+    jptr field;
+
+    (void)self;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    get_static_field = (jptr (*)(jptr, jptr, const char *, const char *))entry(env, 144);
+    get_static_object = (jptr (*)(jptr, jptr, jptr))entry(env, 145);
+    cls = find_class(env, "android/os/Build");
+    if (!cls) return -1;
+    field = get_static_field(env, cls, "NOT_A_FIELD", "Ljava/lang/String;");
+    if (!field) return -2;
+    return get_static_object(env, cls, field) ? 0 : 1;
+}
+
 /* A handle this run never created: the host must refuse and name the call
    instead of dereferencing it as if it owned a string. */
 jint Java_elftrace_probe_bad_string(jptr env, jptr self) {
