@@ -240,6 +240,12 @@ pub struct EmulationOptions {
     /// `args` numbers them, so a native's second parameter (after `JNIEnv*`) is
     /// index 1.
     pub string_args: Vec<(usize, String)>,
+    /// Java object arguments: the slot holds an opaque handle carrying `class`
+    /// (`android/content/Context`, `Landroid/app/Application;` and so on), so a
+    /// native that needs a `Context`, `Application` or `Object` parameter gets
+    /// a non-null one whose class `GetObjectClass` and `IsInstanceOf` report.
+    /// Only the class is carried — no Android method is answered from it.
+    pub object_args: Vec<(usize, String)>,
     /// Stop cleanly when execution reaches this image-relative address, which
     /// is how a crash offset becomes a breakpoint without a debugger.
     pub stop_at: Option<u64>,
@@ -278,6 +284,7 @@ impl Default for EmulationOptions {
             construct_this: false,
             synthetic_this: false,
             string_args: Vec::new(),
+            object_args: Vec::new(),
             stop_at: None,
             setup: None,
             jni: None,
@@ -2053,6 +2060,8 @@ struct JniCalls {
     members: Vec<(String, String, String)>,
     /// Arrays handed out, indexed by handle.
     arrays: Vec<JniArray>,
+    /// Class name each object handle was handed out as, indexed by handle.
+    objects: Vec<String>,
     /// Bump allocator for array elements inside the arena mapped at load.
     array_next: u64,
     array_end: u64,
@@ -2079,6 +2088,27 @@ const JNI_CLASS_HANDLE_BASE: u64 = 0xE1F0_1000;
 const JNI_MEMBER_HANDLE_BASE: u64 = 0xE1F0_2000;
 /// First handle for an array.
 const JNI_ARRAY_HANDLE_BASE: u64 = 0xE1F0_3000;
+/// First handle for a Java object (a `Context`, `Application` or `Object`
+/// parameter). Each one remembers the class it was handed out as, so
+/// `GetObjectClass` and `IsInstanceOf` answer from that class and not from a
+/// made-up Android object.
+const JNI_OBJECT_HANDLE_BASE: u64 = 0xE1F0_4000;
+/// The superclasses the emulator knows for `IsInstanceOf`. Only the shapes a
+/// `(Context, Application, Object)` signature needs, and each is a real
+/// inheritance edge: an `Application` *is* a `Context`, so a native that asks
+/// `IsInstanceOf(application, Context)` must see true.
+const JNI_CLASS_PARENTS: [(&str, &[&str]); 4] = [
+    (
+        "Landroid/app/Application;",
+        &["Landroid/content/ContextWrapper;", "Landroid/content/Context;"],
+    ),
+    (
+        "Landroid/content/ContextWrapper;",
+        &["Landroid/content/Context;"],
+    ),
+    ("Landroid/app/Activity;", &["Landroid/content/Context;"]),
+    ("Ljava/lang/String;", &["Ljava/lang/Object;", "Ljava/lang/CharSequence;"]),
+];
 /// Element size of a Java array type, in jni.h's slot order (Boolean through
 /// Double): `New<Type>Array`, `Get<Type>ArrayElements` and the region calls all
 /// follow the same order, so one table names and sizes them.
@@ -2461,12 +2491,40 @@ fn service_jni(
                 JNI_CLASS_HANDLE_BASE | index,
             )
         }
+        // A class handle is the name of the object's class, so a native that
+        // asks for the object's class and then its name reads a real name.
         (JniTable::Env, 31) => {
+            let object = call_arg(uc, guest, 1);
+            let name = jni_object_class(calls, object).unwrap_or_else(|| "(object)".to_string());
             let index = calls.classes.len() as u64;
-            if index <= JNI_HANDLE_LIMIT {
-                calls.classes.push("(object)".to_string());
+            if index > JNI_HANDLE_LIMIT {
+                return Err("JNI GetObjectClass is not available: too many classes in one run".into());
             }
-            ("GetObjectClass".to_string(), JNI_CLASS_HANDLE_BASE | index)
+            calls.classes.push(name.clone());
+            (
+                format!("GetObjectClass ({})", name),
+                JNI_CLASS_HANDLE_BASE | index,
+            )
+        }
+        // Answered from the class the handle was given, plus the inheritance
+        // edges in `JNI_CLASS_PARENTS`. An object the run never made has no
+        // class, and that is reported rather than guessed.
+        (JniTable::Env, 32) => {
+            let object = call_arg(uc, guest, 1);
+            let class_at = call_arg(uc, guest, 2);
+            let target = jni_class_name(calls, class_at);
+            let Some(class) = jni_object_class(calls, object) else {
+                return Err(format!(
+                    "JNI IsInstanceOf is not available: {:#x} is not an object this run made \
+                     (string, object or array arguments are the ones it can carry)",
+                    object
+                ));
+            };
+            let answer = class_matches(&class, &target);
+            (
+                format!("IsInstanceOf ({}, {})", class, target),
+                u64::from(answer),
+            )
         }
         (JniTable::Env, 33) | (JniTable::Env, 113) | (JniTable::Env, 94) | (JniTable::Env, 144) => {
             let class_at = call_arg(uc, guest, 1);
@@ -2827,17 +2885,93 @@ fn jni_array_region(
         .map_err(|e| format!("JNI {}{}ArrayRegion cannot write {:#x}: {}", op, ty, dst, e))
 }
 
-/// Name a class handle the run was given, or say it is not one of ours.
+/// The class a handle handed out at `base` belongs to, when `handle` is one of
+/// them. Every handle base shares its upper half, so comparing that half alone
+/// (as the class lookup first did) matches handles of every kind; the base is
+/// compared whole instead, with the index bits masked off.
+fn handle_index(handle: u64, base: u64) -> Option<usize> {
+    if handle & !JNI_HANDLE_LIMIT == base & !JNI_HANDLE_LIMIT {
+        Some((handle & JNI_HANDLE_LIMIT) as usize)
+    } else {
+        None
+    }
+}
+
+/// The class a handle stands for, in the slash form `FindClass` uses: a string
+/// is `java/lang/String`, an object keeps the class it was handed out as, and a
+/// `jclass` is an instance of `java/lang/Class`. `None` for anything else, so
+/// the caller reports an unknown handle instead of inventing a class for it.
+fn jni_object_class(calls: &JniCalls, handle: u64) -> Option<String> {
+    if let Some(index) = handle_index(handle, JNI_STRING_HANDLE_BASE) {
+        return calls
+            .strings
+            .get(index)
+            .map(|_| "java/lang/String".to_string());
+    }
+    if let Some(index) = handle_index(handle, JNI_OBJECT_HANDLE_BASE) {
+        return calls.objects.get(index).cloned();
+    }
+    if let Some(index) = handle_index(handle, JNI_CLASS_HANDLE_BASE) {
+        if calls.classes.get(index).is_some() {
+            return Some("java/lang/Class".to_string());
+        }
+    }
+    None
+}
+
+/// Name the class a `jclass` handle was created for, or say it is not one of
+/// ours. An object handle is named by its class, so `GetMethodID` on one still
+/// reports a real class.
 fn jni_class_name(calls: &JniCalls, handle: u64) -> String {
-    if handle & JNI_STRING_HANDLE_TAG == JNI_CLASS_HANDLE_BASE & JNI_STRING_HANDLE_TAG {
-        if let Some(name) = calls
-            .classes
-            .get(handle.wrapping_sub(JNI_CLASS_HANDLE_BASE) as usize)
-        {
+    if let Some(index) = handle_index(handle, JNI_CLASS_HANDLE_BASE) {
+        if let Some(name) = calls.classes.get(index) {
             return name.clone();
         }
     }
-    format!("class {:#x}", handle)
+    match jni_object_class(calls, handle) {
+        Some(name) => name,
+        None => format!("class {:#x}", handle),
+    }
+}
+
+/// Strip a class name to the slash form `FindClass` uses, so
+/// `Landroid/content/Context;` and `android.content.Context` both become
+/// `android/content/Context`.
+fn normalise_class_name(name: &str) -> String {
+    let name = name.trim();
+    let inner = name
+        .strip_prefix('L')
+        .filter(|rest| rest.ends_with(';'))
+        .map(|rest| &rest[..rest.len() - 1]);
+    inner.unwrap_or(name).replace('.', "/")
+}
+
+/// True when `class` is `target` or inherits from it, using the edges in
+/// `JNI_CLASS_PARENTS`: an `Application` is a `Context`, and a `String` is an
+/// `Object`. Anything outside that table is only itself.
+fn class_matches(class: &str, target: &str) -> bool {
+    let class = normalise_class_name(class);
+    let target = normalise_class_name(target);
+    if class == target {
+        return true;
+    }
+    let mut queue = vec![class];
+    while let Some(name) = queue.pop() {
+        let key = format!("L{};", name);
+        for (child, parents) in JNI_CLASS_PARENTS {
+            if *child != key {
+                continue;
+            }
+            for parent in parents {
+                let parent = normalise_class_name(parent);
+                if parent == target {
+                    return true;
+                }
+                queue.push(parent);
+            }
+        }
+    }
+    false
 }
 
 /// Resolve a `jstring` handle to the guest address it stands for. Anything the
@@ -3896,6 +4030,25 @@ pub fn emulate_function(
     }
     // Loads one call's registers, stack and return trap onto `emu`. Used twice
     // for construct-then-call: once for the constructor, once for the target.
+    // Java object arguments: a handle that carries only the class it was asked
+    // for. Nothing is read through it, so no Android state is invented, and the
+    // class is what `GetObjectClass` and `IsInstanceOf` answer from.
+    let mut arg_objects: Vec<String> = Vec::new();
+    for (index, class) in &opts.object_args {
+        if *index >= MAX_ARGS + MAX_STACK_ARGS {
+            return Err(format!(
+                "object argument {} is past the {} slots a call takes",
+                index,
+                MAX_ARGS + MAX_STACK_ARGS
+            ));
+        }
+        if arg_objects.len() as u64 > JNI_HANDLE_LIMIT {
+            return Err("object_args do not fit in one run".to_string());
+        }
+        let handle = JNI_OBJECT_HANDLE_BASE | arg_objects.len() as u64;
+        arg_objects.push(normalise_class_name(class));
+        arg_string_handles.push((*index, handle));
+    }
     let set_up = |emu: &mut Unicorn<'_, ()>,
                   guest: Guest,
                   registers: &[u64],
@@ -4125,6 +4278,7 @@ pub fn emulate_function(
         array_next: array_base + arg_string_bytes,
         array_end: array_base + JNI_ARRAY_ARENA,
         strings: arg_strings,
+        objects: arg_objects,
         ..JniCalls::default()
     }));
     {

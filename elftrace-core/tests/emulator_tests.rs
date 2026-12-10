@@ -1064,6 +1064,98 @@ fn a_string_argument_past_the_first_still_resolves() {
 }
 
 #[test]
+fn an_object_argument_carries_its_class_and_its_parents() {
+    // The class travels with the handle, so GetObjectClass names it and
+    // IsInstanceOf answers from it plus the real inheritance edges: an
+    // Application is a Context, a String is an Object and never a Context.
+    for file in jni_files() {
+        for (class, expected) in [
+            ("Landroid/app/Application;", 3),
+            ("android.content.Context", 3),
+            ("java/lang/String", 2),
+        ] {
+            let opts = EmulationOptions {
+                object_args: vec![(2, class.to_string())],
+                ..EmulationOptions::default()
+            };
+            let run = heap_run(file, "Java_elftrace_probe_object_class", opts);
+            assert!(
+                run.returned,
+                "{file} {class}: stop {} ({:?}) {:?}",
+                run.stop_reason, run.fault, run.stub_notes
+            );
+            assert_eq!(run.return_value, expected, "{file} {class}");
+            let served = &run.jni.as_ref().expect("{file}: jni").served;
+            assert!(
+                served.iter().any(|(key, _)| key.starts_with("IsInstanceOf (")),
+                "{file} {class}: {served:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_class_handle_names_the_class_it_came_from() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            object_args: vec![(2, "android/app/Application".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_object_class", opts);
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        let served = &run.jni.as_ref().expect("jni").served;
+        assert!(
+            served
+                .iter()
+                .any(|(key, _)| key == "GetObjectClass (android/app/Application)"),
+            "{file}: {served:?}"
+        );
+        assert!(
+            served.iter().any(|(key, _)| key
+                == "IsInstanceOf (android/app/Application, android/content/Context)"),
+            "{file}: {served:?}"
+        );
+    }
+}
+
+#[test]
+fn a_string_argument_is_a_string_and_an_object() {
+    for file in jni_files() {
+        let opts = EmulationOptions {
+            string_args: vec![(2, "x".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_string_class", opts);
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        // Bits: own class = 1, is a Context = 0, so a String gives 2.
+        assert_eq!(run.return_value, 2, "{file}: a String is an Object, not a Context");
+    }
+}
+
+#[test]
+fn is_instance_of_on_an_unknown_handle_is_refused() {
+    for file in jni_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_object_unknown",
+            EmulationOptions::default(),
+        );
+        assert!(!run.returned, "{file}: answered for an object it never made");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.clone())
+            .unwrap_or_default();
+        assert!(refused.contains("IsInstanceOf"), "{file}: {refused}");
+    }
+}
+
+#[test]
 fn a_static_string_field_reads_the_assumed_build_value() {
     // `Build.MODEL` is answered from the documented Android build profile, and
     // the note says the value was assumed rather than measured on a device.

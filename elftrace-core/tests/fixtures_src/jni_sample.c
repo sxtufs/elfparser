@@ -327,3 +327,67 @@ jint Java_elftrace_probe_abort(jptr env, jptr self) {
     abort();
     return 1;
 }
+
+/* An object parameter (a Context or Application): GetObjectClass (31) names
+   the class it was handed out as, and IsInstanceOf (32) answers from that class
+   plus the real inheritance edges. Bit 1 is "is its own class", bit 0 is "is a
+   Context", so an Application gives 3 and a plain String gives 1. */
+jint Java_elftrace_probe_object_class(jptr env, jptr self, jptr object) {
+    jptr (*find_class)(jptr, const char *);
+    jptr (*object_class)(jptr, jptr);
+    jint (*is_instance)(jptr, jptr, jptr);
+    jptr cls;
+    jptr context;
+    jint own;
+    jint as_context;
+
+    (void)self;
+    if (!object) return -1;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    object_class = (jptr (*)(jptr, jptr))entry(env, 31);
+    is_instance = (jint (*)(jptr, jptr, jptr))entry(env, 32);
+    cls = object_class(env, object);
+    if (!cls) return -2;
+    own = is_instance(env, object, cls) ? 1 : 0;
+    context = find_class(env, "android/content/Context");
+    if (!context) return -3;
+    as_context = is_instance(env, object, context) ? 1 : 0;
+    return (own << 1) | as_context;
+}
+
+/* A String argument is a java.lang.String and an Object, and never a Context.
+   Returns 3 when both hold, and 0/1/2 otherwise so the failure is diagnosable. */
+jint Java_elftrace_probe_string_class(jptr env, jptr self, jptr text) {
+    jptr (*find_class)(jptr, const char *);
+    jint (*is_instance)(jptr, jptr, jptr);
+    jptr object;
+    jptr context;
+    jint as_object;
+    jint as_context;
+
+    (void)self;
+    if (!text) return -1;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    is_instance = (jint (*)(jptr, jptr, jptr))entry(env, 32);
+    object = find_class(env, "java/lang/Object");
+    context = find_class(env, "android/content/Context");
+    if (!object || !context) return -2;
+    as_object = is_instance(env, text, object) ? 1 : 0;
+    as_context = is_instance(env, text, context) ? 1 : 0;
+    return (as_object << 1) | as_context;
+}
+
+/* IsInstanceOf on a handle the run never made: the host must refuse instead of
+   answering for an object it knows nothing about. */
+jint Java_elftrace_probe_object_unknown(jptr env, jptr self) {
+    jptr (*find_class)(jptr, const char *);
+    jint (*is_instance)(jptr, jptr, jptr);
+    jptr object;
+
+    (void)self;
+    find_class = (jptr (*)(jptr, const char *))entry(env, 6);
+    is_instance = (jint (*)(jptr, jptr, jptr))entry(env, 32);
+    object = find_class(env, "java/lang/Object");
+    if (!object) return -1;
+    return is_instance(env, (jptr)0x1234, object);
+}
