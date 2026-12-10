@@ -1964,7 +1964,8 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         }
         Some(_) => {
             return Err(
-                "output_from is {\"address\": \"0x1234\", \"len\": 64}, not a bare value".to_string(),
+                "output_from is {\"address\": \"0x1234\", \"len\": 64}, not a bare value"
+                    .to_string(),
             )
         }
     };
@@ -1996,17 +1997,13 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
                 };
                 let value = match item.get("value").and_then(Value::as_str) {
                     Some(value) => value.to_string(),
-                    None => {
-                        return Err("each string_args entry needs a 'value' string".to_string())
-                    }
+                    None => return Err("each string_args entry needs a 'value' string".to_string()),
                 };
                 list.push((index, value));
             }
             list
         }
-        Some(_) => {
-            return Err("string_args is [{\"index\": 1, \"value\": \"text\"}]".to_string())
-        }
+        Some(_) => return Err("string_args is [{\"index\": 1, \"value\": \"text\"}]".to_string()),
     };
     let object_args = match args.get("object_args") {
         None | Some(Value::Null) => Vec::new(),
@@ -2019,9 +2016,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
                 };
                 let class = match item.get("class").and_then(Value::as_str) {
                     Some(value) if !value.trim().is_empty() => value.to_string(),
-                    _ => {
-                        return Err("each object_args entry needs a 'class' name".to_string())
-                    }
+                    _ => return Err("each object_args entry needs a 'class' name".to_string()),
                 };
                 list.push((index, class));
             }
@@ -2029,7 +2024,8 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         }
         Some(_) => {
             return Err(
-                "object_args is [{\"index\": 1, \"class\": \"android/content/Context\"}]".to_string(),
+                "object_args is [{\"index\": 1, \"class\": \"android/content/Context\"}]"
+                    .to_string(),
             )
         }
     };
@@ -2162,10 +2158,11 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         .output
         .as_ref()
         .map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let mut output_text = run
-        .output
-        .as_ref()
-        .map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string());
+    let mut output_text = run.output.as_ref().map(|bytes| {
+        String::from_utf8_lossy(bytes)
+            .trim_end_matches('\0')
+            .to_string()
+    });
     let mut file_note = json!({});
     if let Some(target) = &output_out {
         let bytes = run.output.as_deref().ok_or_else(|| {

@@ -2119,14 +2119,20 @@ const JNI_OBJECT_HANDLE_BASE: u64 = 0xE1F0_4000;
 const JNI_CLASS_PARENTS: [(&str, &[&str]); 4] = [
     (
         "Landroid/app/Application;",
-        &["Landroid/content/ContextWrapper;", "Landroid/content/Context;"],
+        &[
+            "Landroid/content/ContextWrapper;",
+            "Landroid/content/Context;",
+        ],
     ),
     (
         "Landroid/content/ContextWrapper;",
         &["Landroid/content/Context;"],
     ),
     ("Landroid/app/Activity;", &["Landroid/content/Context;"]),
-    ("Ljava/lang/String;", &["Ljava/lang/Object;", "Ljava/lang/CharSequence;"]),
+    (
+        "Ljava/lang/String;",
+        &["Ljava/lang/Object;", "Ljava/lang/CharSequence;"],
+    ),
 ];
 /// Element size of a Java array type, in jni.h's slot order (Boolean through
 /// Double): `New<Type>Array`, `Get<Type>ArrayElements` and the region calls all
@@ -2167,8 +2173,11 @@ fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
             .filter_map(|sym| sym.name().ok())
             .find_map(jni_table_for_name)
     });
-    from_symbols
-        .or_else(|| dynamic_symbol_name(raw, address).as_deref().and_then(jni_table_for_name))
+    from_symbols.or_else(|| {
+        dynamic_symbol_name(raw, address)
+            .as_deref()
+            .and_then(jni_table_for_name)
+    })
 }
 
 fn jni_table_for_name(name: &str) -> Option<JniTable> {
@@ -2190,9 +2199,8 @@ fn jni_table_for_name(name: &str) -> Option<JniTable> {
 fn dynamic_symbol_name(raw: &[u8], address: u64) -> Option<String> {
     let tables = parse_dynamic_tables(raw)?;
     let is64 = *raw.get(4)? == 2;
-    let at32 = |o: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
-    };
+    let at32 =
+        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
     for i in 1..tables.count {
         let entry = tables.symtab + i * tables.syment;
         let value = if is64 {
@@ -2355,8 +2363,7 @@ fn service_jni(
             } else {
                 "GetStringLength"
             };
-            let at = jni_string_ptr(calls, handle)
-                .map_err(|e| format!("{}: {}", name, e))?;
+            let at = jni_string_ptr(calls, handle).map_err(|e| format!("{}: {}", name, e))?;
             let buf = read_span(uc, at, c_str_len(uc, at));
             let length = if slot == 168 {
                 // UTF-8 byte count.
@@ -2372,8 +2379,8 @@ fn service_jni(
         }
         (JniTable::Env, 169) => {
             let handle = call_arg(uc, guest, 1);
-            let at = jni_string_ptr(calls, handle)
-                .map_err(|e| format!("GetStringUTFChars: {}", e))?;
+            let at =
+                jni_string_ptr(calls, handle).map_err(|e| format!("GetStringUTFChars: {}", e))?;
             // `isCopy` is the third argument and is one byte wide; the returned
             // pointer is the guest's own buffer, so the flag says "not a copy".
             if call_arg(uc, guest, 2) != 0 {
@@ -2579,7 +2586,10 @@ fn service_jni(
                     };
                     let text = target.replace('/', ".");
                     let handle = jni_new_string(calls, uc, &text, "CallObjectMethod")?;
-                    (format!("CallObjectMethod Class.getName() = {}", text), handle)
+                    (
+                        format!("CallObjectMethod Class.getName() = {}", text),
+                        handle,
+                    )
                 }
                 ("getApplicationContext", "()Landroid/content/Context;") => (
                     format!(
@@ -2632,9 +2642,7 @@ fn service_jni(
                     "JNI method and field lookups are not available: too many in one run".into(),
                 );
             }
-            calls
-                .members
-                .push((class, member, signature));
+            calls.members.push((class, member, signature));
             let name = match slot {
                 33 => "GetMethodID",
                 113 => "GetStaticMethodID",
@@ -2722,17 +2730,15 @@ fn service_jni(
                 let limit = count.min(256);
                 for i in 0..limit {
                     let entry = methods + i * 3 * ptr;
-                    let (Some(name), Some(sig)) = (
-                        read_name(read_ptr(entry)),
-                        read_name(read_ptr(entry + ptr)),
-                    ) else {
+                    let (Some(name), Some(sig)) =
+                        (read_name(read_ptr(entry)), read_name(read_ptr(entry + ptr)))
+                    else {
                         continue;
                     };
                     let at = read_ptr(entry + 2 * ptr);
-                    calls.notes.push(format!(
-                        "RegisterNatives: {} {} at {:#x}",
-                        name, sig, at
-                    ));
+                    calls
+                        .notes
+                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, at));
                 }
                 if count > limit {
                     calls.notes.push(format!(
@@ -2835,9 +2841,9 @@ fn android_build_string(class: &str, field: &str) -> Option<&'static str> {
         ("Build", "PRODUCT") => Some("sdk_gphone64_arm64"),
         ("Build", "HARDWARE") => Some("ranchu"),
         ("Build", "BOARD") => Some("goldfish_arm64"),
-        ("Build", "FINGERPRINT") => Some(
-            "google/sdk_gphone64_arm64/emu64a:14/UE1A.230829.036/10832105:userdebug/dev-keys",
-        ),
+        ("Build", "FINGERPRINT") => {
+            Some("google/sdk_gphone64_arm64/emu64a:14/UE1A.230829.036/10832105:userdebug/dev-keys")
+        }
         ("Build", "ID") => Some("UE1A.230829.036"),
         ("Build", "DISPLAY") => Some("UE1A.230829.036"),
         ("Build", "TAGS") => Some("dev-keys"),
@@ -3044,7 +3050,6 @@ fn jni_member(calls: &JniCalls, handle: u64) -> Option<(String, String, String)>
     calls.members.get(index).cloned()
 }
 
-
 /// Strip a class name to the slash form `FindClass` uses, so
 /// `Landroid/content/Context;` and `android.content.Context` both become
 /// `android/content/Context`.
@@ -3139,15 +3144,12 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     if *raw.get(5)? != 1 {
         return None;
     }
-    let at16 = |o: usize| -> Option<u16> {
-        Some(u16::from_le_bytes(raw.get(o..o + 2)?.try_into().ok()?))
-    };
-    let at32 = |o: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
-    };
-    let at64 = |o: usize| -> Option<u64> {
-        Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?))
-    };
+    let at16 =
+        |o: usize| -> Option<u16> { Some(u16::from_le_bytes(raw.get(o..o + 2)?.try_into().ok()?)) };
+    let at32 =
+        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
+    let at64 =
+        |o: usize| -> Option<u64> { Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?)) };
     let word = |o: usize| -> Option<u64> {
         if is64 {
             at64(o)
@@ -3262,18 +3264,15 @@ fn apply_dynamic_relocations(
     if !(arm64 || x64) {
         return Ok(0);
     }
-    let at32 = |o: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
-    };
-    let at64 = |o: usize| -> Option<u64> {
-        Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?))
-    };
+    let at32 =
+        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
+    let at64 =
+        |o: usize| -> Option<u64> { Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?)) };
     let mut skipped = 0u64;
     for (off, size) in &tables.rela {
         let mut o = *off;
         while o + 24 <= off + size {
-            let (Some(r_offset), Some(r_info), Some(addend)) =
-                (at64(o), at64(o + 8), at64(o + 16))
+            let (Some(r_offset), Some(r_info), Some(addend)) = (at64(o), at64(o + 8), at64(o + 16))
             else {
                 break;
             };
@@ -3308,22 +3307,21 @@ fn apply_dynamic_relocations(
                         if object_import {
                             stubs.data_slot(emu, &name, 8)?
                         } else {
-                        match stubs.by_name.get(&name) {
-                            Some(at) => *at,
-                            None => {
-                                if stubs.names.len() as u64 >= STUB_SLOTS {
-                                    skipped += 1;
-                                    continue;
+                            match stubs.by_name.get(&name) {
+                                Some(at) => *at,
+                                None => {
+                                    if stubs.names.len() as u64 >= STUB_SLOTS {
+                                        skipped += 1;
+                                        continue;
+                                    }
+                                    let at = stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
+                                    emu.mem_write(at, guest.ret_bytes())
+                                        .map_err(|e| format!("Failed to write stub: {}", e))?;
+                                    stubs.names.push(name.clone());
+                                    stubs.by_name.insert(name, at);
+                                    at
                                 }
-                                let at = stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
-                                emu.mem_write(at, guest.ret_bytes()).map_err(|e| {
-                                    format!("Failed to write stub: {}", e)
-                                })?;
-                                stubs.names.push(name.clone());
-                                stubs.by_name.insert(name, at);
-                                at
                             }
-                        }
                         }
                     }
                 }
@@ -3394,6 +3392,7 @@ fn guest_c_str_opt(uc: &Unicorn<'_, ()>, at: u64) -> Option<String> {
 }
 
 /// Answer the linker calls a self-unpacking loader makes.
+#[allow(clippy::too_many_arguments)]
 fn service_linker(
     uc: &mut Unicorn<'_, ()>,
     guest: Guest,
@@ -3419,34 +3418,34 @@ fn service_linker(
             // through `dlsym` must reach the same serviced import as a
             // relocated call site. A name the image never imported gets a stub
             // of its own, so it is serviced (or reported) instead of null.
-            let found = if let Some((_, value)) = symbols.iter().find(|(symbol, _)| *symbol == wanted)
-            {
-                Some(bias.wrapping_add(*value))
-            } else if let Some(at) = stubs
-                .by_name
-                .get(&wanted)
-                .or_else(|| stubs.data_by_name.get(&wanted))
-                .copied()
-            {
-                Some(at)
-            } else if is_data_import(&wanted) {
-                let word = if guest.kind().is_32bit() { 4 } else { 8 };
-                match stubs.data_slot(uc, &wanted, word) {
-                    Ok(at) => Some(at),
-                    Err(reason) => {
-                        notes.push(format!("dlsym {} -> null ({})", wanted, reason));
-                        None
+            let found =
+                if let Some((_, value)) = symbols.iter().find(|(symbol, _)| *symbol == wanted) {
+                    Some(bias.wrapping_add(*value))
+                } else if let Some(at) = stubs
+                    .by_name
+                    .get(&wanted)
+                    .or_else(|| stubs.data_by_name.get(&wanted))
+                    .copied()
+                {
+                    Some(at)
+                } else if is_data_import(&wanted) {
+                    let word = if guest.kind().is_32bit() { 4 } else { 8 };
+                    match stubs.data_slot(uc, &wanted, word) {
+                        Ok(at) => Some(at),
+                        Err(reason) => {
+                            notes.push(format!("dlsym {} -> null ({})", wanted, reason));
+                            None
+                        }
                     }
-                }
-            } else {
-                match stubs.function_stub(uc, guest, &wanted) {
-                    Ok(at) => at,
-                    Err(reason) => {
-                        notes.push(format!("dlsym {} -> null ({})", wanted, reason));
-                        None
+                } else {
+                    match stubs.function_stub(uc, guest, &wanted) {
+                        Ok(at) => at,
+                        Err(reason) => {
+                            notes.push(format!("dlsym {} -> null ({})", wanted, reason));
+                            None
+                        }
                     }
-                }
-            };
+                };
             match found {
                 Some(at) => {
                     set_return(uc, guest, at);
@@ -3480,10 +3479,7 @@ fn service_linker(
             let start = at & !0xfff;
             let end = (at.saturating_add(len) + 0xfff) & !0xfff;
             match uc.mem_protect(start, end.saturating_sub(start).max(1), prot) {
-                Ok(()) => notes.push(format!(
-                    "mprotect {:#x}+{:#x} -> {}",
-                    at, len, flags
-                )),
+                Ok(()) => notes.push(format!("mprotect {:#x}+{:#x} -> {}", at, len, flags)),
                 Err(e) => notes.push(format!("mprotect {:#x}+{:#x} failed: {}", at, len, e)),
             }
             set_return(uc, guest, 0);
@@ -3572,13 +3568,14 @@ fn apply_relocations(
                                     if object_import {
                                         let word = if guest.kind().is_32bit() { 4 } else { 8 };
                                         let at = stubs.data_slot(emu, &name, word)?;
-                                        emu.mem_write(target, &at.to_le_bytes()[..word])
-                                            .map_err(|e| {
+                                        emu.mem_write(target, &at.to_le_bytes()[..word]).map_err(
+                                            |e| {
                                                 format!(
                                                     "Failed to apply relocation at {:#x}: {}",
                                                     target, e
                                                 )
-                                            })?;
+                                            },
+                                        )?;
                                         continue;
                                     }
                                     let slot = if let Some(addr) = stubs.by_name.get(&name) {
@@ -3772,9 +3769,7 @@ pub fn emulate_function(
     }
     if let Some(setup) = &opts.setup {
         if setup.args.len() > arg_limit {
-            return Err(format!(
-                "at most {arg_limit} arguments are supported",
-            ));
+            return Err(format!("at most {arg_limit} arguments are supported",));
         }
     }
     if let Some(setup) = &opts.setup {
@@ -4049,7 +4044,8 @@ pub fn emulate_function(
         data_end,
         data_by_name: BTreeMap::new(),
     };
-    let skipped_relocations = apply_relocations(&mut emu, &obj, raw, guest, bias, &mut stubs, &mapped)?;
+    let skipped_relocations =
+        apply_relocations(&mut emu, &obj, raw, guest, bias, &mut stubs, &mapped)?;
 
     // Now that loading is finished, give every image page its real protection.
     for (start, end, prot) in &runs {
@@ -4066,7 +4062,11 @@ pub fn emulate_function(
     // earlier call left there. The stack string and input buffer are written
     // below this area, so clearing they can't be hit.
     if !guest.is_x86() {
-        let slot: u64 = if matches!(guest, Guest::Arm32 { .. }) { 4 } else { 8 };
+        let slot: u64 = if matches!(guest, Guest::Arm32 { .. }) {
+            4
+        } else {
+            8
+        };
         for index in 0..MAX_STACK_ARGS {
             emu.mem_write(sp + slot * index as u64, &vec![0u8; slot as usize])
                 .map_err(|e| format!("Failed to clear stack argument {}: {}", index, e))?;
@@ -4179,8 +4179,12 @@ pub fn emulate_function(
                 }
                 // A parameter the caller did not supply is 0, never whatever an
                 // earlier call (the setup call) left in the register.
-                for index in registers.len().min(MAX_ARGS_ARM32)..MAX_ARGS_ARM32 {
-                    emu.reg_write(ARMV7_ARGS[index], 0u64)
+                for (index, reg) in ARMV7_ARGS
+                    .iter()
+                    .enumerate()
+                    .skip(registers.len().min(MAX_ARGS_ARM32))
+                {
+                    emu.reg_write(*reg, 0u64)
                         .map_err(|e| format!("Failed to set r{}: {}", index, e))?;
                 }
                 // AAPCS32: arguments past r3 live at [sp], [sp+4], ...
@@ -4229,11 +4233,8 @@ pub fn emulate_function(
                 }
                 // AAPCS64: arguments past x7 live at [sp], [sp+8], ...
                 for (index, value) in registers.iter().enumerate().skip(MAX_ARGS) {
-                    emu.mem_write(
-                        sp + 8 * (index - MAX_ARGS) as u64,
-                        &value.to_le_bytes(),
-                    )
-                    .map_err(|e| format!("Failed to set stack argument {}: {}", index, e))?;
+                    emu.mem_write(sp + 8 * (index - MAX_ARGS) as u64, &value.to_le_bytes())
+                        .map_err(|e| format!("Failed to set stack argument {}: {}", index, e))?;
                 }
                 emu.reg_write(RegisterARM64::SP, sp)
                     .map_err(|e| format!("Failed to set SP: {}", e))?;
@@ -4284,8 +4285,12 @@ pub fn emulate_function(
                             push(emu, cur + 8 + 8 * (index - SYSV_ARGS.len()) as u64, *value)?;
                         }
                     }
-                    for index in registers.len().min(SYSV_ARGS.len())..SYSV_ARGS.len() {
-                        emu.reg_write(SYSV_ARGS[index], 0u64)
+                    for (index, reg) in SYSV_ARGS
+                        .iter()
+                        .enumerate()
+                        .skip(registers.len().min(SYSV_ARGS.len()))
+                    {
+                        emu.reg_write(*reg, 0u64)
                             .map_err(|e| format!("Failed to set argument {}: {}", index, e))?;
                     }
                     emu.reg_write(RegisterX86::RSP, cur)
@@ -4373,7 +4378,7 @@ pub fn emulate_function(
                 // say which name is missing, once each.
                 const NOTE_LIMIT: usize = 12;
                 let note = format!("{} is not serviced; it returns 0", name);
-                if st.notes.len() < NOTE_LIMIT && !st.notes.iter().any(|n| *n == note) {
+                if st.notes.len() < NOTE_LIMIT && !st.notes.contains(&note) {
                     st.notes.push(note);
                 }
                 set_return(uc, guest, 0);
@@ -4445,11 +4450,11 @@ pub fn emulate_function(
     let fault_bias = bias;
     emu.add_mem_hook(
         HookType::MEM_READ_UNMAPPED
-        | HookType::MEM_WRITE_UNMAPPED
-        | HookType::MEM_FETCH_UNMAPPED
-        | HookType::MEM_READ_PROT
-        | HookType::MEM_WRITE_PROT
-        | HookType::MEM_FETCH_PROT,
+            | HookType::MEM_WRITE_UNMAPPED
+            | HookType::MEM_FETCH_UNMAPPED
+            | HookType::MEM_READ_PROT
+            | HookType::MEM_WRITE_PROT
+            | HookType::MEM_FETCH_PROT,
         0,
         u64::MAX,
         move |uc, access, addr, _size, _value| {

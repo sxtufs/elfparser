@@ -142,7 +142,8 @@ fn reads_back_any_guest_address_not_just_the_input_buffer() {
         output_from: Some((0xdead_0000, 6)),
         ..EmulationOptions::default()
     };
-    let empty = emulate_function(&ctx.raw[..], address, &unmapped).expect("run on an unmapped address");
+    let empty =
+        emulate_function(&ctx.raw[..], address, &unmapped).expect("run on an unmapped address");
     assert!(empty.returned);
     assert_eq!(empty.output, None);
 }
@@ -1089,7 +1090,9 @@ fn an_object_argument_carries_its_class_and_its_parents() {
             assert_eq!(run.return_value, expected, "{file} {class}");
             let served = &run.jni.as_ref().expect("{file}: jni").served;
             assert!(
-                served.iter().any(|(key, _)| key.starts_with("IsInstanceOf (")),
+                served
+                    .iter()
+                    .any(|(key, _)| key.starts_with("IsInstanceOf (")),
                 "{file} {class}: {served:?}"
             );
         }
@@ -1113,8 +1116,10 @@ fn a_class_handle_names_the_class_it_came_from() {
             "{file}: {served:?}"
         );
         assert!(
-            served.iter().any(|(key, _)| key
-                == "IsInstanceOf (android/app/Application, android/content/Context)"),
+            served
+                .iter()
+                .any(|(key, _)| key
+                    == "IsInstanceOf (android/app/Application, android/content/Context)"),
             "{file}: {served:?}"
         );
     }
@@ -1134,7 +1139,10 @@ fn a_string_argument_is_a_string_and_an_object() {
             run.stop_reason, run.fault, run.stub_notes
         );
         // Bits: own class = 1, is a Context = 0, so a String gives 2.
-        assert_eq!(run.return_value, 2, "{file}: a String is an Object, not a Context");
+        assert_eq!(
+            run.return_value, 2,
+            "{file}: a String is an Object, not a Context"
+        );
     }
 }
 
@@ -1146,7 +1154,10 @@ fn is_instance_of_on_an_unknown_handle_is_refused() {
             "Java_elftrace_probe_object_unknown",
             EmulationOptions::default(),
         );
-        assert!(!run.returned, "{file}: answered for an object it never made");
+        assert!(
+            !run.returned,
+            "{file}: answered for an object it never made"
+        );
         assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
         let refused = run
             .jni
@@ -1181,7 +1192,11 @@ fn a_context_answers_with_the_app_the_run_was_given() {
         );
         let run = heap_run(file, "Java_elftrace_probe_context_code_path", opts);
         assert!(run.returned, "{file}: stop {}", run.stop_reason);
-        assert_eq!(run.return_jstring.as_deref(), Some(env.code_path.as_str()), "{file}");
+        assert_eq!(
+            run.return_jstring.as_deref(),
+            Some(env.code_path.as_str()),
+            "{file}"
+        );
     }
 }
 
@@ -1210,7 +1225,10 @@ fn a_context_method_without_java_env_is_refused() {
             ..EmulationOptions::default()
         };
         let run = heap_run(file, "Java_elftrace_probe_context_package", opts);
-        assert!(!run.returned, "{file}: answered a package it was never given");
+        assert!(
+            !run.returned,
+            "{file}: answered a package it was never given"
+        );
         assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
         let refused = run
             .jni
@@ -1543,7 +1561,11 @@ fn imported_objects_get_storage_and_unmodelled_calls_return_zero() {
     // `__progname` is an object imported through the GOT: the guest loads the
     // slot and dereferences it as a string. A code stub there would hand it the
     // `ret` opcode as a pointer and fault on the first byte.
-    let run = heap_run("data_imports.so", "progname_first", EmulationOptions::default());
+    let run = heap_run(
+        "data_imports.so",
+        "progname_first",
+        EmulationOptions::default(),
+    );
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, b'a' as u64, "the emulated process name");
 
@@ -1609,8 +1631,8 @@ fn arguments_past_the_registers_arrive_on_the_stack() {
     let ctx = ElfContext::open(&heap_path("many_args.so")).expect("fixture parses as ELF");
     let address = function_address(&ctx, "stack_args");
     let opts = args(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    let run =
-        emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("stack args: {e}"));
+    let run = emulate_function(&ctx.raw[..], address, &opts)
+        .unwrap_or_else(|e| panic!("stack args: {e}"));
     assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 9 * 1000 + 10, "the two stack arguments");
 }
@@ -1680,7 +1702,11 @@ fn a_returned_jstring_is_reported_as_its_text() {
 fn an_integer_return_is_not_read_as_a_string_handle() {
     let ctx = ElfContext::open(&heap_path("many_args.so")).expect("fixture parses as ELF");
     let address = function_address(&ctx, "stack_args");
-    let run = emulate_function(&ctx.raw[..], address, &args(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 2]))
-        .expect("stack args run");
+    let run = emulate_function(
+        &ctx.raw[..],
+        address,
+        &args(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 2]),
+    )
+    .expect("stack args run");
     assert_eq!(run.return_jstring, None, "{:#x}", run.return_value);
 }
