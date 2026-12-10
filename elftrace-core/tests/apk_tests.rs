@@ -295,6 +295,55 @@ fn a_plain_apk_has_no_packer_and_no_payload() {
     assert!(summary.protection.payloads.is_empty());
 }
 
+/// A minimal DEX holding just a string table, so descriptor shapes can be
+/// counted without a real build.
+fn dex_with_strings(texts: &[&str]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x70];
+    out[..8].copy_from_slice(b"dex\n035\0");
+    let count = texts.len() as u32;
+    out[0x38..0x3c].copy_from_slice(&count.to_le_bytes());
+    let table = 0x70u32;
+    out[0x3c..0x40].copy_from_slice(&table.to_le_bytes());
+    let data_start = table + 4 * count;
+    out.resize(data_start as usize, 0);
+    let mut body = Vec::new();
+    for (index, text) in texts.iter().enumerate() {
+        let at = data_start + body.len() as u32;
+        let slot = table as usize + 4 * index;
+        out[slot..slot + 4].copy_from_slice(&at.to_le_bytes());
+        body.push(text.len() as u8);
+        body.extend_from_slice(text.as_bytes());
+        body.push(0);
+    }
+    out.extend_from_slice(&body);
+    let size = out.len() as u32;
+    out[0x20..0x24].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_renamed_class_descriptor_is_reported_as_name_obfuscation() {
+    // The LIAPP stub renames its classes with Arabic/Hebrew codepoints while
+    // leaving every literal in plain text; that split is what this reports.
+    let dex = dex_with_strings(&[
+        "Landroid/app/Activity;",
+        "Lcom/liapp/x;",
+        "Lcom/liapp/\u{05b2}\u{066f}\u{072c}\u{0632}\u{06ae};",
+        "hello",
+    ]);
+    let mut zip = ZipBuilder::new();
+    zip.add("assets/LIAPP.ini", b"Version=v5.1.1.205\n", false);
+    zip.add("classes7.dex", &dex, true);
+    let summary = apk::summarize("liapp.apk", &zip.finish()).expect("summarizes");
+
+    assert_eq!(summary.protection.packer.as_deref(), Some("LIAPP"));
+    assert_eq!(summary.protection.obfuscated_names.len(), 1);
+    let names = &summary.protection.obfuscated_names[0];
+    assert_eq!(names.dex, "classes7.dex");
+    assert_eq!(names.class_descriptors, 1, "only the non-ASCII descriptor");
+    assert_eq!(names.strings, 4);
+}
+
 #[test]
 fn summarizes_the_dex_header_counts() {
     let mut zip = ZipBuilder::new();
