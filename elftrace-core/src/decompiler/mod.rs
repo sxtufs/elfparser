@@ -12,6 +12,7 @@ use self::arch::ArchKind;
 use self::codegen::CodeGenerator;
 use crate::disasm::{disassemble, disassemble_with_resolver};
 use crate::elf_parser::ElfContext;
+use crate::model::CodeInsItem;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
@@ -505,7 +506,11 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
             );
 
         if is_ret {
-            out.push_str("       ▼ [EXIT / RETURN]\n\n");
+            out.push_str("       ▼ [EXIT / RETURN]\n");
+            if let Some(hint) = return_value_hint(block) {
+                out.push_str(&format!("       ; returns {}\n", hint));
+            }
+            out.push('\n');
         } else if let Some(jt) = switch_edges.get(&last_ins.address) {
             out.push_str(&format!(
                 "       ├─► [SWITCH] {} cases on {}\n",
@@ -579,6 +584,76 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     out
 }
 
+/// What an exit block hands back, read from the last instruction that wrote the
+/// return register (w0/x0, or r0 in 32-bit ARM). IDA prints the same hint beside
+/// a `ret`; here it becomes `; returns 0 (false / NULL)` under `[EXIT / RETURN]`.
+///
+/// Returns `None` whenever the value cannot be named with certainty: a call
+/// after the last write means w0 is the callee's return, and a computed value
+/// (`add w0, w0, #1`, a load, `pop {pc}` after a restore) is not guessed.
+fn return_value_hint(block: &[&CodeInsItem]) -> Option<String> {
+    let (_, body) = block.split_last()?;
+    // Four instructions is the window IDA uses to look back for the value; a
+    // longer gap usually means the register was set in a path this block does
+    // not show.
+    for ins in body.iter().rev().take(4) {
+        let mnemonic = ins.mnemonic.to_ascii_lowercase();
+        if matches!(mnemonic.as_str(), "bl" | "blx" | "blr" | "call" | "callq") {
+            return None;
+        }
+        let mut operands = ins.op_str.split(',').map(str::trim);
+        let dest = operands.next().unwrap_or("").to_ascii_lowercase();
+        if !matches!(dest.as_str(), "w0" | "x0" | "r0") {
+            continue;
+        }
+        let src = operands.next().unwrap_or("").to_ascii_lowercase();
+
+        match mnemonic.as_str() {
+            "mov" | "movz" | "movs" => {
+                if src == dest {
+                    // `mov r0, r0` copies nothing this block produced.
+                    return None;
+                }
+                if src == "wzr" || src == "xzr" {
+                    return Some(RETURN_ZERO.to_string());
+                }
+                if let Some(value) = parse_immediate(&src) {
+                    return Some(match value {
+                        0 => RETURN_ZERO.to_string(),
+                        1 => RETURN_ONE.to_string(),
+                        other => other.to_string(),
+                    });
+                }
+                if is_gpr(&src) {
+                    return Some(format!("x{}", &src[1..]));
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+const RETURN_ZERO: &str = "0 (false / NULL)";
+const RETURN_ONE: &str = "1 (true)";
+
+fn is_gpr(op: &str) -> bool {
+    let mut chars = op.chars();
+    matches!(chars.next(), Some('w') | Some('x') | Some('r'))
+        && chars.clone().count() > 0
+        && chars.all(|c| c.is_ascii_digit())
+}
+
+/// A constant operand: `#0`, `#1`, `#0x2a`, `0`, `0x2a`.
+fn parse_immediate(op: &str) -> Option<u64> {
+    let text = op.trim().trim_start_matches('#');
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        return u64::from_str_radix(hex, 16).ok();
+    }
+    text.parse::<u64>().ok()
+}
+
 fn parse_target_addr(op_str: &str) -> Option<u64> {
     for part in op_str.split(',') {
         let trimmed = part.trim().trim_start_matches('#');
@@ -593,6 +668,106 @@ fn parse_target_addr(op_str: &str) -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod return_hint_tests {
+    use super::{return_value_hint, CodeInsItem};
+
+    fn ins(mnemonic: &str, op_str: &str) -> CodeInsItem {
+        CodeInsItem {
+            address: 0x1000,
+            bytes: Vec::new(),
+            mnemonic: mnemonic.to_string(),
+            op_str: op_str.to_string(),
+            comment: None,
+            json: None,
+        }
+    }
+
+    fn hint(body: Vec<CodeInsItem>) -> Option<String> {
+        let mut block: Vec<CodeInsItem> = body;
+        block.push(ins("ret", ""));
+        let refs: Vec<&CodeInsItem> = block.iter().collect();
+        return_value_hint(&refs)
+    }
+
+    #[test]
+    fn zero_constant_is_named_false_and_null() {
+        assert_eq!(
+            hint(vec![ins("mov", "w0, #0")]).as_deref(),
+            Some("0 (false / NULL)")
+        );
+        assert_eq!(
+            hint(vec![ins("mov", "w0, wzr")]).as_deref(),
+            Some("0 (false / NULL)")
+        );
+        assert_eq!(
+            hint(vec![ins("movz", "w0, #0")]).as_deref(),
+            Some("0 (false / NULL)")
+        );
+    }
+
+    #[test]
+    fn one_constant_is_named_true() {
+        assert_eq!(
+            hint(vec![ins("mov", "w0, #1")]).as_deref(),
+            Some("1 (true)")
+        );
+        assert_eq!(
+            hint(vec![ins("mov", "w0, #0x1")]).as_deref(),
+            Some("1 (true)")
+        );
+    }
+
+    #[test]
+    fn other_constants_print_their_value() {
+        assert_eq!(hint(vec![ins("mov", "w0, #42")]).as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn register_copy_names_the_source() {
+        assert_eq!(hint(vec![ins("mov", "x0, x19")]).as_deref(), Some("x19"));
+        // A 32-bit copy is still the 64-bit register named by x.
+        assert_eq!(hint(vec![ins("mov", "w0, w1")]).as_deref(), Some("x1"));
+    }
+
+    #[test]
+    fn the_write_may_follow_other_instructions() {
+        let body = vec![
+            ins("stp", "x29, x30, [sp, #-16]!"),
+            ins("mov", "w0, #1"),
+            ins("ldp", "x29, x30, [sp], #16"),
+        ];
+        assert_eq!(hint(body).as_deref(), Some("1 (true)"));
+    }
+
+    #[test]
+    fn a_call_after_the_write_makes_the_value_unknown() {
+        let body = [ins("mov", "w0, #0"), ins("bl", "0x2000"), ins("ret", "")];
+        let refs: Vec<&CodeInsItem> = body.iter().collect();
+        assert_eq!(return_value_hint(&refs), None);
+    }
+
+    #[test]
+    fn computed_values_are_not_guessed() {
+        assert_eq!(hint(vec![ins("add", "w0, w0, #1")]), None);
+        assert_eq!(hint(vec![ins("ldr", "w0, [x0]")]), None);
+        assert_eq!(hint(vec![ins("mov", "r0, r0")]), None);
+        assert_eq!(hint(vec![ins("ret", "")]), None);
+    }
+
+    #[test]
+    fn a_write_further_back_than_the_lookback_is_ignored() {
+        let body = vec![
+            ins("mov", "w0, #0"),
+            ins("nop", ""),
+            ins("nop", ""),
+            ins("nop", ""),
+            ins("nop", ""),
+        ];
+        assert_eq!(hint(body), None);
+    }
 }
 
 #[cfg(test)]

@@ -966,3 +966,74 @@ fn flowchart_note_for_a_data_symbol_is_plain_text() {
     );
     assert!(!text.contains("/*"), "no C comment markers, got:\n{}", text);
 }
+
+/// IDA prints what a `ret` hands back beside the exit; the flowchart text
+/// carries the same hint so the card can badge an exit block.
+#[test]
+fn flowchart_names_the_return_value_of_an_exit_block() {
+    const ASM: &str = r#"
+    .text
+    .globl ret_hints
+    .type ret_hints, %function
+ret_hints:
+    cbz x0, .Lzero
+    mov w0, #1
+    ret
+.Lzero:
+    mov w0, #0
+    ret
+    .size ret_hints, .-ret_hints
+"#;
+    let dir = std::env::temp_dir().join(format!("elftrace-ret-hints-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("ret_hints.s");
+    let elf = dir.join("ret_hints.elf");
+    std::fs::write(&src, ASM).unwrap();
+    let out = std::process::Command::new("aarch64-linux-gnu-gcc")
+        .args([
+            "-nostdlib",
+            "-nostartfiles",
+            "-no-pie",
+            "-Wl,--build-id=none",
+            "-Wl,-e",
+            "ret_hints",
+            "-o",
+        ])
+        .arg(&elf)
+        .arg(&src)
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("SKIP return hints: no AArch64 cross-compiler ({e})");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+    };
+    assert!(
+        out.status.success(),
+        "cross-compiler failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let ctx = ElfContext::open(elf.to_str().unwrap()).expect("open ret_hints.elf");
+    let start = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym == "ret_hints")
+        .expect("ret_hints symbol")
+        .value;
+    let text = generate_flowchart_text(&ctx, start);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        text.contains("; returns 0 (false / NULL)"),
+        "the zero exit must be named, got:\n{}",
+        text
+    );
+    assert!(
+        text.contains("; returns 1 (true)"),
+        "the one exit must be named, got:\n{}",
+        text
+    );
+}

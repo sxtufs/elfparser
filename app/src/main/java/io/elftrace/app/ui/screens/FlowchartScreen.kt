@@ -1,14 +1,20 @@
 package io.elftrace.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
@@ -36,9 +42,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -58,13 +67,20 @@ private data class CfgInsn(
     val addr: String,
     val mnemonic: String,
     val operands: String
-)
+) {
+    /// Numeric address of [addr] (`0x00001000`), or 0 when the text had none.
+    val address: Long get() = addr.removePrefix("0x").toLongOrNull(16) ?: 0L
+}
 
 private data class CfgBlock(
     val id: Int,
     val rangeLabel: String,
     val instructions: List<CfgInsn>,
-    val isExit: Boolean = false
+    val isExit: Boolean = false,
+    /// What the exit hands back, read by the native side from the register that
+    /// feeds w0/x0 (`; returns 0 (false / NULL)` in the text). Null when the
+    /// value cannot be named.
+    val returnHint: String? = null
 )
 
 private data class CfgGraph(
@@ -90,8 +106,43 @@ private fun nodeWidthFor(graph: CfgGraph): Float {
     val maxOperandChars = graph.blocks
         .flatMap { it.instructions }
         .maxOfOrNull { it.operands.length } ?: 0
-    val contentDp = 72f + 54f + 16f + (maxOperandChars * 6.3f) + 18f
+    // The return hint sits on the block's `ret` line, whose operand column is
+    // usually empty, so the hint — not the operands — sets the width there.
+    val maxHintChars = graph.blocks
+        .mapNotNull { it.returnHint }
+        .maxOfOrNull { it.length + RETURN_HINT_PREFIX.length } ?: 0
+    val contentDp = 72f + 54f + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 18f
     return contentDp.coerceIn(210f, 380f)
+}
+
+private const val RETURN_HINT_PREFIX = "; returns "
+
+/**
+ * Where a tap on an instruction should go, when it should go anywhere but the
+ * patch dialog: the callee of a call, or a `sub_XXXXXXXX` name in the operands.
+ * Null means the row is not a jump (a computed call target, an indirect branch).
+ */
+internal fun flowchartJumpTarget(mnemonic: String, operands: String): Long? {
+    val m = mnemonic.trim().lowercase()
+    val first = operands.substringBefore(',').trim()
+    if (m in CALL_MNEMONICS) {
+        parseFlowchartAddress(first)?.let { return it }
+    }
+    // A recovered name is an address in disguise; it shows up in a `bl` without
+    // a numeric operand, and in a tail call (`b sub_1A2B0`).
+    return SUB_NAME_REGEX.find(operands)?.groupValues?.get(1)?.toLongOrNull(16)?.takeIf { it != 0L }
+}
+
+private val CALL_MNEMONICS = setOf("bl", "blx", "call", "callq")
+private val SUB_NAME_REGEX = Regex("""\bsub_([0-9a-fA-F]{4,})\b""")
+
+/** `#0x4010` / `0x4010` / `#4196` as an address; null when the operand is a register. */
+private fun parseFlowchartAddress(operand: String): Long? {
+    val text = operand.trim().trimStart('#').trim()
+    if (text.startsWith("0x", ignoreCase = true)) {
+        return text.substring(2).toLongOrNull(16)?.takeIf { it != 0L }
+    }
+    return null
 }
 
 /// Pan that puts a block's centre on the point the tab opens at (horizontal
@@ -131,6 +182,7 @@ private fun parseCfgText(text: String): CfgGraph {
     var curRange = ""
     var curInsns = mutableListOf<CfgInsn>()
     var curExit = false
+    var curHint: String? = null
 
     val blockHeaderRegex = Regex("""^Block\s+(\d+)\s*\(([^)]+)\)""")
     val insnRegex = Regex("""^\s*(0x[0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$""")
@@ -138,14 +190,16 @@ private fun parseCfgText(text: String): CfgGraph {
     val falseRegex = Regex("""\[FALSE\]\s+fallthrough\s+to\s+Block\s+(\d+)""")
     val jumpRegex = Regex("""\(jump\s*->\s*Block\s+(\d+)\)""")
     val fallRegex = Regex("""\(fallthrough\s+to\s+Block\s+(\d+)\)""")
+    val returnHintRegex = Regex("""^;\s*returns\s+(.+)$""")
 
     fun flushBlock() {
         val id = curId ?: return
-        blocks.add(CfgBlock(id, curRange, curInsns.toList(), curExit))
+        blocks.add(CfgBlock(id, curRange, curInsns.toList(), curExit, curHint))
         curId = null
         curRange = ""
         curInsns = mutableListOf()
         curExit = false
+        curHint = null
     }
 
     for (line in lines) {
@@ -213,6 +267,11 @@ private fun parseCfgText(text: String): CfgGraph {
         }
         if (trimmed.contains("[EXIT / RETURN]")) {
             curExit = true
+            continue
+        }
+        val hintMatch = returnHintRegex.find(trimmed)
+        if (hintMatch != null) {
+            curHint = hintMatch.groupValues[1].trim()
         }
     }
     flushBlock()
@@ -367,23 +426,29 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val nodeWidthDp = remember(graph) { nodeWidthFor(graph).dp }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var scale by remember(flowchartText) { mutableStateOf(0.85f) }
+    // Keyed on the function, not on its text: a patch rebuilds the text, and the
+    // view must keep the zoom, the pan and the selected block the reader set.
+    var scale by remember(currentAddr) { mutableStateOf(0.85f) }
     // null until the view is moved by hand: the canvas then draws itself on the
     // entry block (see the graphics layer below), so its very first frame is
     // already centred. Seeding this to Offset.Zero painted the top-left corner
     // first — a slice of the block cards — and the centring effect moved it one
     // frame later, which read as a blink from text to graph.
-    var pan by remember(flowchartText) { mutableStateOf<Offset?>(null) }
-    var selectedBlockId by remember(flowchartText) { mutableStateOf<Int?>(null) }
+    var pan by remember(currentAddr) { mutableStateOf<Offset?>(null) }
+    var selectedBlockId by remember(currentAddr) { mutableStateOf<Int?>(null) }
+    // The instruction whose patch dialog is open; null keeps it closed.
+    var patchTarget by remember(currentAddr) { mutableStateOf<CfgInsn?>(null) }
+    val navHistory by viewModel.flowchartNavHistory.collectAsState()
+    val scope = rememberCoroutineScope()
     val entryId = remember(layouts) {
         if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull()
     }
     val entryLayout = remember(layouts, entryId) { entryId?.let { layouts[it] } }
 
-    fun centerOnBlock(blockId: Int) {
+    fun centerOnBlock(blockId: Int, smooth: Boolean = false) {
         val node = layouts[blockId] ?: return
         if (viewportSize.width == 0 || viewportSize.height == 0) return
-        pan = flowchartPanFor(
+        val target = flowchartPanFor(
             node.x,
             node.y,
             node.width,
@@ -393,6 +458,20 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             scale
         )
         selectedBlockId = blockId
+        if (!smooth) {
+            pan = target
+            return
+        }
+        // Branch labels glide instead of cutting: the eye follows the edge to the
+        // block it names, which is the point of the chip.
+        scope.launch {
+            animate(
+                initialValue = pan ?: target,
+                targetValue = target,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                typeConverter = Offset.VectorConverter
+            ) { value, _ -> pan = value }
+        }
     }
 
     LaunchedEffect(entryId) {
@@ -435,6 +514,19 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (navHistory.isNotEmpty()) {
+                    IconButton(
+                        onClick = { viewModel.flowchartBack() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to caller ${navHistory.last().name}",
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         scale = 0.85f
@@ -468,6 +560,43 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         }
 
         Spacer(Modifier.height(4.dp))
+
+        patchTarget?.let { target ->
+            InstructionPatchDialog(
+                insn = target,
+                onDismiss = { patchTarget = null },
+                onPatch = { patchType ->
+                    viewModel.applyQuickPatch(target.address, patchType) { result ->
+                        val message = if (result.success) {
+                            "Patched 0x%08X".format(target.address)
+                        } else {
+                            result.error ?: "Patch failed"
+                        }
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                    patchTarget = null
+                },
+                onAssemble = { text ->
+                    viewModel.assemblePatch(target.address, text) { result ->
+                        val message = if (result.success) {
+                            "Assembled 0x%08X".format(target.address)
+                        } else {
+                            result.error ?: "Assembly failed"
+                        }
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                    patchTarget = null
+                },
+                jumpTarget = flowchartJumpTarget(target.mnemonic, target.operands),
+                onJump = {
+                    val jumpTo = flowchartJumpTarget(target.mnemonic, target.operands)
+                    if (jumpTo != null) {
+                        patchTarget = null
+                        viewModel.flowchartJumpToCallee(jumpTo)
+                    }
+                }
+            )
+        }
 
         if (graph.blocks.isEmpty()) {
             Box(
@@ -668,8 +797,34 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    for (insn in node.block.instructions) {
-                                        Row(modifier = Modifier.fillMaxWidth()) {
+                                    for ((index, insn) in node.block.instructions.withIndex()) {
+                                        val isLast = index == node.block.instructions.lastIndex
+                                        // The native side only hints blocks that end in `ret`.
+                                        val hint = if (isLast) node.block.returnHint else null
+                                        val jumpTarget = flowchartJumpTarget(insn.mnemonic, insn.operands)
+                                        val rowModifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .heightIn(min = 26.dp)
+                                        Row(
+                                            modifier = if (jumpTarget != null) {
+                                                // Tap follows the call (as in IDA); hold opens the
+                                                // patch dialog, so a call can still be rewritten.
+                                                rowModifier.combinedClickable(
+                                                    onClickLabel = "Follow call",
+                                                    onLongClickLabel = "Patch this instruction",
+                                                    onLongClick = { patchTarget = insn },
+                                                    onClick = {
+                                                        viewModel.flowchartJumpToCallee(jumpTarget)
+                                                    }
+                                                )
+                                            } else {
+                                                rowModifier.clickable(
+                                                    onClickLabel = "Patch this instruction"
+                                                ) { patchTarget = insn }
+                                            },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
                                                 text = insn.addr,
                                                 color = colors.textSecondary,
@@ -694,8 +849,30 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
+                                            if (hint != null) {
+                                                Text(
+                                                    text = RETURN_HINT_PREFIX + hint,
+                                                    color = colors.annotation,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            if (jumpTarget != null) {
+                                                Text(
+                                                    text = " ↗",
+                                                    color = colors.primary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -731,7 +908,12 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 9.5.sp,
-                                                modifier = Modifier.clickable { centerOnBlock(e.toId) }
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable(onClickLabel = "Centre $label") {
+                                                        centerOnBlock(e.toId, smooth = true)
+                                                    }
+                                                    .padding(horizontal = 2.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
@@ -739,6 +921,123 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Patch sheet for one instruction, opened from a Flowchart block.
+ *
+ * The same actions the Disassembly tab offers — the shared [InstructionPatchBar]
+ * presets plus an assembled replacement — but addressed from the graph, so a
+ * wrong branch or return can be fixed where it is seen.
+ */
+@Composable
+private fun InstructionPatchDialog(
+    insn: CfgInsn,
+    onDismiss: () -> Unit,
+    onPatch: (Int) -> Unit,
+    onAssemble: (String) -> Unit,
+    jumpTarget: Long?,
+    onJump: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    var asmText by remember(insn) {
+        mutableStateOf(listOf(insn.mnemonic, insn.operands).filter { it.isNotBlank() }.joinToString(" "))
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            color = colors.surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .heightIn(max = dialogMaxHeight(0.8f, 480.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "INSTRUCTION",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "0x%08X".format(insn.address),
+                    color = colors.primary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = listOf(insn.mnemonic, insn.operands).filter { it.isNotBlank() }.joinToString(" "),
+                    color = colors.textPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                if (jumpTarget != null) {
+                    Spacer(Modifier.height(10.dp))
+                    DialogSecondaryButton(
+                        label = "Go to 0x%08X".format(jumpTarget),
+                        onClick = onJump,
+                        accent = true
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "REPLACE WITH",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                InstructionPatchBar(
+                    presets = patchPresetsFor(isReturnInstruction(insn.mnemonic, insn.operands)),
+                    onPatch = { type, _ -> onPatch(type) }
+                )
+
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = asmText,
+                    onValueChange = { asmText = it },
+                    label = { Text("Assemble") },
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedLabelColor = colors.primary,
+                        unfocusedLabelColor = colors.textSecondary,
+                        cursorColor = colors.primary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    DialogSecondaryButton(label = "CLOSE", onClick = onDismiss)
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(
+                        label = "ASSEMBLE",
+                        onClick = { if (asmText.isNotBlank()) onAssemble(asmText.trim()) },
+                        enabled = asmText.isNotBlank()
+                    )
                 }
             }
         }
