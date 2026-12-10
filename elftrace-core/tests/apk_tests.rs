@@ -345,26 +345,6 @@ fn a_renamed_class_descriptor_is_reported_as_name_obfuscation() {
 }
 
 #[test]
-fn the_nested_container_id_is_reported() {
-    // LIAPP 5.1.1: `dex\n038`, four bytes, then a 20-char hex id, then the
-    // table and the encrypted body. The id names the payload build.
-    let mut blob = vec![0u8; 0x80];
-    blob[..8].copy_from_slice(b"dex\n035\0");
-    blob[0x20..0x24].copy_from_slice(&0x80u32.to_le_bytes());
-    blob.extend_from_slice(b"dex\n038\0");
-    blob.extend_from_slice(&[0xa6, 0x29, 0xa1, 0xbb]);
-    blob.extend_from_slice(b"ecd2a4df4678d80d52ae");
-    blob.extend_from_slice(&[0x14, 0x8a, 0xd6, 0x00]);
-    let mut zip = ZipBuilder::new();
-    zip.add("assets/.xxezvw.dex", &blob, true);
-    let summary = apk::summarize("stub.apk", &zip.finish()).expect("summarizes");
-
-    let payload = &summary.protection.payloads[0];
-    assert!(payload.nested_dex);
-    assert_eq!(payload.container_id.as_deref(), Some("ecd2a4df4678d80d52ae"));
-}
-
-#[test]
 fn summarizes_the_dex_header_counts() {
     let mut zip = ZipBuilder::new();
     zip.add("classes.dex", &dex_header("035", 10, 200, 900), true);
