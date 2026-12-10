@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -915,12 +914,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
 
-                                // Footer: Exit badge, branch chips, callee jump
-                                // chips (one per distinct call target), and, on
-                                // the selected block only, the Disasm shortcut.
+                                // Footer: Exit badge, branch chips and callee jump
+                                // chips (one per distinct call target).
                                 val callees = remember(node.block) { flowchartCalleeTargets(node.block) }
                                 if (node.block.isExit || outEdges.isNotEmpty() ||
-                                    callees.isNotEmpty() || isSelected
+                                    callees.isNotEmpty()
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -1016,33 +1014,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                         maxLines = 1
                                                     )
                                                 }
-                                            }
-                                        }
-                                        // Selected block only: open its first
-                                        // instruction in Disasm, pinned right so
-                                        // the chips keep their natural sizes.
-                                        if (isSelected) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = colors.card,
-                                                border = BorderStroke(1.dp, colors.primary),
-                                                onClick = {
-                                                    val start =
-                                                        node.block.instructions.firstOrNull()?.address
-                                                            ?: 0L
-                                                    viewModel.selectAddress(start)
-                                                    viewModel.codeSubTab.value = 0
-                                                }
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Code,
-                                                    contentDescription = "View in Disasm",
-                                                    tint = colors.primary,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 3.dp, vertical = 2.dp)
-                                                        .size(14.dp)
-                                                )
                                             }
                                         }
                                     }
