@@ -22,3 +22,12 @@ int emu_fill(char *buf, int n) {
     buf[n] = 0;
     return n;
 }
+
+/* A named .bss block, so a test can point output_from at an image address
+ * instead of going through the input buffer. */
+char emu_scratch[16];
+
+char *emu_fill_scratch(void) {
+    emu_fill(emu_scratch, 5);
+    return emu_scratch;
+}

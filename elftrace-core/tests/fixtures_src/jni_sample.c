@@ -54,7 +54,7 @@ jint Java_elftrace_probe_members(jptr env, jptr self) {
         const char *name;
         const char *sig;
         void *fn;
-    } natives[1] = {{"probe", "()V", 0}};
+    } natives[1] __asm__("natives.0") = {{"probe", "()V", 0}};
     jptr cls;
     jptr method;
     jptr field;
@@ -118,6 +118,29 @@ jint Java_elftrace_probe_string(jptr env, jptr self) {
     release_utf(env, str, back);
     if (back[0] != 'h' || back[5] != 'o') return -6;
     return n;
+}
+
+/* A String the caller supplies as an argument: the host puts an opaque handle
+   in that slot, so reading it back must give the caller's text. Returns
+   `len * 1000 + (sum of the bytes % 1000)` so a single changed byte shows. */
+jint Java_elftrace_probe_arg_string(jptr env, jptr self, jptr text) {
+    const char *(*utf_chars)(jptr, jptr, unsigned char *);
+    jint (*utf_length)(jptr, jptr);
+    unsigned char is_copy = 1;
+    const char *back;
+    jint n;
+    jint i;
+    jint sum = 0;
+
+    (void)self;
+    if (!text) return -1;
+    utf_chars = (const char *(*)(jptr, jptr, unsigned char *))entry(env, 169);
+    utf_length = (jint (*)(jptr, jptr))entry(env, 168);
+    back = utf_chars(env, text, &is_copy);
+    if (!back) return -2;
+    n = utf_length(env, text);
+    for (i = 0; i < n; i++) sum += (unsigned char)back[i];
+    return n * 1000 + sum % 1000;
 }
 
 /* A handle this run never created: the host must refuse and name the call

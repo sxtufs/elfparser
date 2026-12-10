@@ -32,6 +32,8 @@ const LOAD_BASE_32: u64 = 0x1000_0000;
 const STACK_BASE: u64 = 0x7_0000_0000;
 const STACK_BASE_32: u64 = 0x7000_0000;
 const STACK_SIZE: u64 = 0x4_0000;
+/// Most bytes one run will read back from guest memory (`output_from`).
+const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Bump heap for the allocator imports, mapped right after the stack.
 const HEAP_SIZE: u64 = 0x10_0000;
 const HEAP_ALIGN: u64 = 16;
@@ -214,6 +216,12 @@ pub struct EmulationOptions {
     /// Read this many bytes back from the input buffer after the run, which
     /// is where an in-place transform leaves its result.
     pub output_len: Option<usize>,
+    /// Read this many bytes back from an arbitrary guest address after the run:
+    /// `(address, len)`. This is where a routine leaves a result it wrote into
+    /// its own buffer (a heap block or carved code page) instead of the input
+    /// buffer. `address` may be guest-absolute, as `writes` reports it, or
+    /// image-relative, as `function` does; the absolute form is tried first.
+    pub output_from: Option<(u64, usize)>,
     pub max_instructions: u64,
     pub timeout_ms: u64,
     pub capture_writes: bool,
@@ -224,6 +232,14 @@ pub struct EmulationOptions {
     /// Pass a zeroed 4 KiB block as this/self when no arguments are given.
     /// The object is not what the program would build: the report says so.
     pub synthetic_this: bool,
+    /// Java strings for the call's parameters: argument slot index → text.
+    /// The text is written into guest memory and the slot holds an opaque
+    /// `jstring` handle, the same kind `NewStringUTF` hands out, so a native
+    /// that reads a `String` parameter with `GetStringUTFChars` finds this text
+    /// instead of a null. The index is the raw register/stack slot the same way
+    /// `args` numbers them, so a native's second parameter (after `JNIEnv*`) is
+    /// index 1.
+    pub string_args: Vec<(usize, String)>,
     /// Stop cleanly when execution reaches this image-relative address, which
     /// is how a crash offset becomes a breakpoint without a debugger.
     pub stop_at: Option<u64>,
@@ -255,11 +271,13 @@ impl Default for EmulationOptions {
             stack_string: None,
             input_buffer: None,
             output_len: None,
+            output_from: None,
             max_instructions: DEFAULT_MAX_INSTRUCTIONS,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             capture_writes: true,
             construct_this: false,
             synthetic_this: false,
+            string_args: Vec::new(),
             stop_at: None,
             setup: None,
             jni: None,
@@ -316,8 +334,11 @@ pub struct Emulation {
     pub setup_note: Option<String>,
     /// Address of the caller-supplied input buffer, when one was passed.
     pub buffer_address: Option<u64>,
-    /// The bytes at that address after the run, when `output_len` asked for them.
+    /// The bytes at that address after the run, when `output_len` asked for them,
+    /// or the bytes at the address `output_from` named.
     pub output: Option<Vec<u8>>,
+    /// Guest address `output` was read from, when `output_from` asked for it.
+    pub output_address: Option<u64>,
     pub skipped_relocations: u64,
     pub stub_imports: usize,
     /// Object the constructor returned, when `construct_this` built one.
@@ -3734,6 +3755,34 @@ pub fn emulate_function(
     if synthetic {
         registers.push(heap_base);
     }
+    // Java string arguments: the text goes into the array arena (unused until
+    // the guest asks for an array) and the slot holds the handle, so the guest
+    // passes it back to the JNI table and reads this text. Slot placement waits
+    // until the JNI pointer is in place, so an index is the final register.
+    let mut arg_strings: Vec<u64> = Vec::new();
+    let mut arg_string_handles: Vec<(usize, u64)> = Vec::new();
+    let mut arg_string_bytes = 0u64;
+    for (index, text) in &opts.string_args {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        let at = array_base + arg_string_bytes;
+        arg_string_bytes = align_up(arg_string_bytes + bytes.len() as u64);
+        if arg_string_bytes > JNI_ARRAY_ARENA {
+            return Err("string_args do not fit in the JNI arena".to_string());
+        }
+        if *index >= MAX_ARGS + MAX_STACK_ARGS {
+            return Err(format!(
+                "string argument {} is past the {} slots a call takes",
+                index,
+                MAX_ARGS + MAX_STACK_ARGS
+            ));
+        }
+        emu.mem_write(at, &bytes)
+            .map_err(|e| format!("Failed to write the string argument: {}", e))?;
+        let handle = JNI_STRING_HANDLE_BASE | arg_strings.len() as u64;
+        arg_strings.push(at);
+        arg_string_handles.push((*index, handle));
+    }
     // Loads one call's registers, stack and return trap onto `emu`. Used twice
     // for construct-then-call: once for the constructor, once for the target.
     let set_up = |emu: &mut Unicorn<'_, ()>,
@@ -3962,8 +4011,9 @@ pub fn emulate_function(
     // asks for and the `JNIEnv` a `Java_*` native is handed, so the interface
     // calls they make are answered instead of faulting at null.
     let jni_calls = Rc::new(RefCell::new(JniCalls {
-        array_next: array_base,
+        array_next: array_base + arg_string_bytes,
         array_end: array_base + JNI_ARRAY_ARENA,
+        strings: arg_strings,
         ..JniCalls::default()
     }));
     {
@@ -4211,6 +4261,17 @@ pub fn emulate_function(
         }
     }
 
+    // String arguments go into their slots last, so an index counts the same
+    // slots the guest sees once the JNI pointer is in place.
+    for (index, handle) in arg_string_handles {
+        if index < registers.len() {
+            registers[index] = handle;
+        } else {
+            registers.resize(index, 0);
+            registers.push(handle);
+        }
+    }
+
     // Setup call: a packer's loader (`JNI_OnLoad`) carves and decrypts the
     // functions it hands out, so run it first in this same image and keep what
     // it left behind. Its trace describes the loader, not the function under
@@ -4400,12 +4461,33 @@ pub fn emulate_function(
         })
         .collect();
 
-    let output = match (buffer_address, opts.output_len) {
-        (Some(ptr), Some(len)) if len > 0 => {
-            let mut bytes = vec![0u8; len.min(buffer_capacity as usize)];
-            emu.mem_read(ptr, &mut bytes).ok().map(|_| bytes)
+    let (output, output_address) = match opts.output_from {
+        Some((address, len)) => {
+            let len = len.clamp(1, MAX_OUTPUT_BYTES);
+            let read = |ptr: u64| -> Option<Vec<u8>> {
+                let mut bytes = vec![0u8; len];
+                emu.mem_read(ptr, &mut bytes).ok().map(|_| bytes)
+            };
+            // A caller reads these addresses off `writes` or a previous run, so
+            // guest-absolute wins; image-relative is the second chance.
+            match read(address) {
+                Some(bytes) => (Some(bytes), Some(address)),
+                None => match (bias != 0).then(|| read(bias + address)).flatten() {
+                    Some(bytes) => (Some(bytes), Some(bias + address)),
+                    None => (None, Some(address)),
+                },
+            }
         }
-        _ => None,
+        None => {
+            let bytes = match (buffer_address, opts.output_len) {
+                (Some(ptr), Some(len)) if len > 0 => {
+                    let mut bytes = vec![0u8; len.min(buffer_capacity as usize)];
+                    emu.mem_read(ptr, &mut bytes).ok().map(|_| bytes)
+                }
+                _ => None,
+            };
+            (bytes, None)
+        }
     };
 
     let merged = merge_ranges(st_writes);
@@ -4511,6 +4593,7 @@ pub fn emulate_function(
         setup_note,
         buffer_address,
         output,
+        output_address,
         skipped_relocations,
         stub_imports: stubs.names.len(),
         constructed,
