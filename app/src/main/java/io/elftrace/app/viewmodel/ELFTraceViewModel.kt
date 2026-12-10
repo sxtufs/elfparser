@@ -90,6 +90,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _canGoBack = MutableStateFlow(false)
     val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
 
+    /** A caller the Flowchart jumped out of, so its header can offer ← back. */
+    data class FlowchartNavPoint(val address: Long, val name: String)
+
+    private val _flowchartNavHistory = MutableStateFlow<List<FlowchartNavPoint>>(emptyList())
+
+    /**
+     * Callers the Flowchart entered the current function from, newest last. The
+     * header shows a back arrow only while this is not empty, so the arrow never
+     * promises a caller the view did not come from.
+     */
+    val flowchartNavHistory: StateFlow<List<FlowchartNavPoint>> =
+        _flowchartNavHistory.asStateFlow()
+
     init {
         viewModelScope.launch(nativeDispatcher) {
             _recentSessions.value = store.recentSessions()
@@ -252,6 +265,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
+        /** Callers kept for the Flowchart's ← button; deeper chains are rare. */
+        const val MAX_FLOWCHART_NAV = 32
         /** Functions requested per page; the native side returns at most this many. */
         const val HERMES_FUNCTION_PAGE = 5000
         /** Strings requested for the patch sheet; the table is filtered natively. */
@@ -379,6 +394,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val b = _bridge.value ?: return
         _instructions.value = b.disassemble(addr, 256)
         markCodeChanged()
+        // The flowchart is text built once per revision. Rebuild it when it has
+        // been built before, so a patched instruction shows in its block without
+        // the user leaving the tab or tapping refresh.
+        if (_flowchartText.value.isNotBlank()) requestFlowchart()
     }
 
     /// True when bytes in [touched] can change what the screens show for the
@@ -1201,6 +1220,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun selectFunction(address: Long, name: String, pushHistory: Boolean = true) {
         if (pushHistory) {
+            // Only the Flowchart keeps a call chain for its ← button. A jump
+            // from the symbol list, an xref or a string leaves that chain, so
+            // the arrow must not offer a caller you are no longer under.
+            _flowchartNavHistory.value = emptyList()
             val prevAddr = _currentAddress.value
             if (prevAddr != 0L && prevAddr != address) {
                 _navStack.value = (_navStack.value + NavPoint(prevAddr, _selectedSymbolName.value))
@@ -1243,8 +1266,58 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _navStack.value = stack.dropLast(1)
         _canGoBack.value = _navStack.value.isNotEmpty()
         selectFunction(prev.address, prev.name, pushHistory = false)
+        syncFlowchartHistoryAfterBack(prev.address)
         return true
     }
+
+    /**
+     * Follow a call from the Flowchart, IDA-style: show [calleeAddress] and keep
+     * the caller on [flowchartNavHistory] for [flowchartBack].
+     *
+     * The app-wide back stack is pushed too (the callee is a normal navigation),
+     * and any navigation started elsewhere clears the flowchart history — the
+     * arrow only makes sense inside one call chain.
+     */
+    fun flowchartJumpToCallee(calleeAddress: Long, calleeName: String? = null) {
+        val from = _currentAddress.value
+        if (calleeAddress == 0L || calleeAddress == from) return
+        val caller = FlowchartNavPoint(from, _selectedSymbolName.value)
+        val history = _flowchartNavHistory.value
+        selectFunction(calleeAddress, calleeName ?: functionNameFor(calleeAddress))
+        if (from != 0L) {
+            _flowchartNavHistory.value = (history + caller).takeLast(MAX_FLOWCHART_NAV)
+        }
+    }
+
+    /** Return to the caller the Flowchart came from; false when there is none. */
+    fun flowchartBack(): Boolean {
+        val stack = _flowchartNavHistory.value
+        val prev = stack.lastOrNull() ?: return false
+        // The jump pushed the app-wide stack too, so its pop lands on the same
+        // caller and keeps the top bar's back arrow consistent. goBack pops the
+        // flowchart history as well; the direct select is the fallback for a
+        // call chain whose app-wide entries are gone.
+        if (goBack()) return true
+        _flowchartNavHistory.value = stack.dropLast(1)
+        selectFunction(prev.address, prev.name, pushHistory = false)
+        return true
+    }
+
+    /**
+     * Keep the Flowchart's ← in step with a back step: drop the caller that was
+     * just entered, or clear the chain when the back went somewhere it does not
+     * cover (an xref followed from another tab).
+     */
+    private fun syncFlowchartHistoryAfterBack(target: Long) {
+        val stack = _flowchartNavHistory.value
+        _flowchartNavHistory.value =
+            if (stack.lastOrNull()?.address == target) stack.dropLast(1) else emptyList()
+    }
+
+    /** Symbol name at [address], or the recovered `sub_XXXXXXXX` form. */
+    private fun functionNameFor(address: Long): String =
+        _elfInfo.value?.syms?.firstOrNull { it.value == address }?.displayName
+            ?: "sub_%08X".format(address)
 
     /**
      * Recover function starts in a stripped binary. The recovered functions are
