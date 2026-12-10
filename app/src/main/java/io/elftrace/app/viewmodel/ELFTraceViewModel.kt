@@ -90,10 +90,24 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _canGoBack = MutableStateFlow(false)
     val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
 
-    /** A caller the Flowchart jumped out of, so its header can offer ← back. */
-    data class FlowchartNavPoint(val address: Long, val name: String)
+    /**
+     * A caller the Flowchart jumped out of, so its header can offer ← back.
+     * [blockId] is the block the jump started from, so the return lands there.
+     */
+    data class FlowchartNavPoint(val address: Long, val name: String, val blockId: Int? = null)
 
     private val _flowchartNavHistory = MutableStateFlow<List<FlowchartNavPoint>>(emptyList())
+
+    /**
+     * Function and block the Flowchart must centre and select after
+     * [flowchartBack]: the one the jump left, so a return lands where the reader
+     * was rather than on Block 0. [address] identifies the caller's own graph,
+     * since block ids repeat across functions. The screen clears it once it has
+     * moved the view.
+     */
+    data class FlowchartTarget(val address: Long, val blockId: Int)
+
+    val flowchartTargetBlock = MutableStateFlow<FlowchartTarget?>(null)
 
     /**
      * Callers the Flowchart entered the current function from, newest last. The
@@ -1258,6 +1272,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Show [address] in the Disasm listing, named from the symbol table. The
+     * Flowchart's "view in Disasm" chip names a block's first instruction, which
+     * can sit inside the current function or at the start of another.
+     */
+    fun selectAddress(address: Long) {
+        if (address == 0L || address == _currentAddress.value) return
+        selectFunction(address, functionNameFor(address))
+    }
+
     /** Leave the current function and show the previous one. */
     fun goBack(): Boolean {
         val stack = _navStack.value
@@ -1278,10 +1302,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * and any navigation started elsewhere clears the flowchart history — the
      * arrow only makes sense inside one call chain.
      */
-    fun flowchartJumpToCallee(calleeAddress: Long, calleeName: String? = null) {
+    fun flowchartJumpToCallee(
+        calleeAddress: Long,
+        calleeName: String? = null,
+        callerBlockId: Int? = null
+    ) {
         val from = _currentAddress.value
         if (calleeAddress == 0L || calleeAddress == from) return
-        val caller = FlowchartNavPoint(from, _selectedSymbolName.value)
+        val caller = FlowchartNavPoint(from, _selectedSymbolName.value, callerBlockId)
         val history = _flowchartNavHistory.value
         selectFunction(calleeAddress, calleeName ?: functionNameFor(calleeAddress))
         if (from != 0L) {
@@ -1297,9 +1325,18 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // caller and keeps the top bar's back arrow consistent. goBack pops the
         // flowchart history as well; the direct select is the fallback for a
         // call chain whose app-wide entries are gone.
-        if (goBack()) return true
-        _flowchartNavHistory.value = stack.dropLast(1)
-        selectFunction(prev.address, prev.name, pushHistory = false)
+        val landed = if (goBack()) {
+            // A back step that did not land on this caller must not position
+            // the Flowchart on a block id that belongs to another function.
+            _currentAddress.value == prev.address
+        } else {
+            _flowchartNavHistory.value = stack.dropLast(1)
+            selectFunction(prev.address, prev.name, pushHistory = false)
+            true
+        }
+        if (landed && prev.blockId != null) {
+            flowchartTargetBlock.value = FlowchartTarget(prev.address, prev.blockId)
+        }
         return true
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -396,18 +397,12 @@ internal fun layoutCfgGraph(
 
     val byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
 
-    // The footer exists for the same reason the card draws one: an exit badge,
-    // branch chips, or a callee chip for a block that ends in a call.
-    val withFooter = graph.blocks.associate { b ->
-        b.id to (
-            b.isExit ||
-                graph.edges.any { it.fromId == b.id } ||
-                flowchartCalleeTargets(b).isNotEmpty()
-            )
-    }
-
+    // Every block reserves a footer. The selected block always draws one (its
+    // "view in Disasm" chip); otherwise an exit badge, branch chips or callee
+    // chips fill it. Reserving it unconditionally means the card can never draw
+    // taller than its measured height and overlap the layer below.
     fun blockHeight(b: CfgBlock): Float =
-        metrics.blockHeight(b.instructions.size, withFooter[b.id] == true)
+        metrics.blockHeight(b.instructions.size, hasFooter = true)
 
     val result = mutableMapOf<Int, NodeLayout>()
     var curY = 40f
@@ -554,6 +549,21 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
 
     LaunchedEffect(entryId) {
         if (selectedBlockId == null && entryId != null) selectedBlockId = entryId
+    }
+
+    // Back from a callee: centre and select the block the jump left, instead of
+    // leaving the reader at the top of the caller. Only once the caller's own
+    // graph is on screen (block ids repeat across functions), then consumed.
+    val targetBlock by viewModel.flowchartTargetBlock.collectAsState()
+    LaunchedEffect(targetBlock, layouts, viewportSize) {
+        val target = targetBlock ?: return@LaunchedEffect
+        if (layouts.isEmpty() || viewportSize.width == 0 || viewportSize.height == 0) {
+            return@LaunchedEffect
+        }
+        val entryAddress = layouts[0]?.block?.instructions?.firstOrNull()?.address
+        if (entryAddress != target.address) return@LaunchedEffect
+        if (layouts.containsKey(target.blockId)) centerOnBlock(target.blockId, smooth = true)
+        viewModel.flowchartTargetBlock.value = null
     }
 
     Column(
@@ -905,10 +915,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     }
                                 }
 
-                                // Footer: Exit badge, branch chips, and callee
-                                // jump chips (one per distinct call target).
+                                // Footer: Exit badge, branch chips, callee jump
+                                // chips (one per distinct call target), and, on
+                                // the selected block only, the Disasm shortcut.
                                 val callees = remember(node.block) { flowchartCalleeTargets(node.block) }
-                                if (node.block.isExit || outEdges.isNotEmpty() || callees.isNotEmpty()) {
+                                if (node.block.isExit || outEdges.isNotEmpty() ||
+                                    callees.isNotEmpty() || isSelected
+                                ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -975,7 +988,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 shape = RoundedCornerShape(4.dp),
                                                 color = colors.card,
                                                 border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
-                                                onClick = { viewModel.flowchartJumpToCallee(callee, label) }
+                                                onClick = {
+                                                    viewModel.flowchartJumpToCallee(
+                                                        callee,
+                                                        label,
+                                                        callerBlockId = node.block.id
+                                                    )
+                                                }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -997,6 +1016,33 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                         maxLines = 1
                                                     )
                                                 }
+                                            }
+                                        }
+                                        // Selected block only: open its first
+                                        // instruction in Disasm, pinned right so
+                                        // the chips keep their natural sizes.
+                                        if (isSelected) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = colors.card,
+                                                border = BorderStroke(1.dp, colors.primary),
+                                                onClick = {
+                                                    val start =
+                                                        node.block.instructions.firstOrNull()?.address
+                                                            ?: 0L
+                                                    viewModel.selectAddress(start)
+                                                    viewModel.codeSubTab.value = 0
+                                                }
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Code,
+                                                    contentDescription = "View in Disasm",
+                                                    tint = colors.primary,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                                                        .size(14.dp)
+                                                )
                                             }
                                         }
                                     }
