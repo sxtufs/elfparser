@@ -247,6 +247,8 @@ impl Default for EmulationOptions {
 pub struct Fault {
     pub access: String,
     pub address: u64,
+    /// Image-relative address of the faulting instruction.
+    pub pc: u64,
 }
 
 /// Result of one bounded run.
@@ -557,10 +559,116 @@ fn elf_segments(raw: &[u8]) -> Result<(Vec<SegmentLoad>, bool, ArchKind), String
 }
 
 /// Synthetic return stubs: one per imported name, at a fixed slot each.
+///
+/// Imported *objects* cannot use a `ret` stub: the guest loads the GOT word and
+/// dereferences it as the variable itself, so a code stub hands it the `ret`
+/// opcode as a pointer. Those names get a writable word in `data` instead.
 struct StubTable {
     base: u64,
     names: Vec<String>,
     by_name: BTreeMap<String, u64>,
+    data: u64,
+    data_end: u64,
+    data_by_name: BTreeMap<String, u64>,
+}
+
+/// Imported libc objects, for a `dynsym` that labels them `STT_NOTYPE`.
+///
+/// `__errno` is deliberately absent: Bionic declares it a function
+/// (`int *__errno(void)`), and a data slot would hand the guest the address of
+/// the variable where it expects a callable address.
+fn is_data_import(name: &str) -> bool {
+    matches!(
+        name,
+        "__progname"
+            | "__progname_full"
+            | "environ"
+            | "stdout"
+            | "stderr"
+            | "stdin"
+            | "optarg"
+            | "optind"
+            | "_ctype_"
+            | "__sF"
+            | "__stack_chk_guard"
+    )
+}
+
+/// Imported objects that hold a `char *` the guest walks as a string.
+fn is_string_import(name: &str) -> bool {
+    matches!(name, "__progname" | "__progname_full")
+}
+
+impl StubTable {
+    /// A word for an imported object, zeroed except for the documented
+    /// `__progname` strings, which point at a name a real Android app process
+    /// would report.
+    fn data_slot(
+        &mut self,
+        emu: &mut Unicorn<'_, ()>,
+        name: &str,
+        word: usize,
+    ) -> Result<u64, String> {
+        if let Some(at) = self.data_by_name.get(name) {
+            return Ok(*at);
+        }
+        let span = (word as u64).max(8);
+        if self.data + span * 2 > self.data_end {
+            return Err("Ran out of room for imported objects".to_string());
+        }
+        let slot = self.data;
+        self.data += span;
+        emu.mem_write(slot, &vec![0u8; span as usize])
+            .map_err(|e| format!("Failed to write an import slot: {}", e))?;
+        if is_string_import(name) {
+            let text: &[u8] = if name == "__progname" {
+                b"app_process64\0"
+            } else {
+                b"/system/bin/app_process64\0"
+            };
+            let at = self.data;
+            if at + text.len() as u64 > self.data_end {
+                return Err("Ran out of room for imported strings".to_string());
+            }
+            emu.mem_write(at, text)
+                .map_err(|e| format!("Failed to write an imported string: {}", e))?;
+            self.data = (at + text.len() as u64 + 7) & !7;
+            let ptr = if word == 4 {
+                (at as u32).to_le_bytes().to_vec()
+            } else {
+                at.to_le_bytes().to_vec()
+            };
+            emu.mem_write(slot, &ptr)
+                .map_err(|e| format!("Failed to write an import pointer: {}", e))?;
+        }
+        self.data_by_name.insert(name.to_string(), slot);
+        Ok(slot)
+    }
+
+    /// The `ret` stub for `name`, allocated on demand.
+    ///
+    /// `dlsym` resolves names the image never imported (`open`, `popen`,
+    /// `ptrace`). Those get a real slot so the call site reaches the same
+    /// serviced-import hook as a relocated one instead of a null pointer.
+    fn function_stub(
+        &mut self,
+        emu: &mut Unicorn<'_, ()>,
+        guest: Guest,
+        name: &str,
+    ) -> Result<Option<u64>, String> {
+        if let Some(at) = self.by_name.get(name) {
+            return Ok(Some(*at));
+        }
+        if self.names.len() as u64 >= STUB_SLOTS {
+            return Ok(None);
+        }
+        let at = self.base + self.names.len() as u64 * STUB_STRIDE;
+        emu.mem_write(at, guest.ret_bytes())
+            .map_err(|e| format!("Failed to write stub: {}", e))?;
+        self.names.push(name.to_string());
+        self.by_name.insert(name.to_string(), at);
+        Ok(Some(at))
+    }
 }
 
 /// Bump allocator behind `malloc`/`new` and friends. The emulated code gets
@@ -1944,24 +2052,62 @@ const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
     use object::{Architecture, Object, ObjectSymbol};
 
-    let obj = object::File::parse(raw).ok()?;
-    let arm32 = obj.architecture() == Architecture::Arm;
-    obj.symbols()
-        .chain(obj.dynamic_symbols())
-        .filter(|sym| {
-            let at = sym.address();
-            at != 0 && (at == address || (arm32 && at & !1 == address))
-        })
-        .filter_map(|sym| sym.name().ok())
-        .find_map(|name| {
-            if name.starts_with("JNI_") {
-                Some(JniTable::Vm)
-            } else if name.starts_with("Java_") {
-                Some(JniTable::Env)
-            } else {
-                None
+    let obj = object::File::parse(raw).ok();
+    let arm32 = obj
+        .as_ref()
+        .is_some_and(|o| o.architecture() == Architecture::Arm);
+    let from_symbols = obj.as_ref().and_then(|obj| {
+        obj.symbols()
+            .chain(obj.dynamic_symbols())
+            .filter(|sym| {
+                let at = sym.address();
+                at != 0 && (at == address || (arm32 && at & !1 == address))
+            })
+            .filter_map(|sym| sym.name().ok())
+            .find_map(jni_table_for_name)
+    });
+    from_symbols
+        .or_else(|| dynamic_symbol_name(raw, address).as_deref().and_then(jni_table_for_name))
+}
+
+fn jni_table_for_name(name: &str) -> Option<JniTable> {
+    if name.starts_with("JNI_") {
+        Some(JniTable::Vm)
+    } else if name.starts_with("Java_") {
+        Some(JniTable::Env)
+    } else {
+        None
+    }
+}
+
+/// Resolve a symbol name through `PT_DYNAMIC` when the section headers are
+/// unusable.
+///
+/// Packers wipe or corrupt the section header table, but a loader still has to
+/// run, so `DT_SYMTAB`/`DT_STRTAB` stay intact. Reading them through the
+/// `PT_LOAD` mapping recovers names `object` cannot see without `.dynsym`.
+fn dynamic_symbol_name(raw: &[u8], address: u64) -> Option<String> {
+    let tables = parse_dynamic_tables(raw)?;
+    let is64 = *raw.get(4)? == 2;
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
+    };
+    for i in 1..tables.count {
+        let entry = tables.symtab + i * tables.syment;
+        let value = if is64 {
+            u64::from_le_bytes(raw.get(entry + 8..entry + 16)?.try_into().ok()?)
+        } else {
+            u64::from(at32(entry + 4)?)
+        };
+        if value == address || (!is64 && value & !1 == address) {
+            if let Some(name) = c_str_at(raw, tables.strtab + at32(entry)? as usize) {
+                if !name.is_empty() {
+                    return Some(name);
+                }
             }
-        })
+        }
+    }
+    None
 }
 
 /// Name the interface entry a refusal is about, so the message says which call
@@ -2295,13 +2441,61 @@ fn service_jni(
                 JNI_MEMBER_HANDLE_BASE | index,
             )
         }
+        (JniTable::Env, 150) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls.members.get(index).cloned().unwrap_or_default();
+            let value = if member.ends_with(".SDK_INTI") { 34 } else { 0 };
+            calls.notes.push(format!(
+                "GetStaticIntField {} -> {} (assumed value)",
+                member, value
+            ));
+            (format!("GetStaticIntField ({})", member), value)
+        }
         (JniTable::Env, 215) => {
+            let methods = call_arg(uc, guest, 2);
             let count = call_arg(uc, guest, 3);
             if count > 0 {
-                calls.notes.push(format!(
-                    "RegisterNatives registered {} native methods; the emulator does not call them, so their addresses are recorded only in this run",
-                    count
-                ));
+                let ptr = if guest.kind().is_32bit() { 4u64 } else { 8 };
+                let read_ptr = |at: u64| -> u64 {
+                    if ptr == 4 {
+                        u64::from(read_u32(uc, at))
+                    } else {
+                        read_u64(uc, at)
+                    }
+                };
+                let read_name = |at: u64| -> Option<String> {
+                    if at == 0 {
+                        return None;
+                    }
+                    let len = c_str_len(uc, at);
+                    if len == 0 {
+                        return None;
+                    }
+                    Some(String::from_utf8_lossy(&read_span(uc, at, len)).into_owned())
+                };
+                let limit = count.min(256);
+                for i in 0..limit {
+                    let entry = methods + i * 3 * ptr;
+                    let (Some(name), Some(sig)) = (
+                        read_name(read_ptr(entry)),
+                        read_name(read_ptr(entry + ptr)),
+                    ) else {
+                        continue;
+                    };
+                    let at = read_ptr(entry + 2 * ptr);
+                    calls.notes.push(format!(
+                        "RegisterNatives: {} {} at {:#x}",
+                        name, sig, at
+                    ));
+                }
+                if count > limit {
+                    calls.notes.push(format!(
+                        "RegisterNatives: {} further methods not recorded (limit {})",
+                        count - limit,
+                        limit
+                    ));
+                }
             }
             (format!("RegisterNatives ({} methods)", count), 0)
         }
@@ -2522,18 +2716,391 @@ fn write_bool_arg(
 
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
 /// relocations left alone (unsupported type or target outside the image).
+/// The `PT_DYNAMIC` tables a loader needs when the section header table is
+/// gone: the symbol table, the string table and the relocation arrays.
+struct DynamicTables {
+    symtab: usize,
+    strtab: usize,
+    syment: usize,
+    count: usize,
+    rela: Vec<(usize, usize)>,
+}
+
+fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
+    let is64 = *raw.get(4)? == 2;
+    if *raw.get(5)? != 1 {
+        return None;
+    }
+    let at16 = |o: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(raw.get(o..o + 2)?.try_into().ok()?))
+    };
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
+    };
+    let at64 = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?))
+    };
+    let word = |o: usize| -> Option<u64> {
+        if is64 {
+            at64(o)
+        } else {
+            at32(o).map(u64::from)
+        }
+    };
+    let phoff = word(32)? as usize;
+    let phentsize = at16(if is64 { 54 } else { 42 })? as usize;
+    let phnum = at16(if is64 { 56 } else { 44 })? as usize;
+    let mut loads = Vec::new();
+    let mut dynamic = None;
+    for i in 0..phnum {
+        let p = phoff + i * phentsize;
+        let ty = at32(p)?;
+        let off = word(p + 8)?;
+        let vaddr = word(p + 16)?;
+        let filesz = word(p + 32)?;
+        match ty {
+            1 => loads.push((vaddr, off, filesz)),
+            2 => dynamic = Some((off, filesz)),
+            _ => {}
+        }
+    }
+    let (dyn_off, dyn_sz) = dynamic?;
+    let va_to_off = |va: u64| -> Option<usize> {
+        loads
+            .iter()
+            .find(|(start, _, len)| va >= *start && va < start + len)
+            .map(|(start, off, _)| (va - start + off) as usize)
+    };
+    let entsize = if is64 { 16 } else { 8 };
+    let mut symtab = None;
+    let mut strtab = None;
+    let mut syment = if is64 { 24 } else { 16 };
+    let mut hash = None;
+    let mut rela = None;
+    let mut relasz = None;
+    let mut jmprel = None;
+    let mut pltrelsz = None;
+    let mut o = dyn_off as usize;
+    while o + entsize <= dyn_off as usize + dyn_sz as usize {
+        let tag = word(o)?;
+        let val = word(o + entsize / 2)?;
+        match tag {
+            2 => pltrelsz = Some(val),
+            4 => hash = Some(val),
+            5 => strtab = Some(val),
+            6 => symtab = Some(val),
+            7 => rela = Some(val),
+            8 => relasz = Some(val),
+            11 => syment = val as usize,
+            23 => jmprel = Some(val),
+            _ => {}
+        }
+        o += entsize;
+    }
+    let symtab = va_to_off(symtab?)?;
+    let strtab = va_to_off(strtab?)?;
+    if syment < entsize {
+        return None;
+    }
+    let count = match hash.and_then(va_to_off) {
+        Some(h) => at32(h + 4)? as usize,
+        None => (strtab.saturating_sub(symtab) / syment).min(200_000),
+    };
+    let mut rela_entries = Vec::new();
+    if let (Some(off), Some(sz)) = (rela.and_then(va_to_off), relasz) {
+        rela_entries.push((off, sz as usize));
+    }
+    if let (Some(off), Some(sz)) = (jmprel.and_then(va_to_off), pltrelsz) {
+        if !rela_entries
+            .iter()
+            .any(|(known, size)| *known == off && *size == sz as usize)
+        {
+            rela_entries.push((off, sz as usize));
+        }
+    }
+    Some(DynamicTables {
+        symtab,
+        strtab,
+        syment,
+        count: count.min(200_000),
+        rela: rela_entries,
+    })
+}
+
+fn c_str_at(raw: &[u8], at: usize) -> Option<String> {
+    let len = raw.get(at..)?.iter().position(|&b| b == 0)?;
+    Some(String::from_utf8_lossy(&raw[at..at + len]).into_owned())
+}
+
+/// Apply `DT_RELA`/`DT_JMPREL` when `object` cannot see them.
+///
+/// Without a section header table `object` reports no relocations at all, so
+/// every GOT slot keeps its on-disk value and the first `blr` through one
+/// lands in zeroed memory. Only the 64-bit `RELATIVE`/`GLOB_DAT`/`JUMP_SLOT`
+/// forms are handled here; 32-bit targets fall back to the section path.
+fn apply_dynamic_relocations(
+    raw: &[u8],
+    emu: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    bias: u64,
+    stubs: &mut StubTable,
+    mapped: &[(u64, u64)],
+) -> Result<u64, String> {
+    let Some(tables) = parse_dynamic_tables(raw) else {
+        return Ok(0);
+    };
+    let arm64 = matches!(guest, Guest::Arm64);
+    let x64 = matches!(guest, Guest::X86_64);
+    if !(arm64 || x64) {
+        return Ok(0);
+    }
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?))
+    };
+    let at64 = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?))
+    };
+    let mut skipped = 0u64;
+    for (off, size) in &tables.rela {
+        let mut o = *off;
+        while o + 24 <= off + size {
+            let (Some(r_offset), Some(r_info), Some(addend)) =
+                (at64(o), at64(o + 8), at64(o + 16))
+            else {
+                break;
+            };
+            o += 24;
+            let target = bias.wrapping_add(r_offset);
+            if !mapped
+                .iter()
+                .any(|(start, end)| target >= *start && target < *end)
+            {
+                skipped += 1;
+                continue;
+            }
+            let r_type = (r_info & 0xffff_ffff) as u32;
+            let value = match (arm64, r_type) {
+                (true, R_AARCH64_RELATIVE) | (false, R_X86_64_RELATIVE) => {
+                    bias.wrapping_add(addend)
+                }
+                (true, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
+                | (false, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT) => {
+                    let index = (r_info >> 32) as usize;
+                    let entry = tables.symtab + index * tables.syment;
+                    let st_value = at64(entry + 8).unwrap_or(0);
+                    if st_value != 0 {
+                        bias.wrapping_add(st_value)
+                    } else {
+                        let name_off = at32(entry).unwrap_or(0) as usize;
+                        let name = c_str_at(raw, tables.strtab + name_off)
+                            .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
+                        let sym_type = at32(entry + 4).unwrap_or(0) as u8 & 0xf;
+                        let object_import =
+                            sym_type == 1 || (sym_type != 2 && is_data_import(&name));
+                        if object_import {
+                            stubs.data_slot(emu, &name, 8)?
+                        } else {
+                        match stubs.by_name.get(&name) {
+                            Some(at) => *at,
+                            None => {
+                                if stubs.names.len() as u64 >= STUB_SLOTS {
+                                    skipped += 1;
+                                    continue;
+                                }
+                                let at = stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
+                                emu.mem_write(at, guest.ret_bytes()).map_err(|e| {
+                                    format!("Failed to write stub: {}", e)
+                                })?;
+                                stubs.names.push(name.clone());
+                                stubs.by_name.insert(name, at);
+                                at
+                            }
+                        }
+                        }
+                    }
+                }
+                _ => {
+                    skipped += 1;
+                    continue;
+                }
+            };
+            emu.mem_write(target, &value.to_le_bytes())
+                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        }
+    }
+    Ok(skipped)
+}
+
+/// Every defined dynamic symbol, as `(name, st_value)`.
+///
+/// `dlsym` in a packed loader resolves the image's own functions by name, so
+/// the shim answers from `PT_DYNAMIC` instead of returning a bare stub.
+fn dynamic_symbol_values(raw: &[u8]) -> Vec<(String, u64)> {
+    let Some(tables) = parse_dynamic_tables(raw) else {
+        return Vec::new();
+    };
+    let is64 = *raw.get(4).unwrap_or(&1) == 2;
+    let mut out = Vec::new();
+    for i in 1..tables.count {
+        let entry = tables.symtab + i * tables.syment;
+        let Some(name_off) = raw
+            .get(entry..entry + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+        else {
+            break;
+        };
+        let value = if is64 {
+            raw.get(entry + 8..entry + 16)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_le_bytes)
+                .unwrap_or(0)
+        } else {
+            raw.get(entry + 4..entry + 8)
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes)
+                .map(u64::from)
+                .unwrap_or(0)
+        };
+        if value == 0 {
+            continue;
+        }
+        if let Some(name) = c_str_at(raw, tables.strtab + name_off as usize) {
+            if !name.is_empty() {
+                out.push((name, value));
+            }
+        }
+    }
+    out
+}
+
+fn guest_c_str_opt(uc: &Unicorn<'_, ()>, at: u64) -> Option<String> {
+    if at == 0 {
+        return None;
+    }
+    let len = c_str_len(uc, at);
+    if len == 0 {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&read_span(uc, at, len)).into_owned())
+}
+
+/// Answer the linker calls a self-unpacking loader makes.
+fn service_linker(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    name: &str,
+    symbols: &[(String, u64)],
+    stubs: &mut StubTable,
+    bias: u64,
+    tls_base: u64,
+    notes: &mut Vec<String>,
+) {
+    match name {
+        "dlopen" => {
+            set_return(uc, guest, 1);
+            notes.push("dlopen -> 1 (synthetic handle)".to_string());
+        }
+        "dlsym" => {
+            let Some(wanted) = guest_c_str_opt(uc, call_arg(uc, guest, 1)) else {
+                set_return(uc, guest, 0);
+                return;
+            };
+            // The image's own exports win, then whatever the linker already
+            // bound that name to: a loader that resolves `mprotect` or `open`
+            // through `dlsym` must reach the same serviced import as a
+            // relocated call site. A name the image never imported gets a stub
+            // of its own, so it is serviced (or reported) instead of null.
+            let found = if let Some((_, value)) = symbols.iter().find(|(symbol, _)| *symbol == wanted)
+            {
+                Some(bias.wrapping_add(*value))
+            } else if let Some(at) = stubs
+                .by_name
+                .get(&wanted)
+                .or_else(|| stubs.data_by_name.get(&wanted))
+                .copied()
+            {
+                Some(at)
+            } else if is_data_import(&wanted) {
+                let word = if guest.kind().is_32bit() { 4 } else { 8 };
+                match stubs.data_slot(uc, &wanted, word) {
+                    Ok(at) => Some(at),
+                    Err(reason) => {
+                        notes.push(format!("dlsym {} -> null ({})", wanted, reason));
+                        None
+                    }
+                }
+            } else {
+                match stubs.function_stub(uc, guest, &wanted) {
+                    Ok(at) => at,
+                    Err(reason) => {
+                        notes.push(format!("dlsym {} -> null ({})", wanted, reason));
+                        None
+                    }
+                }
+            };
+            match found {
+                Some(at) => {
+                    set_return(uc, guest, at);
+                    notes.push(format!("dlsym {} -> {:#x}", wanted, at));
+                }
+                None => {
+                    set_return(uc, guest, 0);
+                    notes.push(format!("dlsym {} -> null", wanted));
+                }
+            }
+        }
+        // Bionic: `int *__errno(void)`, a TLS slot. Zeroed like the rest of the
+        // block, so a guest that stores through the result has somewhere real.
+        "__errno" | "__errno_location" => {
+            set_return(uc, guest, tls_base + 8);
+        }
+        "mprotect" => {
+            let at = call_arg(uc, guest, 0);
+            let len = call_arg(uc, guest, 1);
+            let flags = call_arg(uc, guest, 2);
+            let mut prot = Prot::NONE;
+            if flags & 1 != 0 {
+                prot |= Prot::READ;
+            }
+            if flags & 2 != 0 {
+                prot |= Prot::WRITE;
+            }
+            if flags & 4 != 0 {
+                prot |= Prot::EXEC;
+            }
+            let start = at & !0xfff;
+            let end = (at.saturating_add(len) + 0xfff) & !0xfff;
+            match uc.mem_protect(start, end.saturating_sub(start).max(1), prot) {
+                Ok(()) => notes.push(format!(
+                    "mprotect {:#x}+{:#x} -> {}",
+                    at, len, flags
+                )),
+                Err(e) => notes.push(format!("mprotect {:#x}+{:#x} failed: {}", at, len, e)),
+            }
+            set_return(uc, guest, 0);
+        }
+        _ => {}
+    }
+}
+
 fn apply_relocations(
     emu: &mut Unicorn<'_, ()>,
     obj: &object::File<'_>,
+    raw: &[u8],
     guest: Guest,
     bias: u64,
     stubs: &mut StubTable,
     mapped: &[(u64, u64)],
 ) -> Result<u64, String> {
     let mut skipped = 0u64;
-    let Some(relocs) = obj.dynamic_relocations() else {
-        return Ok(0);
-    };
+    let relocs: Vec<_> = obj
+        .dynamic_relocations()
+        .map(|relocs| relocs.collect())
+        .unwrap_or_default();
+    if relocs.is_empty() {
+        return apply_dynamic_relocations(raw, emu, guest, bias, stubs, mapped);
+    }
     for (offset, reloc) in relocs {
         let target = bias.saturating_add(offset);
         if !mapped.iter().any(|(s, e)| target >= *s && target < *e) {
@@ -2589,6 +3156,23 @@ fn apply_relocations(
                                     } else {
                                         sym.name().unwrap_or("").to_string()
                                     };
+                                    let object_import = match sym.kind() {
+                                        object::SymbolKind::Data => true,
+                                        object::SymbolKind::Text => false,
+                                        _ => is_data_import(&name),
+                                    };
+                                    if object_import {
+                                        let word = if guest.kind().is_32bit() { 4 } else { 8 };
+                                        let at = stubs.data_slot(emu, &name, word)?;
+                                        emu.mem_write(target, &at.to_le_bytes()[..word])
+                                            .map_err(|e| {
+                                                format!(
+                                                    "Failed to apply relocation at {:#x}: {}",
+                                                    target, e
+                                                )
+                                            })?;
+                                        continue;
+                                    }
                                     let slot = if let Some(addr) = stubs.by_name.get(&name) {
                                         *addr
                                     } else {
@@ -2832,7 +3416,11 @@ pub fn emulate_function(
         .unwrap_or(0);
     let stub_base = align_up(image_end + PAGE);
     let stub_end = stub_base + STUB_SLOTS * STUB_STRIDE;
-    let trap_page = align_up(stub_end + PAGE);
+    // Imported objects (`__progname` and friends) need readable storage next to
+    // the code stubs, so a guest that loads the GOT word can dereference it.
+    let data_base = align_up(stub_end);
+    let data_end = data_base + PAGE;
+    let trap_page = align_up(data_end + PAGE);
     let stack_base = if kind.is_32bit() {
         STACK_BASE_32
     } else {
@@ -2896,6 +3484,8 @@ pub fn emulate_function(
         Prot::READ | Prot::WRITE | Prot::EXEC,
     )
     .map_err(|e| format!("Failed to map import stubs: {}", e))?;
+    emu.mem_map(data_base, data_end - data_base, Prot::READ | Prot::WRITE)
+        .map_err(|e| format!("Failed to map the import data: {}", e))?;
     emu.mem_map(trap_page, PAGE, Prot::READ | Prot::WRITE | Prot::EXEC)
         .map_err(|e| format!("Failed to map return trap: {}", e))?;
     emu.mem_write(trap_page, guest.trap_bytes())
@@ -3012,8 +3602,11 @@ pub fn emulate_function(
         base: stub_base,
         names: Vec::new(),
         by_name: BTreeMap::new(),
+        data: data_base,
+        data_end,
+        data_by_name: BTreeMap::new(),
     };
-    let skipped_relocations = apply_relocations(&mut emu, &obj, guest, bias, &mut stubs, &mapped)?;
+    let skipped_relocations = apply_relocations(&mut emu, &obj, raw, guest, bias, &mut stubs, &mapped)?;
 
     // Now that loading is finished, give every image page its real protection.
     for (start, end, prot) in &runs {
@@ -3169,18 +3762,21 @@ pub fn emulate_function(
     // Name the stubs the function calls, in order, and serve the allocator
     // imports from the bump heap so a constructor can build an object.
     let calls = Rc::clone(&state);
-    let names = stubs.names.clone();
     let heap_start = if synthetic {
         heap_base + PAGE
     } else {
         heap_base
     };
     let heap = Rc::new(RefCell::new(Heap::new(heap_start, HEAP_SIZE)));
-    if !names.is_empty() {
+    let dyn_symbols = dynamic_symbol_values(raw);
+    let stubs = Rc::new(RefCell::new(stubs));
+    if !stubs.borrow().names.is_empty() {
         let heap = Rc::clone(&heap);
+        let stubs = Rc::clone(&stubs);
         emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
             let slot = (addr - stub_base) / STUB_STRIDE;
-            let Some(name) = names.get(slot as usize) else {
+            let name = stubs.borrow().names.get(slot as usize).cloned();
+            let Some(name) = name else {
                 // Nothing was relocated to this slot: the branch here came from
                 // a bad pointer, so stop now instead of walking zero padding.
                 let mut st = calls.borrow_mut();
@@ -3197,23 +3793,48 @@ pub fn emulate_function(
             // Attribute the call to the block it was made from: the stub's own
             // address is synthetic, so it is no jump target for the UI.
             let caller = st.last_block;
-            record_trace(&mut st, "call", caller, Some(name.to_string()));
-            if is_terminating_import(name) {
+            record_trace(&mut st, "call", caller, Some(name.clone()));
+            if is_terminating_import(&name) {
                 // These never return on a device. Letting one fall through would
                 // run code written as unreachable and can loop until the cap.
                 st.notes.push(format!(
                     "the guest called {}; on a device the process would have ended here",
                     name
                 ));
-                st.aborted = Some(name.to_string());
+                st.aborted = Some(name.clone());
                 let _ = uc.emu_stop();
                 return;
             }
-            if let Some(call) = allocator_import(name) {
+            if let Some(call) = allocator_import(&name) {
                 let mut heap = heap.borrow_mut();
                 service_allocator(uc, guest, &mut heap, call, &mut st.notes);
-            } else if let Some(call) = print_import(name) {
+            } else if let Some(call) = print_import(&name) {
                 service_print(uc, guest, &call, &mut st.notes);
+            } else if matches!(
+                name.as_str(),
+                "dlopen" | "dlsym" | "mprotect" | "__errno" | "__errno_location"
+            ) {
+                service_linker(
+                    uc,
+                    guest,
+                    &name,
+                    &dyn_symbols,
+                    &mut stubs.borrow_mut(),
+                    bias,
+                    tls_base,
+                    &mut st.notes,
+                );
+            } else {
+                // Not modelled. Leaving x0 as its first argument reads as
+                // success — `fgets` then looks like it filled the buffer, and a
+                // `while (fgets(..))` loop never ends. Answer failure instead and
+                // say which name is missing, once each.
+                const NOTE_LIMIT: usize = 12;
+                let note = format!("{} is not serviced; it returns 0", name);
+                if st.notes.len() < NOTE_LIMIT && !st.notes.iter().any(|n| *n == note) {
+                    st.notes.push(note);
+                }
+                set_return(uc, guest, 0);
             }
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;
@@ -3275,11 +3896,23 @@ pub fn emulate_function(
     }
 
     let unmapped = Rc::clone(&state);
+    let fault_guest = guest;
+    let fault_bias = bias;
     emu.add_mem_hook(
-        HookType::MEM_READ_UNMAPPED | HookType::MEM_WRITE_UNMAPPED | HookType::MEM_FETCH_UNMAPPED,
+        HookType::MEM_READ_UNMAPPED
+        | HookType::MEM_WRITE_UNMAPPED
+        | HookType::MEM_FETCH_UNMAPPED
+        | HookType::MEM_READ_PROT
+        | HookType::MEM_WRITE_PROT
+        | HookType::MEM_FETCH_PROT,
         0,
         u64::MAX,
-        move |_uc, access, addr, _size, _value| {
+        move |uc, access, addr, _size, _value| {
+            let pc = match fault_guest {
+                Guest::Arm32 { .. } => uc.reg_read(RegisterARM::PC).unwrap_or(0),
+                Guest::Arm64 => uc.reg_read(RegisterARM64::PC).unwrap_or(0),
+                Guest::X86_64 | Guest::X86_32 => uc.reg_read(RegisterX86::RIP).unwrap_or(0),
+            };
             let mut st = unmapped.borrow_mut();
             if st.fault.is_none() {
                 st.fault = Some(Fault {
@@ -3296,6 +3929,7 @@ pub fn emulate_function(
                         }
                     },
                     address: addr,
+                    pc: pc.wrapping_sub(fault_bias),
                 });
             }
             // Stop the run: the guest asked for memory the image never mapped.
@@ -3531,6 +4165,7 @@ pub fn emulate_function(
             st.trace_dropped,
         )
     };
+    let stubs = stubs.borrow();
     let imports_called: Vec<(String, u64)> = st_calls
         .iter()
         .map(|(slot, count)| {
@@ -3706,4 +4341,31 @@ pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod sectionless_tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_tables_survive_a_wiped_section_header_table() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/jni_sample.so");
+        let mut raw = std::fs::read(path).expect("fixture is committed");
+        let address = {
+            use object::{Object, ObjectSymbol};
+            let obj = object::File::parse(&*raw).expect("fixture parses");
+            obj.dynamic_symbols()
+                .chain(obj.symbols())
+                .find(|sym| sym.name() == Ok("JNI_OnLoad"))
+                .expect("fixture exports JNI_OnLoad")
+                .address()
+        };
+        raw[0x28..0x30].fill(0);
+        raw[0x3a..0x40].fill(0);
+        assert_eq!(
+            dynamic_symbol_name(&raw, address).as_deref(),
+            Some("JNI_OnLoad")
+        );
+        assert!(matches!(jni_entry_table(&raw, address), Some(JniTable::Vm)));
+    }
 }
