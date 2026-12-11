@@ -3,6 +3,7 @@
 use super::arch::ArchKind;
 use super::ir::{BinaryOp, IrExpr, IrFunction, IrStmt, IrType, UnaryOp};
 use crate::elf_parser::ElfContext;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 
 /// Compute reachable block indices via BFS from block 0, following:
@@ -94,15 +95,115 @@ pub(crate) fn c_comment(text: &str) -> String {
 pub struct CodeGenerator<'a> {
     pub ctx: &'a ElfContext,
     pub arch: ArchKind,
+    /// Which JNI interface this function receives as its first argument, so a
+    /// vtable-slot load can be named (`JavaVM->GetEnv`, `JNI: FindClass`, …).
+    jni_ctx: Cell<JniCtx>,
+    /// `.rodata` (start, end) ranges, parsed once per generator.
+    rodata: OnceCell<Vec<(u64, u64)>>,
+}
+
+/// JNI interface behind the first argument of the function being emitted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JniCtx {
+    None,
+    Env,
+    Vm,
 }
 
 impl<'a> CodeGenerator<'a> {
     pub fn new(ctx: &'a ElfContext, arch: ArchKind) -> Self {
-        Self { ctx, arch }
+        Self {
+            ctx,
+            arch,
+            jni_ctx: Cell::new(JniCtx::None),
+            rodata: OnceCell::new(),
+        }
+    }
+
+    /// `.rodata` (start, end) ranges of this file, parsed once per generator.
+    fn rodata_ranges(&self) -> &[(u64, u64)] {
+        self.rodata.get_or_init(|| {
+            use object::{Object, ObjectSection};
+            let Ok(file) = object::File::parse(&*self.ctx.raw) else {
+                return Vec::new();
+            };
+            file.sections()
+                .filter(|s| s.name() == Ok(".rodata"))
+                .filter_map(|s| Some((s.address(), s.address().checked_add(s.size())?)))
+                .collect()
+        })
+    }
+
+    /// The text of the printable, NUL-terminated `.rodata` string at `vaddr`
+    /// (at least two characters), without quotes.
+    fn string_at(&self, vaddr: u64) -> Option<String> {
+        if !self
+            .rodata_ranges()
+            .iter()
+            .any(|&(start, end)| vaddr >= start && vaddr < end)
+        {
+            return None;
+        }
+        let off = self.ctx.vaddr_to_offset(vaddr)? as usize;
+        let bytes = self.ctx.raw.get(off..)?;
+        let end = bytes.iter().take(256).position(|&b| b == 0)?;
+        if end < 2 {
+            return None;
+        }
+        let text = &bytes[..end];
+        if !text
+            .iter()
+            .all(|&b| b == b'\n' || b == b'\t' || (0x20..=0x7e).contains(&b))
+        {
+            return None;
+        }
+        std::str::from_utf8(text).ok().map(str::to_string)
+    }
+
+    /// Rewrites `dst = <address of a .rodata string>` into `dst = "…"`, so the
+    /// existing literal handling (and its integer casts) applies.
+    fn literalize_string_assignments(&self, func: &mut IrFunction) {
+        for block in &mut func.blocks {
+            for stmt in &mut block.stmts {
+                if let IrStmt::Assign { src, .. } = stmt {
+                    if let IrExpr::Const(vaddr) = src {
+                        if let Some(text) = self.string_at(*vaddr) {
+                            *src = IrExpr::StringLit(crate::decompiler::c_string_literal(&text));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn generate_c_pseudocode(&self, func: &IrFunction) -> String {
         let mut out = String::new();
+
+        self.jni_ctx.set(
+            if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
+                JniCtx::Vm
+            } else if func.name.starts_with("Java_") {
+                JniCtx::Env
+            } else {
+                JniCtx::None
+            },
+        );
+
+        // JNI entry points have a fixed signature in `jni.h`; name their two
+        // ABI arguments `vm` / `reserved` so the body reads that way too.
+        let mut func = func.clone();
+        if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
+            for (i, p) in func.inferred_params.iter_mut().enumerate() {
+                if let Some(name) = ["vm_", "reserved_"].get(i) {
+                    p.name = (*name).to_string();
+                    p.is_ptr = true;
+                }
+            }
+            if func.name == "JNI_OnUnload" {
+                func.ret_type = IrType::Void;
+            }
+        }
+        self.literalize_string_assignments(&mut func);
 
         // 1. Header (Ghidra-style block comments)
         out.push_str(&format!(
@@ -195,10 +296,22 @@ impl<'a> CodeGenerator<'a> {
         param_reg_map.extend(reg_aliases);
 
         // 3. Signature
-        let ret_c = func.ret_type.to_c_type();
         let is_jni = func.name.contains("JNI_OnLoad") || func.name.starts_with("Java_");
 
-        let params_str = if is_jni {
+        // `JNI_OnLoad`/`JNI_OnUnload` are declared exactly as `jni.h` declares
+        // them, whatever the inferred return/parameter types say.
+        let known_signature = match func.name.as_str() {
+            "JNI_OnLoad" => Some(("jint", "JavaVM *vm, void *reserved")),
+            "JNI_OnUnload" => Some(("void", "JavaVM *vm, void *reserved")),
+            _ => None,
+        };
+        let ret_c = known_signature
+            .map(|(r, _)| r.to_string())
+            .unwrap_or_else(|| func.ret_type.to_c_type().to_string());
+
+        let params_str = if let Some((_, params)) = known_signature {
+            params.to_string()
+        } else if is_jni {
             func.inferred_params
                 .iter()
                 .map(|p| format!("int64_t {}", p.name))
@@ -226,7 +339,20 @@ impl<'a> CodeGenerator<'a> {
             params_str
         };
 
+        // The fixed JNI signature needs `jint` and `JavaVM`, which `jni.h`
+        // provides on device; declare them here so the output stays
+        // self-contained.
+        if known_signature.is_some() {
+            out.push_str("typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n");
+        }
         out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_decl));
+        if known_signature.is_some() {
+            out.push_str(
+                "    int64_t vm_ = (int64_t)(uintptr_t)vm;\n    \
+                 int64_t reserved_ = (int64_t)(uintptr_t)reserved;\n    \
+                 (void)vm_;\n    (void)reserved_;\n\n",
+            );
+        }
 
         // 4. Local variable declarations grouped by type (collect all referenced registers, excluding parameters)
         let mut assigned_regs: HashMap<String, IrType> = HashMap::new();
@@ -297,7 +423,7 @@ impl<'a> CodeGenerator<'a> {
         out.push('\n');
 
         // 5. Statements by basic block (only emit labels for blocks that are actually branch targets)
-        let reachable = reachable_blocks(func);
+        let reachable = reachable_blocks(&func);
         let mut jump_targets = HashSet::new();
         for block in &func.blocks {
             for stmt in &block.stmts {
@@ -798,7 +924,9 @@ impl<'a> CodeGenerator<'a> {
     ) -> String {
         match expr {
             IrExpr::Const(val) => {
-                if *val > 9 {
+                if let Some(version) = jni_version_comment(*val) {
+                    format!("0x{:x} {}", val, version)
+                } else if *val > 9 {
                     format!("0x{:x}", val)
                 } else {
                     val.to_string()
@@ -965,7 +1093,18 @@ impl<'a> CodeGenerator<'a> {
                     || ptr_str.contains(' ')
                     || ptr_str.contains('*'))
                     && !(ptr_str.starts_with('(') && ptr_str.ends_with(')'));
-                if needs_paren {
+                let slot = match ptr.as_ref() {
+                    IrExpr::Binary(BinaryOp::Add, _, rhs, _) => match rhs.as_ref() {
+                        IrExpr::Const(off) => jni_slot_comment(
+                            *off,
+                            self.jni_ctx.get(),
+                            self.arch.pointer_size() == 8,
+                        ),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let loaded = if needs_paren {
                     if ptr_str.starts_with("a") && (ptr_str.contains('+') || ptr_str.contains('-'))
                     {
                         let op = if ptr_str.contains('+') { "+" } else { "-" };
@@ -982,6 +1121,10 @@ impl<'a> CodeGenerator<'a> {
                     }
                 } else {
                     format!("*({}*){}", ptr_type, ptr_str)
+                };
+                match slot {
+                    Some(name) => format!("{} /* {} */", loaded, name),
+                    None => loaded,
                 }
             }
             IrExpr::Ternary {
@@ -1428,6 +1571,27 @@ fn libc_arg_cast(name: &str, position: usize) -> &'static str {
 /// Byte/word-level x86 partial updates (ax, al, ah, sil, dil, etc.) are NOT
 /// tracked — those require bitfield-aware partial writes and are deferred to a
 /// separate work order.
+/// Inline comment naming a JNI version constant.
+fn jni_version_comment(val: u64) -> Option<&'static str> {
+    match val {
+        0x0001_0006 => Some("/* JNI_VERSION_1_6 */"),
+        0x0001_0004 => Some("/* JNI_VERSION_1_4 */"),
+        _ => None,
+    }
+}
+
+/// Inline comment naming the JNI vtable slot a load reads, given the interface
+/// behind the function's first argument.
+fn jni_slot_comment(offset: u64, ctx: JniCtx, is_64: bool) -> Option<String> {
+    match ctx {
+        // The JavaVM table only has a name for GetEnv at 0x30 on 64-bit (slot 6).
+        JniCtx::Vm => (offset == 0x30).then(|| "JavaVM->GetEnv".to_string()),
+        JniCtx::Env => crate::jni_resolver::resolve_jni_offset(offset, is_64)
+            .map(|name| format!("JNI: {name}")),
+        JniCtx::None => None,
+    }
+}
+
 pub(crate) fn sub_register_info(r: &str) -> Option<(String, &'static str)> {
     let r_lower = r.to_lowercase();
 
