@@ -358,7 +358,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        50
+        49
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -545,7 +545,6 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         "patch",
         "undo",
         "save",
-        "export_library",
         "hbc_patch_function",
         "hbc_patch_string",
         "hbc_save",
@@ -1484,48 +1483,4 @@ fn emulate_function_reads_back_any_guest_address() {
     let (text, is_error) = call_tool(&mut host, "emulate_function", arguments);
     assert!(is_error, "ambiguous read-back was accepted: {text}");
     assert!(text.contains("not both"), "{text}");
-}
-
-// ---- Whole-library export ----------------------------------------------------
-
-#[test]
-fn export_library_writes_a_full_c_listing_and_reports_it() {
-    let fixture = format!(
-        "{}/tests/fixtures/emu_sample.so",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let target = std::env::temp_dir().join(format!("elftrace-mcp-export-{}.c", std::process::id()));
-    let _ = std::fs::remove_file(&target);
-
-    let mut host = Host::new();
-    let (text, is_error) = call_tool(
-        &mut host,
-        "export_library",
-        json!({
-            "path": fixture,
-            "format": "c",
-            "output": target.to_string_lossy(),
-        }),
-    );
-    assert!(!is_error, "export_library failed: {text}");
-    let report: Value = serde_json::from_str(&text).expect("export JSON");
-    assert_eq!(report["path"], target.to_string_lossy().as_ref(), "{text}");
-    assert!(!report["cancelled"].as_bool().unwrap(), "{text}");
-    assert!(report["written"].as_u64().unwrap() >= 2, "{text}");
-
-    let body = std::fs::read_to_string(&target).expect("export file");
-    assert!(
-        body.contains("whole-library decompilation"),
-        "header missing"
-    );
-    assert_eq!(body.len() as u64, report["bytes"].as_u64().unwrap());
-    let _ = std::fs::remove_file(&target);
-
-    // An unknown format is refused instead of guessing one.
-    let (_, is_error) = call_tool(
-        &mut host,
-        "export_library",
-        json!({"path": fixture, "format": "rust"}),
-    );
-    assert!(is_error, "unknown format was accepted");
 }
