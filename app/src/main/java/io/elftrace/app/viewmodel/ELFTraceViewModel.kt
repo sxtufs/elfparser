@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.BinaryExport
+import io.elftrace.app.core.ExportStorage
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.db.BookmarkRecord
@@ -215,15 +216,108 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val origName = currentFileName.value.ifEmpty { "libtarget.so" }.removeSuffix(".so")
             val patchedFileName = "${origName}_patched.so"
 
-            // Always export to the real public Download/ folder — no app-scoped
-            // fallback and no runtime permission; see BinaryExport.
+            // Download/ELFTrace/ with all-files access (or the app's own storage
+            // without it). MediaStore stays as the fallback so a revoked grant
+            // still leaves the file somewhere the user can reach.
             val outcome: SaveOutcome = try {
-                SaveOutcome.Public(BinaryExport.toDownloads(context, patchedFileName, bytes))
+                val dir = ExportStorage.targetDir(context)
+                dir.mkdirs()
+                val file = File(dir, patchedFileName)
+                FileOutputStream(file).use { it.write(bytes) }
+                SaveOutcome.Public(file.absolutePath)
             } catch (_: Exception) {
-                SaveOutcome.Failed
+                try {
+                    SaveOutcome.Public(BinaryExport.toDownloads(context, patchedFileName, bytes))
+                } catch (_: Exception) {
+                    SaveOutcome.Failed
+                }
             }
             launch(Dispatchers.Main) { onResult(outcome) }
         }
+    }
+
+    /** Live state of a running full-library export; null when nothing runs. */
+    data class ExportProgressState(
+        val format: String,
+        val done: Long,
+        val total: Long,
+        val current: String
+    ) {
+        val fraction: Float
+            get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    }
+
+    /** Outcome of [exportLibrary]. */
+    sealed class LibraryExportOutcome {
+        data class Done(
+            val path: String,
+            val functions: Int,
+            val bytes: Long,
+            val usedFallbackDir: Boolean
+        ) : LibraryExportOutcome()
+
+        object Cancelled : LibraryExportOutcome()
+        data class Failed(val message: String) : LibraryExportOutcome()
+    }
+
+    private val _exportProgress = MutableStateFlow<ExportProgressState?>(null)
+    val exportProgress: StateFlow<ExportProgressState?> = _exportProgress.asStateFlow()
+    private var exportJob: Job? = null
+
+    /**
+     * Render every function of the open image to one file: `<name>_decompiled.c`
+     * for `format = "c"`, `<name>.asm` for `"asm"`. Runs on the native
+     * dispatcher; progress lands in [exportProgress] and [onResult] is called on
+     * the main thread once the run finishes (or is cancelled).
+     */
+    fun exportLibrary(format: String, onResult: (LibraryExportOutcome) -> Unit) {
+        if (exportJob?.isActive == true) return
+        val bridge = _bridge.value
+        if (bridge == null) {
+            onResult(LibraryExportOutcome.Failed("No binary is open"))
+            return
+        }
+        val dir = ExportStorage.targetDir(appContext)
+        val fallback = ExportStorage.isUsingFallback(appContext)
+        _exportProgress.value = ExportProgressState(format, 0, 0, "")
+        exportJob = viewModelScope.launch(nativeDispatcher) {
+            val outcome = try {
+                when (
+                    val result = bridge.exportLibrary(format, dir.absolutePath) { done, total, name ->
+                        _exportProgress.value = ExportProgressState(format, done, total, name)
+                    }
+                ) {
+                    is JNIBridge.LibraryExportResult.Done -> {
+                        val report = result.report
+                        if (report.cancelled) {
+                            LibraryExportOutcome.Cancelled
+                        } else if (report.path.isEmpty()) {
+                            LibraryExportOutcome.Failed("the exporter reported no file")
+                        } else {
+                            LibraryExportOutcome.Done(
+                                report.path,
+                                report.written,
+                                report.bytes,
+                                fallback
+                            )
+                        }
+                    }
+                    is JNIBridge.LibraryExportResult.Failed ->
+                        LibraryExportOutcome.Failed(result.message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                LibraryExportOutcome.Failed(e.message ?: "export failed")
+            }
+            _exportProgress.value = null
+            withContext(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** Asks the running native export to stop; it deletes its partial file. */
+    fun cancelExport() {
+        JNIBridge.cancelExport()
     }
 
     fun resolveIl2CppMetadata(path: String, onComplete: (Int) -> Unit) {

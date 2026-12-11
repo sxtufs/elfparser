@@ -16,6 +16,7 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -335,6 +336,7 @@ const TOOL_NAMES: &[&str] = &[
     "patch",
     "undo",
     "save",
+    "export_library",
     "emulate_function",
     "path_to_offset",
     "build_signatures",
@@ -362,10 +364,11 @@ const TOOL_NAMES: &[&str] = &[
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-const WRITE_TOOLS: [&str; 6] = [
+const WRITE_TOOLS: [&str; 7] = [
     "patch",
     "undo",
     "save",
+    "export_library",
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
@@ -586,6 +589,15 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "output": string_prop("Optional file name saved to Download/ (e.g. 'libfoo_patched.so'); a full path is reduced to its file name in the app")
+            }), &["path"])
+        },
+        {
+            "name": "export_library",
+            "description": "Render every function of the open image to one file: the whole-library C decompilation or disassembly, streamed to disk a function at a time. In the app the file lands in the phone's public Download/ELFTrace/ folder (grant the app 'All files access' for it) and the result reports the path, function count and bytes written. A desktop build writes `output` as given, or ./ELFTrace/<name>_decompiled.c / <name>.asm when omitted. Long exports are slow: each function is decompiled in turn.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "format": string_prop("'c' for the C decompilation (default) or 'asm' for the disassembly"),
+                "output": string_prop("Optional destination: a full path on a desktop build, or a file name placed in Download/ELFTrace/ in the app")
             }), &["path"])
         },
         {
@@ -1133,6 +1145,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
+        "export_library" => tool_export_library(host, args),
         "emulate_function" => tool_emulate_function(host, args),
         "path_to_offset" => tool_path_to_offset(host, args),
         "build_signatures" => tool_build_signatures(host, args),
@@ -1683,6 +1696,58 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
     let ctx = host.context(&path)?;
     let output = optional_string(args, "output").unwrap_or_default();
     save_output(&path, &ctx.raw, &output)
+}
+
+/// Where whole-library exports go: the shared Download folder in the app,
+/// `./ELFTrace` on desktop, and the import dir when one is configured.
+fn export_dir() -> PathBuf {
+    if cfg!(target_os = "android") {
+        return PathBuf::from("/storage/emulated/0/Download/ELFTrace");
+    }
+    match import_dir() {
+        Some(dir) => PathBuf::from(dir).join("ELFTrace"),
+        None => std::env::current_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("ELFTrace"),
+    }
+}
+
+fn tool_export_library(host: &mut Host, args: &Value) -> Result<String, String> {
+    use crate::export::{export_library, output_path, ExportFormat};
+
+    let path = file_arg(args)?;
+    let format_text = optional_string(args, "format").unwrap_or_else(|| "c".to_string());
+    let format = ExportFormat::parse(&format_text)
+        .ok_or_else(|| format!("unknown format '{format_text}'; use 'c' or 'asm'"))?;
+    let output = optional_string(args, "output").unwrap_or_default();
+    let output = output.trim();
+
+    let ctx = host.context(&path)?;
+    let dir = export_dir();
+    let target = if output.is_empty() {
+        output_path(&dir, &ctx.path, format)
+    } else if is_absolute_output(output) && !cfg!(target_os = "android") {
+        PathBuf::from(output)
+    } else {
+        let name = std::path::Path::new(output)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("export.{}", format.extension()));
+        dir.join(name)
+    };
+
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let report = export_library(ctx, &target, format, &cancel, |_, _, _| {}).map_err(|e| {
+        if cfg!(target_os = "android") {
+            format!(
+                "{e}. The app writes Download/ELFTrace/ directly: grant it 'All files access' \
+                 (Settings > Apps > Special app access > All files access) and retry."
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(report.to_json())
 }
 
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared

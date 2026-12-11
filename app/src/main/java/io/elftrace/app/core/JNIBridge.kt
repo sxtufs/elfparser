@@ -2,6 +2,7 @@ package io.elftrace.app.core
 
 import io.elftrace.app.core.models.*
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 
 class JNIBridge private constructor(private val nativeHandle: Long, val path: String) : java.io.Closeable {
 
@@ -107,6 +108,18 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Native Cross-References (XREF) & Call Hierarchy
         @JvmStatic private external fun getXrefs(handle: Long, address: Long): String
         @JvmStatic private external fun getHierarchy(handle: Long, address: Long): String
+
+        // Whole-library export (full C / full disassembly)
+        @JvmStatic private external fun exportLibrary0(
+            handle: Long,
+            format: String,
+            dir: String,
+            callback: Any
+        ): String
+        @JvmStatic private external fun cancelExport0()
+
+        /** Stops the export running on the native thread; it deletes the partial file. */
+        fun cancelExport() = cancelExport0()
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         // Quick Patcher
@@ -226,6 +239,66 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
     fun getFlowchartText(address: Long): String {
         return dec0(3, handle, address) // Mode 3: Control flow graph
+    }
+
+    /**
+     * Progress sink for [exportLibrary]. The native side calls
+     * `onExportProgress(JJLjava/lang/String;)V` on the export thread, so an
+     * implementation must not touch the UI directly.
+     */
+    fun interface ExportProgress {
+        fun onExportProgress(done: Long, total: Long, name: String)
+    }
+
+    data class LibraryExportReport(
+        val path: String,
+        val format: String,
+        val functions: Int,
+        val written: Int,
+        val bytes: Long,
+        val cancelled: Boolean,
+        val elapsedMs: Long
+    )
+
+    sealed class LibraryExportResult {
+        data class Done(val report: LibraryExportReport) : LibraryExportResult()
+        data class Failed(val message: String) : LibraryExportResult()
+    }
+
+    /**
+     * Render every function of the open image to one file under [dir]:
+     * `<name>_decompiled.c` for `format = "c"`, `<name>.asm` for `"asm"`.
+     * Blocks the calling thread until done or cancelled, so callers use the
+     * native dispatcher.
+     */
+    fun exportLibrary(
+        format: String,
+        dir: String,
+        onProgress: ExportProgress
+    ): LibraryExportResult {
+        val json = exportLibrary0(handle, format, dir, onProgress) ?: return LibraryExportResult.Failed(
+            "the native exporter returned nothing"
+        )
+        return try {
+            val obj = gson.fromJson(json, JsonObject::class.java)
+                ?: return LibraryExportResult.Failed("unreadable export report")
+            obj.get("error")?.takeIf { !it.isJsonNull }?.asString?.let {
+                return LibraryExportResult.Failed(it)
+            }
+            LibraryExportResult.Done(
+                LibraryExportReport(
+                    path = obj.get("path")?.asString ?: "",
+                    format = obj.get("format")?.asString ?: format,
+                    functions = obj.get("functions")?.asInt ?: 0,
+                    written = obj.get("written")?.asInt ?: 0,
+                    bytes = obj.get("bytes")?.asLong ?: 0L,
+                    cancelled = obj.get("cancelled")?.asBoolean ?: false,
+                    elapsedMs = obj.get("elapsed_ms")?.asLong ?: 0L
+                )
+            )
+        } catch (e: Exception) {
+            LibraryExportResult.Failed(e.message ?: "unreadable export report")
+        }
     }
 
     fun getStrings(): List<StringItem> {
