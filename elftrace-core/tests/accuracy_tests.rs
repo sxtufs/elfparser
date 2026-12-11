@@ -195,6 +195,44 @@ fn test_item2_operator_precedence() {
 }
 
 #[test]
+fn test_item2_narrow_compare_widened_constant() {
+    use elftrace::decompiler::arch::ArchKind;
+    use elftrace::decompiler::codegen::CodeGenerator;
+    use elftrace::decompiler::ir::{BinaryOp, IrExpr, IrType};
+    use std::collections::HashMap;
+
+    let ctx = ElfContext::stub();
+    let cg = CodeGenerator::new(&ctx, ArchKind::AArch64);
+    let empty = HashMap::new();
+
+    // `cmn w11, #0x40` + `b.ge` lifts to `w11 >= -64` with the negated
+    // immediate in 64-bit space. The C must compare at the register's own
+    // width, signed: emitting `(uint32_t)x11 >= 0xffffffffffffffc0` is a
+    // tautological comparison that fails the -Werror self-compile gate.
+    let widened = (-0x40i64) as u64;
+    let signed = IrExpr::Binary(
+        BinaryOp::GeS,
+        Box::new(IrExpr::reg("w11", IrType::Int32)),
+        Box::new(IrExpr::Const(widened)),
+        IrType::Int8,
+    );
+    assert_eq!(cg.format_expr(&signed, &empty, 0, 0), "(int32_t)x11 >= -64");
+
+    // The unsigned form keeps its unsigned comparison but narrows the
+    // constant, so the 64-bit widening casts stay meaningful.
+    let unsigned = IrExpr::Binary(
+        BinaryOp::GeU,
+        Box::new(IrExpr::reg("w11", IrType::Int32)),
+        Box::new(IrExpr::Const(widened)),
+        IrType::Int8,
+    );
+    assert_eq!(
+        cg.format_expr(&unsigned, &empty, 0, 0),
+        "(uint64_t)(uint32_t)x11 >= (uint64_t)0xffffffc0"
+    );
+}
+
+#[test]
 fn test_item4_flag_state() {
     use elftrace::decompiler::ir::{BinaryOp, IrExpr, IrStmt};
     use elftrace::decompiler::lifters::arm64::Arm64Lifter;

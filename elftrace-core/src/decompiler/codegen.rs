@@ -888,6 +888,27 @@ impl<'a> CodeGenerator<'a> {
                         }
                     }
                 }
+                // A sub-register compare against a constant the flag-setting
+                // lifters widened into 64 bits (`cmn w11, #0x40` lifts to
+                // `w11 >= -64`) has to be evaluated at the register's own
+                // width. Emitting the 64-bit constant next to the `(uint32_t)`
+                // cast is a tautological comparison — -Werror on the
+                // self-compile gate — and, for the unsigned operators, would
+                // compare the wrong value once rewritten as a 64-bit compare.
+                if let IrExpr::Const(c) = **rhs {
+                    if l_str.starts_with("(uint32_t)") && c > u32::MAX as u64 {
+                        let narrowed = c as u32;
+                        if matches!(
+                            op,
+                            BinaryOp::LtS | BinaryOp::LeS | BinaryOp::GtS | BinaryOp::GeS
+                        ) {
+                            l_str = format!("(int32_t){}", &l_str["(uint32_t)".len()..]);
+                            r_str = (narrowed as i32).to_string();
+                        } else {
+                            r_str = format!("0x{:x}", narrowed);
+                        }
+                    }
+                }
                 if matches!(op, BinaryOp::Shl | BinaryOp::ShrU | BinaryOp::ShrS) {
                     let narrow_operand = l_str.starts_with("(uint32_t)")
                         || l_str.starts_with("(uint16_t)")
