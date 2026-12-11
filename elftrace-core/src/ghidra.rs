@@ -268,6 +268,9 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // architectures have no mode bit — an odd i386 or x86-64 address is a real
     // address, and masking it decompiles the byte before the function.
     let arm32 = ctx.get_info().map(|i| i.e_machine == 40).unwrap_or(false);
+    // Pointer stride of the interface tables the listing indexes: 8 bytes on
+    // AArch64/x86-64, 4 on ARMv7/x86.
+    let is_64 = ctx.get_info().map(|i| i.is_64).unwrap_or(true);
     let thumb_pointer = arm32 && address & 1 != 0;
     let address = if thumb_pointer { address & !1 } else { address };
     ensure_loaded(ctx, be, &home)?;
@@ -333,7 +336,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
                             && !(retry.trim_start().starts_with("/* error")
                                 || retry.trim_start().starts_with("/* load failed"))
                         {
-                            return Some(retry);
+                            return Some(annotate_c_listing(&retry, ctx, is_64));
                         }
                     }
                 }
@@ -360,7 +363,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
                             || retry.trim_start().starts_with("/* load failed"))
                             && has_body(&retry)
                         {
-                            return Some(retry);
+                            return Some(annotate_c_listing(&retry, ctx, is_64));
                         }
                     }
                 }
@@ -368,7 +371,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         }
         return None;
     }
-    Some(text)
+    Some(annotate_c_listing(&text, ctx, is_64))
 }
 
 /// True when the listing holds a statement beyond the signature, the locals,
@@ -1117,6 +1120,416 @@ fn escape(s: &str) -> String {
     out
 }
 
+/// Names the JNI interface slots, JNI version constants and `.rodata`/`.data`
+/// string pointers in a backend listing, and gives `JNI_OnLoad`/`JNI_OnUnload`
+/// the signature `jni.h` declares for them.
+///
+/// Ghidra prints an interface call as `(**(code **)(*env + 0x6d8))(env, …)`, so
+/// a reader gets a slot number instead of a method name, and a string argument
+/// as a bare address (`find_class(env,0x84c)`). Everything added here is a
+/// comment or a parameter name; the code the backend produced keeps its shape.
+fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
+    let mut body = text.to_string();
+    let mut vm_param: Option<String> = None;
+    let mut prelude = "";
+    for name in ["JNI_OnLoad", "JNI_OnUnload"] {
+        let Some((line_idx, params)) = signature_params(&body, name) else {
+            continue;
+        };
+        let ret = if name == "JNI_OnLoad" { "jint" } else { "void" };
+        let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
+        lines[line_idx] = format!("{ret} {name}(JavaVM *vm, void *reserved)");
+        body = lines.join("\n");
+        // The body still refers to Ghidra's `p1`/`p2`: give every use the name
+        // the signature now declares, so nothing in it goes unbound.
+        if let Some(first) = params.first().filter(|p| *p != "vm") {
+            body = rename_ident(&body, first, "vm");
+        }
+        if !params.is_empty() {
+            vm_param = Some("vm".to_string());
+        }
+        if let Some(second) = params.get(1).filter(|p| *p != "reserved") {
+            body = rename_ident(&body, second, "reserved");
+        }
+        prelude = "typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n";
+        break;
+    }
+
+    let data = data_sections(ctx);
+    let mut out = String::with_capacity(body.len() + 256);
+    out.push_str(prelude);
+    let mut in_comment = false;
+    for line in body.lines() {
+        annotate_line(
+            &mut out,
+            line,
+            is_64,
+            ctx,
+            &data,
+            vm_param.as_deref(),
+            &mut in_comment,
+        );
+        out.push('\n');
+    }
+    out
+}
+
+/// One listing line, with comments and string literals left untouched. `state`
+/// carries an open `/* …` across lines.
+fn annotate_line(
+    out: &mut String,
+    line: &str,
+    is_64: bool,
+    ctx: &ElfContext,
+    data: &[(u64, u64)],
+    vm_param: Option<&str>,
+    state: &mut bool,
+) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if *state {
+            if line[i..].starts_with("*/") {
+                out.push_str("*/");
+                *state = false;
+                i += 2;
+            } else {
+                let c = line[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+            continue;
+        }
+        if line[i..].starts_with("/*") {
+            out.push_str("/*");
+            *state = true;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            let end = string_end(line, i);
+            out.push_str(&line[i..end]);
+            i = end;
+            continue;
+        }
+        if line[i..].starts_with("(code **)(") {
+            if let Some(end) = annotate_vtable(out, line, i, is_64, vm_param) {
+                i = end;
+                continue;
+            }
+        }
+        if line[i..].starts_with("0x")
+            && (i == 0 || {
+                let prev = bytes[i - 1];
+                !prev.is_ascii_alphanumeric() && prev != b'_'
+            })
+        {
+            if let Some(end) = annotate_constant(out, line, i, ctx, data) {
+                i = end;
+                continue;
+            }
+        }
+        let c = line[i..].chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+}
+
+/// `(code **)(BASE + 0xNN)` is an interface-table call: name the slot, 8-byte
+/// stride on 64-bit images and 4-byte on 32-bit. Returns the index just past
+/// the offset literal when a comment was written.
+fn annotate_vtable(
+    out: &mut String,
+    line: &str,
+    start: usize,
+    is_64: bool,
+    vm_param: Option<&str>,
+) -> Option<usize> {
+    let open = start + "(code **)".len();
+    let close = matching_paren(line, open)?;
+    let expr = &line[open + 1..close];
+    let (offset, plus, lit_end) = trailing_offset(expr)?;
+    let note = jni_slot_note(offset, is_64, last_ident(&expr[..plus]), vm_param)?;
+    let end = open + 1 + lit_end;
+    out.push_str(&line[start..end]);
+    out.push_str(&format!(" /* {note} */"));
+    Some(end)
+}
+
+/// Names the interface slot an offset selects. The first argument of
+/// `JNI_OnLoad`/`JNI_OnUnload` is the `JavaVM`; every other table access in a
+/// listing is the `JNIEnv`.
+fn jni_slot_note(
+    offset: u64,
+    is_64: bool,
+    base: Option<&str>,
+    vm_param: Option<&str>,
+) -> Option<String> {
+    if vm_param.is_some() && base == vm_param {
+        let get_env = if is_64 { 0x30 } else { 0x18 };
+        return (offset == get_env).then(|| "JavaVM->GetEnv".to_string());
+    }
+    crate::jni_resolver::resolve_jni_offset(offset, is_64).map(|name| format!("JNI: {name}"))
+}
+
+/// A standalone `0x…` literal that is a JNI version or the address of a
+/// printable string gets a comment. Literals used as an offset (`base + 0x3c`)
+/// or in arithmetic are left alone.
+fn annotate_constant(
+    out: &mut String,
+    line: &str,
+    start: usize,
+    ctx: &ElfContext,
+    data: &[(u64, u64)],
+) -> Option<usize> {
+    let prev = previous_non_space(line, start);
+    if let Some(c) = prev {
+        if matches!(
+            c,
+            '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '~'
+        ) {
+            return None;
+        }
+    }
+    let hex = &line[start + 2..];
+    let digits = hex
+        .find(|c: char| !c.is_ascii_hexdigit())
+        .unwrap_or(hex.len());
+    if digits == 0 {
+        return None;
+    }
+    let end = start + 2 + digits;
+    let value = u64::from_str_radix(&hex[..digits], 16).ok()?;
+
+    let literal = &line[start..end];
+    let argument = matches!(prev, Some(',') | Some('('));
+    if argument {
+        if let Some(version) = jni_version_name(value) {
+            out.push_str(literal);
+            out.push_str(&format!(" /* {version} */"));
+            return Some(end);
+        }
+    }
+    if let Some(text) = string_at(ctx, data, value) {
+        out.push_str(literal);
+        out.push_str(&format!(" /* \"{}\" */", escape_c_string(&text)));
+        return Some(end);
+    }
+    // `BASE + 0xOFF`: neither half names the string, their sum does.
+    let (offset, sum_end) = literal_plus_offset(line, end)?;
+    let text = string_at(ctx, data, value.checked_add(offset)?)?;
+    out.push_str(&line[start..sum_end]);
+    out.push_str(&format!(" /* \"{}\" */", escape_c_string(&text)));
+    Some(sum_end)
+}
+
+/// The printable string an address names, when that address is in `.rodata` or
+/// `.data` of this image.
+fn string_at(ctx: &ElfContext, data: &[(u64, u64)], value: u64) -> Option<String> {
+    if !data.iter().any(|(lo, hi)| value >= *lo && value < *hi) {
+        return None;
+    }
+    ctx.get_string_at_vaddr(value).filter(|s| s.len() >= 2)
+}
+
+/// `0x834 + 0x18` after `after`: the offset value and the index past it.
+fn literal_plus_offset(line: &str, after: usize) -> Option<(u64, usize)> {
+    let rest = line[after..].trim_start().strip_prefix('+')?.trim_start();
+    let lit = rest.strip_prefix("0x")?;
+    let digits = lit
+        .find(|c: char| !c.is_ascii_hexdigit())
+        .unwrap_or(lit.len());
+    if digits == 0 {
+        return None;
+    }
+    let value = u64::from_str_radix(&lit[..digits], 16).ok()?;
+    let end = line.len() - lit.len() + digits;
+    Some((value, end))
+}
+
+fn jni_version_name(value: u64) -> Option<&'static str> {
+    match value {
+        0x10006 => Some("JNI_VERSION_1_6"),
+        0x10004 => Some("JNI_VERSION_1_4"),
+        0x10002 => Some("JNI_VERSION_1_2"),
+        _ => None,
+    }
+}
+
+fn escape_c_string(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// `.rodata`/`.data` address ranges of the image, where a literal can name a
+/// string.
+fn data_sections(ctx: &ElfContext) -> Vec<(u64, u64)> {
+    use object::{Object, ObjectSection};
+    let Ok(file) = object::File::parse(&*ctx.raw) else {
+        return Vec::new();
+    };
+    file.sections()
+        .filter(|s| {
+            let name = s.name().unwrap_or("");
+            name.starts_with(".rodata") || name == ".data" || name == ".data.rel.ro"
+        })
+        .map(|s| (s.address(), s.address() + s.size()))
+        .collect()
+}
+
+/// `(JavaVM *vm, void *reserved)` from a line holding `<ret> NAME(params)`, with
+/// the parameter names as the backend spelled them.
+fn signature_params(text: &str, name: &str) -> Option<(usize, Vec<String>)> {
+    let needle = format!("{name}(");
+    for (idx, line) in text.lines().enumerate() {
+        let t = line.trim_end();
+        if !t.ends_with(')') || t.contains(';') {
+            continue;
+        }
+        let Some(pos) = t.find(&needle) else {
+            continue;
+        };
+        if pos > 0 {
+            let prev = t.as_bytes()[pos - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' {
+                continue;
+            }
+        }
+        let params = t[pos + needle.len()..t.len() - 1]
+            .split(',')
+            .map(|p| {
+                let p = p.trim();
+                let start = p
+                    .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .map(|i| i + 1)
+                    .unwrap_or(0);
+                p[start..].to_string()
+            })
+            .filter(|p| !p.is_empty())
+            .collect();
+        return Some((idx, params));
+    }
+    None
+}
+
+fn rename_ident(text: &str, from: &str, to: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &text[start..i];
+            out.push_str(if word == from { to } else { word });
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+fn matching_paren(line: &str, open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, b) in line.as_bytes().iter().enumerate().skip(open) {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The trailing `+ 0x…` of a slot expression: `*env + 0x2b8` gives (0x2b8,
+/// index of the `+`, index just past the literal).
+fn trailing_offset(expr: &str) -> Option<(u64, usize, usize)> {
+    let mut depth = 0i32;
+    let mut plus = None;
+    for (i, b) in expr.as_bytes().iter().enumerate() {
+        match b {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'+' if depth == 0 => plus = Some(i),
+            _ => {}
+        }
+    }
+    let plus = plus?;
+    let rest = expr[plus + 1..].trim_start();
+    let lit = rest.strip_prefix("0x")?;
+    let digits = lit
+        .find(|c: char| !c.is_ascii_hexdigit())
+        .unwrap_or(lit.len());
+    if digits == 0 || !lit[digits..].trim().is_empty() {
+        return None;
+    }
+    let value = u64::from_str_radix(&lit[..digits], 16).ok()?;
+    let start = expr.len() - rest.len();
+    Some((value, plus, start + 2 + digits))
+}
+
+/// The identifier a slot expression dereferences: `*apiStack_20[0]` gives
+/// `apiStack_20`, `*(long long *)env` gives `env`.
+fn last_ident(expr: &str) -> Option<&str> {
+    let bytes = expr.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && (bytes[end - 1] as char).is_whitespace() {
+        end -= 1;
+    }
+    if end > 0 && bytes[end - 1] == b']' {
+        let mut depth = 0i32;
+        let mut j = end;
+        while j > 0 {
+            j -= 1;
+            match bytes[j] {
+                b']' => depth += 1,
+                b'[' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        end = j;
+        while end > 0 && (bytes[end - 1] as char).is_whitespace() {
+            end -= 1;
+        }
+    }
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    (start < end).then(|| &expr[start..end])
+}
+
+fn previous_non_space(line: &str, index: usize) -> Option<char> {
+    line[..index].chars().rev().find(|c| !c.is_whitespace())
+}
+
+/// Index just past the closing quote of the string literal opening at `open`.
+fn string_end(line: &str, open: usize) -> usize {
+    let bytes = line.as_bytes();
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1248,6 +1661,171 @@ mod tests {
         assert!(
             thumb_ranges.len() >= 2,
             "the hidden Thumb helper got no TMode range: {thumb_ranges:?}"
+        );
+    }
+
+    fn fixture(name: &str) -> Option<ElfContext> {
+        ElfContext::open(&format!("tests/fixtures/{name}")).ok()
+    }
+
+    // The backend's own shape for a JNI entry point: the second argument is the
+    // `JNIEnv` the entry was handed back, and a string argument is its address.
+    const ONLOAD_64: &str = "int JNI_OnLoad(void *p1,void *p2)\n\n{\n  int iVar1;\n  long long *piStack_28;\n\n  piStack_28 = (long long *)0x0;\n  iVar1 = (**(code **)(*(long long *)p1 + 0x30))(p1,&piStack_28,0x10006);\n  if (iVar1 == 0) {\n    iVar1 = (**(code **)(*piStack_28 + 0x2b8))(piStack_28);\n    iVar1 = (**(code **)(*piStack_28 + 0x6d8))(piStack_28,&iVar1);\n    iVar1 = find_class(piStack_28,0x848);\n  }\n  return iVar1;\n}\n";
+
+    const ONLOAD_32: &str = "int JNI_OnLoad(void *p1,void *p2)\n\n{\n  int iVar1;\n  int *piStack_14;\n\n  piStack_14 = (int *)0x0;\n  iVar1 = (**(code **)(*(int *)p1 + 0x18))(p1,&piStack_14,0x10004);\n  if (iVar1 == 0) {\n    iVar1 = (**(code **)(*piStack_14 + 0x2a4))(piStack_14,0x84c);\n    iVar1 = (**(code **)(*piStack_14 + 0x2a8))(piStack_14,0x84c);\n  }\n  return iVar1;\n}\n";
+
+    #[test]
+    fn jni_slots_are_named_on_a_64_bit_image() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let out = annotate_c_listing(ONLOAD_64, &ctx, true);
+        // The `JavaVM` is the entry point's first argument, so its 0x30 slot is
+        // `GetEnv`; the same 0x30 on the `JNIEnv` is `FindClass`.
+        assert!(
+            out.contains("(*(long long *)vm + 0x30 /* JavaVM->GetEnv */)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("/* JNI: CallNonvirtualFloatMethodA */"),
+            "{out}"
+        );
+        assert!(out.contains("/* JNI: GetJavaVM */"), "{out}");
+        assert!(out.contains("/* JNI_VERSION_1_6 */"), "{out}");
+        assert!(out.contains("0x848 /* \"java/lang/Object\" */"), "{out}");
+        assert!(
+            out.contains("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("p1") && !out.contains("p2"),
+            "a body use kept the backend's parameter name: {out}"
+        );
+    }
+
+    #[test]
+    fn jni_slots_are_named_on_a_32_bit_image() {
+        let Some(ctx) = fixture("jni_sample_arm32.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample_arm32.so not found");
+            return;
+        };
+        let out = annotate_c_listing(ONLOAD_32, &ctx, false);
+        assert!(
+            out.contains("(*(int *)vm + 0x18 /* JavaVM->GetEnv */)"),
+            "{out}"
+        );
+        assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
+        assert!(out.contains("/* JNI: ReleaseStringUTFChars */"), "{out}");
+        assert!(out.contains("/* JNI_VERSION_1_4 */"), "{out}");
+        // The same offset means a different slot at a 4-byte stride: 0x2a4 is
+        // index 169 here, where the 64-bit table puts 0x2a4 at index 84.
+        assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
+        assert!(out.contains("0x84c /* \"java/lang/Object\" */"), "{out}");
+    }
+
+    #[test]
+    fn jni_slots_are_named_on_an_x86_64_image() {
+        let Some(ctx) = fixture("jni_sample_x64.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample_x64.so not found");
+            return;
+        };
+        let text = ONLOAD_64.replace("0x848", "0x2000");
+        let out = annotate_c_listing(&text, &ctx, true);
+        assert!(out.contains("/* JavaVM->GetEnv */"), "{out}");
+        assert!(out.contains("/* JNI: GetJavaVM */"), "{out}");
+        assert!(
+            out.contains("0x2000 /* \"java/lang/Object\" */"),
+            "the x86-64 image keeps its strings at a different address: {out}"
+        );
+    }
+
+    #[test]
+    fn jni_slots_are_named_on_an_i386_image() {
+        let Some(ctx) = fixture("x86_sample32.so") else {
+            eprintln!("SKIP: tests/fixtures/x86_sample32.so not found");
+            return;
+        };
+        assert!(
+            ctx.get_info().map(|i| !i.is_64).unwrap_or(false),
+            "the fixture stopped being 32-bit"
+        );
+        // The 32-bit table layout is the same for ARMv7 and x86.
+        let text = "int JNI_OnLoad(void *p1,void *p2)\n\n{\n  iVar1 = (**(code **)(*(int *)p1 + 0x18))(p1,&piStack_14,0x10006);\n  pcVar = *(code **)(*piStack_14 + 0x2a4);\n}\n";
+        let out = annotate_c_listing(text, &ctx, false);
+        assert!(out.contains("/* JavaVM->GetEnv */"), "{out}");
+        assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
+        assert!(out.contains("/* JNI_VERSION_1_6 */"), "{out}");
+    }
+
+    #[test]
+    fn unload_signature_and_older_versions_are_named() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let text = "void JNI_OnUnload(void *p1,void *p2)\n\n{\n  (**(code **)(*(long long *)p1 + 0x30))(p1,&p2,0x10002);\n  (**(code **)(*(long long *)p1 + 0x30))(p1,&p2,0x10004);\n}\n";
+        let out = annotate_c_listing(text, &ctx, true);
+        assert!(
+            out.contains("void JNI_OnUnload(JavaVM *vm, void *reserved)"),
+            "{out}"
+        );
+        assert!(out.contains("/* JNI_VERSION_1_2 */"), "{out}");
+        assert!(out.contains("/* JNI_VERSION_1_4 */"), "{out}");
+    }
+
+    #[test]
+    fn base_plus_offset_names_the_string() {
+        let Some(ctx) = fixture("jni_sample_arm32.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample_arm32.so not found");
+            return;
+        };
+        // Neither 0x830 (just before .rodata) nor 0x1c is the string; their sum is.
+        let out = annotate_c_listing("  find_class(env,0x830 + 0x1c);\n", &ctx, false);
+        assert!(
+            out.contains("0x830 + 0x1c /* \"java/lang/Object\" */"),
+            "{out}"
+        );
+        // A plain arithmetic offset that lands on no string stays untouched.
+        let out = annotate_c_listing("  x = 0x10000 + 0x4;\n", &ctx, false);
+        assert!(!out.contains("/* \""), "{out}");
+    }
+
+    #[test]
+    fn comments_and_string_literals_are_left_alone() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let text = "  /* (**(code **)(*env + 0x6d8)) 0x848 */\n  f(\"0x848\");\n";
+        let out = annotate_c_listing(text, &ctx, true);
+        assert_eq!(out, text, "an existing comment or literal was rewritten");
+    }
+
+    #[test]
+    fn backend_listing_carries_the_annotations() {
+        if !available() {
+            eprintln!("SKIP: libnative_rt.so not loadable");
+            return;
+        }
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let Some((&addr, _)) = ctx.syms_map.iter().find(|(_, s)| s.sym == "JNI_OnLoad") else {
+            eprintln!("SKIP: fixture has no JNI_OnLoad symbol");
+            return;
+        };
+        let Some(text) = decompile(&ctx, addr, "JNI_OnLoad") else {
+            eprintln!("SKIP: backend refused the fixture");
+            return;
+        };
+        assert!(text.contains("/* JavaVM->GetEnv */"), "{text}");
+        assert!(text.contains("/* JNI: GetVersion */"), "{text}");
+        assert!(text.contains("/* JNI_VERSION_1_6 */"), "{text}");
+        assert!(
+            text.contains("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
+            "{text}"
         );
     }
 }
