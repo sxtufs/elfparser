@@ -1,17 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 
 use crate::decompiler::{decompile_to_c, generate_disassembly_text, generate_flowchart_text};
 use crate::elf_parser::ElfContext;
-use crate::export::{export_library, output_path, ExportFormat};
-
-/// Set by `cancelExport0` and read between functions by the running export.
-/// One export runs at a time (the ViewModel guards it), so a single flag is
-/// enough; it is cleared at the start of every `exportLibrary0` call.
-static EXPORT_CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Class that publishes an MCP export into public `Download/` through
 /// MediaStore. Cached from `JNI_OnLoad`: `FindClass` on the server thread the
@@ -281,109 +273,6 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
     env.new_string(output).unwrap().as_raw() as jstring
 }
 
-fn export_error(env: &mut JNIEnv, message: &str) -> jstring {
-    let mut json = String::from("{\"error\":\"");
-    for ch in message.chars() {
-        match ch {
-            '"' => json.push_str("\\\""),
-            '\\' => json.push_str("\\\\"),
-            '\n' | '\r' | '\t' => json.push(' '),
-            c => json.push(c),
-        }
-    }
-    json.push_str("\"}");
-    match env.new_string(json) {
-        Ok(s) => s.as_raw() as jstring,
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-/// Whole-library export. `dir` is chosen by the app (public
-/// `Download/ELFTrace/` when all-files access is granted, the app's own
-/// storage otherwise); `callback` receives `onExportProgress(done, total, name)`
-/// from the calling thread. Returns the export report as JSON, or
-/// `{"error": "..."}`.
-unsafe fn handle_export(
-    env: &mut JNIEnv,
-    handle: jlong,
-    format: JString,
-    dir: JString,
-    callback: JObject,
-) -> jstring {
-    if handle == 0 {
-        return export_error(env, "invalid ELF handle");
-    }
-    let format_text = env
-        .get_string(&format)
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let Some(format) = ExportFormat::parse(&format_text) else {
-        return export_error(env, &format!("unknown export format: {format_text}"));
-    };
-    let dir_text = env
-        .get_string(&dir)
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let dir_text = dir_text.trim().to_string();
-    if dir_text.is_empty() {
-        return export_error(env, "no export directory given");
-    }
-
-    let ctx = &*(handle as *const ElfContext);
-    let output = output_path(std::path::Path::new(&dir_text), &ctx.path, format);
-    let vm = match env.get_java_vm() {
-        Ok(vm) => vm,
-        Err(e) => return export_error(env, &format!("cannot reach the Java VM: {e}")),
-    };
-    let callback = if callback.is_null() {
-        None
-    } else {
-        match env.new_global_ref(&callback) {
-            Ok(reference) => Some(reference),
-            Err(e) => return export_error(env, &format!("cannot hold the progress callback: {e}")),
-        }
-    };
-
-    EXPORT_CANCEL.store(false, Ordering::SeqCst);
-    let progress_vm = vm;
-    let result = export_library(ctx, &output, format, &EXPORT_CANCEL, |done, total, name| {
-        let Some(callback) = callback.as_ref() else {
-            return;
-        };
-        let Ok(mut attach) = progress_vm.attach_current_thread() else {
-            return;
-        };
-        let env: &mut JNIEnv = &mut attach;
-        let Ok(jname) = env.new_string(name) else {
-            return;
-        };
-        let args: [JValue; 3] = [
-            JValue::Long(done as jlong),
-            JValue::Long(total as jlong),
-            JValue::Object(&jname),
-        ];
-        if env
-            .call_method(
-                callback.as_obj(),
-                "onExportProgress",
-                "(JJLjava/lang/String;)V",
-                &args,
-            )
-            .is_err()
-        {
-            let _ = env.exception_clear();
-        }
-    });
-
-    match result {
-        Ok(report) => match env.new_string(report.to_json()) {
-            Ok(s) => s.as_raw() as jstring,
-            Err(_) => std::ptr::null_mut(),
-        },
-        Err(message) => export_error(env, &message),
-    }
-}
-
 unsafe fn handle_strings(env: &JNIEnv, handle: jlong) -> jstring {
     if handle == 0 {
         return env.new_string("{\"data\":[]}").unwrap().as_raw() as jstring;
@@ -536,30 +425,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dec0(
     guard_jstring(&mut env, "// Error: panic during decompilation\n", |env| {
         handle_dec(env, mode, handle, address)
     })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportLibrary0(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-    format: JString,
-    dir: JString,
-    callback: JObject,
-) -> jstring {
-    guard_jstring(
-        &mut env,
-        "{\"error\":\"panic while exporting the library\"}",
-        |env| handle_export(env, handle, format, dir, callback),
-    )
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_cancelExport0(
-    _env: JNIEnv,
-    _class: JClass,
-) {
-    EXPORT_CANCEL.store(true, Ordering::SeqCst);
 }
 
 #[no_mangle]

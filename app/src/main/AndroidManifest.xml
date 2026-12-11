@@ -1,17 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-
-    <!-- Full-library exports are written straight into Download/ELFTrace/ by the
-         native exporter. The app ships through GitHub Releases, not Google Play,
-         so the all-files access this needs is allowed. Without the grant the
-         exporter falls back to the app's own storage. -->
-    <uses-permission
-        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
 
     <!-- In-app MCP server: opens a socket, keeps it alive with a foreground
          service and posts the "MCP server on" notification. -->

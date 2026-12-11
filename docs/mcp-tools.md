@@ -7,18 +7,15 @@ optional `path` argument: with no `path`, the tool works on the file the app has
 open (reported by `current_file`). The ELF is parsed once per path and cached,
 so repeated calls on the same file are cheap.
 
-Android note: the app asks for `MANAGE_EXTERNAL_STORAGE` (it ships through
-GitHub Releases, not Google Play), so once the user grants all-files access the
-shared `Download/` tree — and the app's `Download/ELFTrace/` export folder — is
-writable with plain file I/O. Until that grant, paths under `/storage` outside
-the app's own tree are refused with instructions rather than a bare EACCES. The
-private inbox is reachable: `list_imports`
+Android note: the app holds no storage grant, so Android refuses it every path
+under `/storage` except its own tree; those paths are refused with instructions
+rather than a bare EACCES. The private inbox is reachable: `list_imports`
 reports that file under the name the user sees (the app stores every pick as
 `input_target.so`, so the path alone says nothing) and lists the folder `dir`
 it is using — `Android/data/io.elftrace.app/files/mcp` — and a `path` inside
 that folder is accepted, `..` included. Opening the binary in the app
 (Files > Open) also works: it becomes the current file, so tools can be
-called with no `path`. `save` always writes to public `Download/`, never to
+called with no `path`. `save` always writes to public `Download/ELFTrace/`, never to
 app-private storage.
 
 `tools/list` marks write tools with `"readOnlyHint": false`; everything else is
@@ -94,12 +91,11 @@ write.
 | --- | --- | --- |
 | `patch` | `path`?, `address` + `kind` (`nop`, `true`, `false`, `void`) or `bytes` (hex) | Writes into the loaded image, records an undo entry |
 | `undo` | `count` (default 1) | Restores the most recent patches, returns the addresses |
-| `save` | `path`?, `output`? | Writes the patched copy to public `Download/` in the app (a bare name, `Download/<name>`, or no name for `<real name>_patched.<ext>`). An absolute path in the app keeps only its file name there, so it cannot land in app-private storage; a desktop build writes it as given. Refuses to overwrite the input |
-| `export_library` | `path`?, `format` (`c` default, `asm`), `output`? | Streams every function to one file a function at a time: `Download/ELFTrace/<name>_decompiled.c` or `<name>.asm` in the app (the app's all-files access writes that folder), a desktop path when `output` is absolute, else `./ELFTrace/`. Returns `{path, format, functions, written, bytes, cancelled, elapsed_ms}` |
+| `save` | `path`?, `output`? | Writes the patched copy to public `Download/ELFTrace/` in the app (a bare name, `Download/<name>`, or no name for `<real name>_patched.<ext>`). An absolute path in the app keeps only its file name there, so it cannot land in app-private storage; a desktop build writes it as given. Refuses to overwrite the input |
 
 | `hbc_patch_function` | `path`?, `id`, `hasm` | Replaces one function body with edited HASM in the session only. The whole body is re-assembled and the bundle re-parsed before the patch is accepted, so bad text changes nothing |
 | `hbc_patch_string` | `path`?, `id`, `text` | Rewrites one string-table entry in the session only; the rewritten buffer is re-parsed before it is accepted |
-| `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same Download/ rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
+| `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same Download/ELFTrace/ rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
 
 `patch` and `undo` change memory only. The client sees the result through later
 `disassemble`/`read_bytes` calls; `save` is the only step that touches the disk.

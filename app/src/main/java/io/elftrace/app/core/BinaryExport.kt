@@ -10,24 +10,31 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Writes a binary into the real public Download/ folder — no app-scoped copy and
- * no runtime permission. On API 29+ a MediaStore insert into the Downloads
- * collection needs zero permissions; on API < 29 (minSdk 24) the legacy public
- * directory plus WRITE_EXTERNAL_STORAGE is used.
+ * Writes a binary into the real public Download/ELFTrace/ folder — no app-scoped
+ * copy and no runtime permission. On API 29+ a MediaStore insert into the
+ * Downloads collection needs zero permissions; on API < 29 (minSdk 24) the
+ * legacy public directory plus WRITE_EXTERNAL_STORAGE is used.
  *
- * Shared by the app's own "save patched binary" and the MCP `save` tool, so both
- * land in the same place.
+ * Shared by the app's own patched-binary / Hermes-bundle exports and the MCP
+ * `save` tool, so all of them land in the same place.
  */
 object BinaryExport {
+    /** Folder under Download/ that every export lands in. */
+    private const val SUBFOLDER = "ELFTrace"
+
     /**
-     * Returns the path shown to the user (`Download/<name>`). Throws when the
-     * file could not be written.
+     * Returns the path shown to the user (`Download/ELFTrace/<name>`). Throws
+     * when the file could not be written.
      */
     fun toDownloads(context: Context, displayName: String, bytes: ByteArray): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return mediaStore(context, displayName, bytes)
         }
-        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            SUBFOLDER
+        )
+        dir.mkdirs()
         val file = File(dir, displayName)
         FileOutputStream(file).use { it.write(bytes) }
         return file.absolutePath
@@ -56,7 +63,7 @@ object BinaryExport {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
@@ -75,7 +82,7 @@ object BinaryExport {
         resolver.update(uri, clear, null, null)
         // The store renames a name it already holds ("name (1).so"), so the
         // path the user is shown has to be the name the row actually got.
-        return "Download/${storedName(resolver, uri) ?: displayName}"
+        return "Download/$SUBFOLDER/${storedName(resolver, uri) ?: displayName}"
     }
 
     /** The display name the store gave [uri], or null when it cannot be read. */

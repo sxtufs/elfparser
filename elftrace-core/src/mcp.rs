@@ -16,7 +16,6 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -336,7 +335,6 @@ const TOOL_NAMES: &[&str] = &[
     "patch",
     "undo",
     "save",
-    "export_library",
     "emulate_function",
     "path_to_offset",
     "build_signatures",
@@ -364,11 +362,10 @@ const TOOL_NAMES: &[&str] = &[
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-const WRITE_TOOLS: [&str; 7] = [
+const WRITE_TOOLS: [&str; 6] = [
     "patch",
     "undo",
     "save",
-    "export_library",
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
@@ -585,19 +582,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "save",
-            "description": "Write the current, patched image to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ folder (the same place the app's own export goes): a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name, so output never disappears into app-private storage. A desktop build writes an absolute path as given. Omit output for '<name>_patched.so'.",
+            "description": "Write the current, patched image to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ELFTrace/ folder (the same place the app's own export goes): a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name, so output never disappears into app-private storage. A desktop build writes an absolute path as given. Omit output for '<name>_patched.so'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "output": string_prop("Optional file name saved to Download/ (e.g. 'libfoo_patched.so'); a full path is reduced to its file name in the app")
-            }), &["path"])
-        },
-        {
-            "name": "export_library",
-            "description": "Render every function of the open image to one file: the whole-library C decompilation or disassembly, streamed to disk a function at a time. In the app the file lands in the phone's public Download/ELFTrace/ folder (grant the app 'All files access' for it) and the result reports the path, function count and bytes written. A desktop build writes `output` as given, or ./ELFTrace/<name>_decompiled.c / <name>.asm when omitted. Long exports are slow: each function is decompiled in turn.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file"),
-                "format": string_prop("'c' for the C decompilation (default) or 'asm' for the disassembly"),
-                "output": string_prop("Optional destination: a full path on a desktop build, or a file name placed in Download/ELFTrace/ in the app")
+                "output": string_prop("Optional file name saved to Download/ELFTrace/ (e.g. 'libfoo_patched.so'); a full path is reduced to its file name in the app")
             }), &["path"])
         },
         {
@@ -864,10 +852,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_save",
-            "description": "Write the current, patched bundle to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ folder: a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name. A desktop build writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "description": "Write the current, patched bundle to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ELFTrace/ folder: a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name. A desktop build writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
-                "output": string_prop("Optional file name saved to Download/ (e.g. 'index.android_patched.bundle'); a full path is reduced to its file name in the app")
+                "output": string_prop("Optional file name saved to Download/ELFTrace/ (e.g. 'index.android_patched.bundle'); a full path is reduced to its file name in the app")
             }), &[])
         }
     ]);
@@ -1145,7 +1133,6 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
-        "export_library" => tool_export_library(host, args),
         "emulate_function" => tool_emulate_function(host, args),
         "path_to_offset" => tool_path_to_offset(host, args),
         "build_signatures" => tool_build_signatures(host, args),
@@ -1698,60 +1685,8 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
     save_output(&path, &ctx.raw, &output)
 }
 
-/// Where whole-library exports go: the shared Download folder in the app,
-/// `./ELFTrace` on desktop, and the import dir when one is configured.
-fn export_dir() -> PathBuf {
-    if cfg!(target_os = "android") {
-        return PathBuf::from("/storage/emulated/0/Download/ELFTrace");
-    }
-    match import_dir() {
-        Some(dir) => PathBuf::from(dir).join("ELFTrace"),
-        None => std::env::current_dir()
-            .unwrap_or_else(|_| std::env::temp_dir())
-            .join("ELFTrace"),
-    }
-}
-
-fn tool_export_library(host: &mut Host, args: &Value) -> Result<String, String> {
-    use crate::export::{export_library, output_path, ExportFormat};
-
-    let path = file_arg(args)?;
-    let format_text = optional_string(args, "format").unwrap_or_else(|| "c".to_string());
-    let format = ExportFormat::parse(&format_text)
-        .ok_or_else(|| format!("unknown format '{format_text}'; use 'c' or 'asm'"))?;
-    let output = optional_string(args, "output").unwrap_or_default();
-    let output = output.trim();
-
-    let ctx = host.context(&path)?;
-    let dir = export_dir();
-    let target = if output.is_empty() {
-        output_path(&dir, &ctx.path, format)
-    } else if is_absolute_output(output) && !cfg!(target_os = "android") {
-        PathBuf::from(output)
-    } else {
-        let name = std::path::Path::new(output)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("export.{}", format.extension()));
-        dir.join(name)
-    };
-
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let report = export_library(ctx, &target, format, &cancel, |_, _, _| {}).map_err(|e| {
-        if cfg!(target_os = "android") {
-            format!(
-                "{e}. The app writes Download/ELFTrace/ directly: grant it 'All files access' \
-                 (Settings > Apps > Special app access > All files access) and retry."
-            )
-        } else {
-            e
-        }
-    })?;
-    Ok(report.to_json())
-}
-
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared
-/// by `save` and `hbc_save` so both follow the same Download/ rule on Android and
+/// by `save` and `hbc_save` so both follow the same Download/ELFTrace/ rule on Android and
 /// the same absolute-path rule on desktop, and neither can overwrite the input.
 fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String> {
     let output = output.trim();
@@ -1763,7 +1698,7 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
         // On Android an absolute write cannot work: shared storage is denied
         // and a path in the app's own data dir is unreadable from the client
         // without root. So a full path keeps only its file name and lands in
-        // public Download/, the one place both sides can reach. A desktop build
+        // public Download/ELFTrace/, the one place both sides can reach. A desktop build
         // (and the tests) still writes the path as given.
         if cfg!(target_os = "android") {
             let name = absolute_output_name(output)?;
@@ -1777,7 +1712,7 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
                 "output": saved,
                 "name": name,
                 "bytes": bytes.len(),
-                "where": "Download/",
+                "where": "Download/ELFTrace/",
                 "requested": output,
             })
             .to_string());
@@ -1810,7 +1745,7 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
         "output": saved,
         "name": name,
         "bytes": bytes.len(),
-        "where": "Download/"
+        "where": "Download/ELFTrace/"
     })
     .to_string())
 }
@@ -3474,7 +3409,7 @@ type Publisher = Box<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync
 static PUBLISHER: Mutex<Option<Publisher>> = Mutex::new(None);
 
 /// Install (or clear, with `None`) the export sink. The Android app registers
-/// one in `JNI_OnLoad`; it writes through MediaStore into public `Download/`,
+/// one in `JNI_OnLoad`; it writes through MediaStore into public `Download/ELFTrace/`,
 /// which the engine itself cannot reach because shared storage is not readable
 /// from the app's sandbox.
 pub fn set_publisher(publisher: Option<Publisher>) {
@@ -3535,7 +3470,7 @@ fn export_name(output: &str) -> Result<String, String> {
     if !valid {
         return Err(format!(
             "'{output}' is not a file name. Pass a name such as 'libfoo_patched.so' \
-             (it is saved to Download/), or an absolute directory path."
+             (it is saved to Download/ELFTrace/), or an absolute directory path."
         ));
     }
     Ok(name)
@@ -3544,7 +3479,7 @@ fn export_name(output: &str) -> Result<String, String> {
 /// `<stem>_patched.<ext>` for the file being saved, used when the client does
 /// not pick a name.
 /// Reduce an absolute output path to the bare, checked file name used in public
-/// Download/ on Android. Windows separators are accepted so a model that builds
+/// Download/ELFTrace/ on Android. Windows separators are accepted so a model that builds
 /// a path on one platform still lands somewhere reachable on the other.
 fn absolute_output_name(output: &str) -> Result<String, String> {
     let base = output
