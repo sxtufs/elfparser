@@ -1155,6 +1155,11 @@ fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
         break;
     }
 
+    if vm_param.is_some() {
+        body = name_vm_global(&body);
+    }
+    body = fold_unaffiliated_returns(&body);
+
     let data = data_sections(ctx);
     let mut out = String::with_capacity(body.len() + 256);
     out.push_str(prelude);
@@ -1225,6 +1230,14 @@ fn annotate_line(
             })
         {
             if let Some(end) = annotate_constant(out, line, i, ctx, data) {
+                i = end;
+                continue;
+            }
+        }
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
+        {
+            if let Some(end) = annotate_decimal(out, line, i) {
                 i = end;
                 continue;
             }
@@ -1315,6 +1328,13 @@ fn annotate_constant(
         out.push_str(&format!(" /* \"{}\" */", escape_c_string(&text)));
         return Some(end);
     }
+    if let Some((callee, arg)) = call_site(line, start) {
+        if let Some(note) = named_call_argument(&callee, arg, value) {
+            out.push_str(literal);
+            out.push_str(&format!(" /* {note} */"));
+            return Some(end);
+        }
+    }
     // `BASE + 0xOFF`: neither half names the string, their sum does.
     let (offset, sum_end) = literal_plus_offset(line, end)?;
     let text = string_at(ctx, data, value.checked_add(offset)?)?;
@@ -1353,6 +1373,358 @@ fn jni_version_name(value: u64) -> Option<&'static str> {
         0x10004 => Some("JNI_VERSION_1_4"),
         0x10002 => Some("JNI_VERSION_1_2"),
         _ => None,
+    }
+}
+
+/// Bytes of one listing line that sit inside a string literal or a comment, so
+/// a scan skips punctuation there.
+fn opaque_mask(line: &str) -> Vec<bool> {
+    let bytes = line.as_bytes();
+    let mut mask = vec![false; bytes.len()];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let end = line[i + 2..]
+                .find("*/")
+                .map(|e| i + 2 + e + 2)
+                .unwrap_or(bytes.len());
+            mask[i..end].fill(true);
+            i = end;
+        } else if bytes[i] == b'"' {
+            let end = string_end(line, i);
+            mask[i..end].fill(true);
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    mask
+}
+
+/// The call a literal sits in: the callee's name and the index of the argument
+/// it belongs to. A cast is stepped over, so the `0x1` of
+/// `signal(8,(void *)0x1)` is argument 1 of `signal`.
+fn call_site(line: &str, at: usize) -> Option<(String, usize)> {
+    let mask = opaque_mask(line);
+    let bytes = line.as_bytes();
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for i in 0..at {
+        if mask[i] {
+            continue;
+        }
+        match bytes[i] {
+            b'(' => stack.push((i, 0)),
+            b',' => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
+                }
+            }
+            b')' => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    loop {
+        let (open, commas) = *stack.last()?;
+        if is_cast_paren(line, open, at) {
+            stack.pop();
+            continue;
+        }
+        return Some((ident_before(line, open, &mask)?, commas));
+    }
+}
+
+fn is_cast_paren(line: &str, open: usize, at: usize) -> bool {
+    const TYPES: [&str; 14] = [
+        "void", "int", "long", "short", "char", "unsigned", "signed", "float", "double", "int32_t",
+        "uint32_t", "int64_t", "uint64_t", "size_t",
+    ];
+    let inner = line[open + 1..at].trim();
+    TYPES.contains(&inner)
+        || (inner.contains('*')
+            && inner.len() <= 32
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ' || c == '*'))
+}
+
+/// The name written directly before an open paren.
+fn ident_before(line: &str, open: usize, mask: &[bool]) -> Option<String> {
+    let bytes = line.as_bytes();
+    let mut end = open;
+    while end > 0 && ((bytes[end - 1] as char).is_whitespace() || mask[end - 1]) {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    (start < end).then(|| line[start..end].to_string())
+}
+
+/// The C name of a constant the call's ABI gives a meaning, by callee and
+/// argument index.
+fn named_call_argument(callee: &str, arg: usize, value: u64) -> Option<String> {
+    let name = match (callee, arg) {
+        ("signal", 0) | ("sigaction", 0) => signal_name(value),
+        ("signal", 1) | ("sigaction", 1) => match value {
+            0 => Some("SIG_DFL"),
+            1 => Some("SIG_IGN"),
+            _ => None,
+        },
+        ("prctl", 0) => prctl_option(value),
+        ("__android_log_print", 0) | ("__android_log_vprint", 0) => log_priority(value),
+        _ => None,
+    };
+    name.map(str::to_string)
+}
+
+fn signal_name(value: u64) -> Option<&'static str> {
+    Some(match value {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => "SIGUSR1",
+        11 => "SIGSEGV",
+        12 => "SIGUSR2",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        16 => "SIGSTKFLT",
+        17 => "SIGCHLD",
+        18 => "SIGCONT",
+        19 => "SIGSTOP",
+        20 => "SIGTSTP",
+        21 => "SIGTTIN",
+        22 => "SIGTTOU",
+        23 => "SIGURG",
+        24 => "SIGXCPU",
+        25 => "SIGXFSZ",
+        26 => "SIGVTALRM",
+        27 => "SIGPROF",
+        28 => "SIGWINCH",
+        29 => "SIGIO",
+        30 => "SIGPWR",
+        31 => "SIGSYS",
+        _ => return None,
+    })
+}
+
+fn prctl_option(value: u64) -> Option<&'static str> {
+    Some(match value {
+        1 => "PR_SET_PDEATHSIG",
+        2 => "PR_GET_PDEATHSIG",
+        3 => "PR_GET_DUMPABLE",
+        4 => "PR_SET_DUMPABLE",
+        5 => "PR_GET_KEEPCAPS",
+        6 => "PR_SET_KEEPCAPS",
+        7 => "PR_GET_FPEMU",
+        8 => "PR_SET_FPEMU",
+        9 => "PR_GET_FPEXC",
+        10 => "PR_SET_FPEXC",
+        15 => "PR_SET_NAME",
+        16 => "PR_GET_NAME",
+        21 => "PR_GET_SECCOMP",
+        22 => "PR_SET_SECCOMP",
+        23 => "PR_CAPBSET_READ",
+        24 => "PR_CAPBSET_DROP",
+        36 => "PR_SET_CHILD_SUBREAPER",
+        37 => "PR_GET_CHILD_SUBREAPER",
+        38 => "PR_SET_NO_NEW_PRIVS",
+        39 => "PR_GET_NO_NEW_PRIVS",
+        _ => return None,
+    })
+}
+
+fn log_priority(value: u64) -> Option<&'static str> {
+    Some(match value {
+        0 => "ANDROID_LOG_UNKNOWN",
+        1 => "ANDROID_LOG_DEFAULT",
+        2 => "ANDROID_LOG_VERBOSE",
+        3 => "ANDROID_LOG_DEBUG",
+        4 => "ANDROID_LOG_INFO",
+        5 => "ANDROID_LOG_WARN",
+        6 => "ANDROID_LOG_ERROR",
+        7 => "ANDROID_LOG_FATAL",
+        8 => "ANDROID_LOG_SILENT",
+        _ => return None,
+    })
+}
+
+/// A decimal literal in a named argument position (`prctl(4,…)`) gets a
+/// comment; every other number keeps the form the backend printed.
+fn annotate_decimal(out: &mut String, line: &str, start: usize) -> Option<usize> {
+    if let Some(c) = previous_non_space(line, start) {
+        if !matches!(c, ',' | '(' | ')') {
+            return None;
+        }
+    }
+    let bytes = line.as_bytes();
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    if end == start {
+        return None;
+    }
+    if end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
+    {
+        return None;
+    }
+    let value: u64 = line[start..end].parse().ok()?;
+    let (callee, arg) = call_site(line, start)?;
+    let note = named_call_argument(&callee, arg, value)?;
+    out.push_str(&line[start..end]);
+    out.push_str(&format!(" /* {note} */"));
+    Some(end)
+}
+
+/// `pvRam00000000009e1fe0 = vm;` — the backend's unnamed global holding the
+/// `JavaVM*` the entry point was handed. The name is what every later use
+/// reads, so `g_vm` replaces it wherever it appears.
+fn name_vm_global(body: &str) -> String {
+    if body.contains("g_vm") {
+        return body.to_string();
+    }
+    let stored = body.lines().find_map(|line| {
+        let (lhs, rhs) = line.split_once('=')?;
+        if !line.trim_end().ends_with(';') || rhs.trim().trim_end_matches(';').trim() != "vm" {
+            return None;
+        }
+        let lhs = lhs.trim();
+        is_ram_symbol(lhs).then(|| lhs.to_string())
+    });
+    let Some(name) = stored else {
+        return body.to_string();
+    };
+    let renamed = rename_ident(body, &name, "g_vm");
+    let mut out = String::with_capacity(renamed.len() + 48);
+    for line in renamed.lines() {
+        out.push_str(line);
+        if line.trim_start().starts_with("g_vm = vm;") {
+            out.push_str(" /* the JavaVM this entry point was handed */");
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `pvRam` followed by at least eight hex digits: the backend's name for a
+/// global it has no symbol for.
+fn is_ram_symbol(name: &str) -> bool {
+    let Some(pos) = name.find("Ram") else {
+        return false;
+    };
+    let (head, tail) = (&name[..pos], &name[pos + 3..]);
+    !head.is_empty()
+        && head.chars().all(|c| c.is_ascii_lowercase())
+        && tail.len() >= 8
+        && tail.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// `unaff_w19 = -1;` … `return unaff_w19;`: a register the backend never
+/// declared. Each return folds to the constant written before it, and the
+/// register's stores and declaration go when nothing else reads it.
+fn fold_unaffiliated_returns(body: &str) -> String {
+    let mut lines: Vec<String> = body.lines().map(str::to_string).collect();
+    let mut folded: Vec<String> = Vec::new();
+    for idx in 0..lines.len() {
+        let Some(ident) = return_unaff(&lines[idx]) else {
+            continue;
+        };
+        let mut literal = None;
+        for prev in lines[..idx].iter().rev() {
+            if let Some((name, lit)) = unaff_store(prev) {
+                if name != ident {
+                    break;
+                }
+                literal = Some(lit);
+                break;
+            }
+            if prev.contains(&ident) {
+                break;
+            }
+        }
+        let Some(lit) = literal else {
+            continue;
+        };
+        lines[idx] = lines[idx].replace(&format!("return {ident};"), &format!("return {lit};"));
+        if !folded.contains(&ident) {
+            folded.push(ident);
+        }
+    }
+    let mut drop: Vec<usize> = Vec::new();
+    for ident in &folded {
+        let read = lines.iter().any(|line| {
+            line.contains(ident.as_str())
+                && !is_unaff_store(line, ident)
+                && !is_declaration(line, ident)
+        });
+        if read {
+            continue;
+        }
+        drop.extend(
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| is_unaff_store(line, ident) || is_declaration(line, ident))
+                .map(|(i, _)| i),
+        );
+    }
+    let mut out = String::with_capacity(body.len());
+    for (idx, line) in lines.iter().enumerate() {
+        if drop.contains(&idx) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn return_unaff(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let ident = trimmed.strip_prefix("return ")?.strip_suffix(';')?.trim();
+    ident.starts_with("unaff_").then(|| ident.to_string())
+}
+
+/// `unaff_w19 = -1;` gives the register's name and the literal stored.
+fn unaff_store(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    let (lhs, rhs) = trimmed.split_once('=')?;
+    let ident = lhs.trim();
+    if !ident.starts_with("unaff_") || ident.contains(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let lit = rhs.trim().strip_suffix(';')?.trim();
+    is_int_literal(lit).then(|| (ident.to_string(), lit.to_string()))
+}
+
+fn is_unaff_store(line: &str, ident: &str) -> bool {
+    unaff_store(line).is_some_and(|(name, _)| name == ident)
+}
+
+fn is_declaration(line: &str, ident: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.starts_with("return")
+        && trimmed.ends_with(&format!("{ident};"))
+        && !trimmed.contains('=')
+        && trimmed.contains(' ')
+}
+
+fn is_int_literal(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    match digits.strip_prefix("0x") {
+        Some(hex) => !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()),
+        None => !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()),
     }
 }
 
@@ -1800,6 +2172,73 @@ mod tests {
         let text = "  /* (**(code **)(*env + 0x6d8)) 0x848 */\n  f(\"0x848\");\n";
         let out = annotate_c_listing(text, &ctx, true);
         assert_eq!(out, text, "an existing comment or literal was rewritten");
+    }
+
+    // The real `JNI_OnLoad` of an obfuscated library, trimmed: decimal
+    // constants at named call positions, the global holding the `JavaVM`, and
+    // a return through a register the backend never declared.
+    const CORE_ONLOAD: &str = "jint JNI_OnLoad(JavaVM *vm, void *reserved)\n\n{\n  long long *piVar1;\n  int unaff_w19;\n  int iVar2;\n\n  piVar1 = (long long *)tpidr_el0;\n  signal(8,(void *)0x1);\n  prctl(4,1,0,0,0);\n  pvRam00000000009e1fe0 = vm;\n  unaff_w19 = 0x10006;\n  iVar2 = (**(code **)(*(long long *)vm + 0x30))(vm,&piVar1,0x10006);\n  if (iVar2 == 0) {\n    unaff_w19 = -1;\n    while( true ) {\n      __android_log_print(6,0x5f34a,0x5f34a);\n      return unaff_w19;\n    }\n  }\n  return 0;\n}\n";
+
+    #[test]
+    fn signal_prctl_and_log_priority_are_named() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let out = annotate_c_listing(CORE_ONLOAD, &ctx, true);
+        assert!(out.contains("signal(8 /* SIGFPE */,"), "{out}");
+        assert!(
+            out.contains("(void *)0x1 /* SIG_IGN */)"),
+            "the handler is argument 1, past the cast: {out}"
+        );
+        assert!(
+            out.contains("__android_log_print(6 /* ANDROID_LOG_ERROR */,"),
+            "{out}"
+        );
+        // Only the option is named; the four values after it are not.
+        assert_eq!(out.matches("/* PR_SET_DUMPABLE */").count(), 1, "{out}");
+        assert!(
+            out.contains("prctl(4 /* PR_SET_DUMPABLE */,1,0,0,0)"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_java_vm_global_is_named() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let out = annotate_c_listing(CORE_ONLOAD, &ctx, true);
+        assert!(out.contains("g_vm = vm;"), "{out}");
+        assert!(
+            out.contains("g_vm = vm; /* the JavaVM this entry point was handed */"),
+            "{out}"
+        );
+        assert!(!out.contains("pvRam"), "the RAM name survived: {out}");
+        // A name that is not the backend's RAM form is left as it is.
+        let text = "jint JNI_OnLoad(JavaVM *vm, void *reserved)\n\n{\n  g_state = vm;\n}\n";
+        let out = annotate_c_listing(text, &ctx, true);
+        assert!(
+            out.contains("g_state = vm;") && !out.contains("g_vm"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn unaffiliated_return_folds_to_its_constant() {
+        let Some(ctx) = fixture("jni_sample.so") else {
+            eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
+            return;
+        };
+        let out = annotate_c_listing(CORE_ONLOAD, &ctx, true);
+        assert!(out.contains("return -1;"), "{out}");
+        assert!(!out.contains("unaff_w19"), "the register survived: {out}");
+        // The register is kept when something still reads it.
+        let text = "int f(void)\n\n{\n  int unaff_w19;\n\n  unaff_w19 = 7;\n  iVar2 = unaff_w19 + 1;\n  return unaff_w19;\n}\n";
+        let out = annotate_c_listing(text, &ctx, true);
+        assert!(out.contains("return unaff_w19;"), "{out}");
+        assert!(out.contains("unaff_w19 = 7;"), "{out}");
     }
 
     #[test]
