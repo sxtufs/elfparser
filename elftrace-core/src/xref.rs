@@ -458,7 +458,11 @@ fn collect_data_refs(
     for (base, data) in exec_regions {
         let hits = match e_machine {
             183 => scan_data_refs_aarch64(*base, data, target),
-            40 => scan_data_refs_arm32(*base, data, target, &read_word),
+            40 => {
+                let mut hits = scan_data_refs_arm32(*base, data, target, &read_word);
+                hits.extend(scan_pool_words_arm32(*base, data, target));
+                hits
+            }
             62 => scan_data_refs_x86_64(*base, data, target),
             _ => Vec::new(),
         };
@@ -617,7 +621,10 @@ type HalfWrite = (Option<(u16, u64)>, u32);
 type MovHalves = HashMap<u32, (HalfWrite, HalfWrite)>;
 
 /// ARM32 data addressing: PC-relative literal loads (`ldr rn, [pc, #off]`,
-/// A32 and Thumb) and `movw`/`movt` pairs that assemble the address.
+/// A32 and Thumb) and `movw`/`movt` pairs that assemble the address. Thumb and
+/// A32 are decoded in separate passes: on a shared 2-byte walk an A32 `push`
+/// high halfword (`0xE92D`, a Thumb-2 opcode shape) steps over the next aligned
+/// ARM instruction and the rest of the function is never decoded.
 fn scan_data_refs_arm32(
     base: u64,
     data: &[u8],
@@ -627,6 +634,19 @@ fn scan_data_refs_arm32(
     if target > u32::MAX as u64 {
         return Vec::new();
     }
+    let mut out = scan_thumb_refs(base, data, target, read_word);
+    out.extend(scan_a32_refs(base, data, target, read_word));
+    out
+}
+
+/// Thumb/Thumb-2 pass: 16-bit `ldr Rt, [pc, #imm8*4]` and `adr`, 32-bit
+/// `ldr.w Rt, [pc, #±imm12]`, `adr.w`, and `movw`/`movt` halves.
+fn scan_thumb_refs(
+    base: u64,
+    data: &[u8],
+    target: u64,
+    read_word: &dyn Fn(u64) -> Option<u32>,
+) -> Vec<(u64, &'static str, String)> {
     const HALF_TTL: u32 = 16;
     let mut out = Vec::new();
     let mut halves: MovHalves = HashMap::new();
@@ -638,13 +658,17 @@ fn scan_data_refs_arm32(
         seq += 1;
         let addr = base + i as u64;
         let hw = u16::from_le_bytes([data[i], data[i + 1]]);
+        halves.retain(|_, (lo, hi)| {
+            seq.saturating_sub(lo.1) <= HALF_TTL && seq.saturating_sub(hi.1) <= HALF_TTL
+        });
+        pc_rel.retain(|_, (_, at)| seq.saturating_sub(*at) <= HALF_TTL);
 
-        // Thumb-2 32-bit encodings
-        if i + 4 <= data.len() && (hw >> 11) == 0b11110 {
+        // Thumb-2 32-bit encodings: the 11101 / 11110 / 11111 halfword spaces
+        if i + 4 <= data.len() && (hw >> 11) >= 0b11101 {
             let hw2 = u16::from_le_bytes([data[i + 2], data[i + 3]]);
-            let class = hw & 0xFB80;
-            if class == 0xF200 || class == 0xF280 {
-                let movt = class == 0xF280;
+            let class = hw & 0xFBF0;
+            if class == 0xF240 || class == 0xF2C0 {
+                let movt = class == 0xF2C0;
                 let imm16 = (((hw & 0xF) as u32) << 12
                     | (((hw >> 10) & 1) as u32) << 11
                     | (((hw2 >> 12) & 0x7) as u32) << 8
@@ -660,22 +684,43 @@ fn scan_data_refs_arm32(
                 i += 4;
                 continue;
             }
-            // LDR.W Rt, [pc, #imm12]
-            if hw == 0xF8DF && (hw2 & 0x0F00) == 0x0F00 {
+            // LDR.W Rt, [pc, #±imm12]: the offset's top nibble is part of imm12,
+            // so only the opcode halfword may be tested here.
+            if hw == 0xF8DF || hw == 0xF85F {
+                let back = hw == 0xF85F;
                 let imm12 = (hw2 & 0xFFF) as u64;
-                let pool = ((addr + 4) & !3).wrapping_add(imm12);
+                let pc = (addr + 4) & !3;
+                let pool = if back {
+                    pc.wrapping_sub(imm12)
+                } else {
+                    pc.wrapping_add(imm12)
+                };
                 let rt = ((hw2 >> 12) & 0xF) as u32;
                 if let Some(v) = read_word(pool) {
                     if v as u64 == target {
                         out.push((
                             addr,
                             "Data",
-                            format!("ldr.w   [pc, #0x{:x}] -> #0x{:x}", imm12, target),
+                            format!(
+                                "ldr.w   [pc, #{}{:x}] -> #0x{:x}",
+                                if back { "-" } else { "" },
+                                imm12,
+                                target
+                            ),
                         ));
                     }
                     pc_rel.insert(rt, (v as i32 as i64, seq));
                 }
                 halves.remove(&rt);
+            }
+            // ADR.W: add.w Rd, pc, #imm12
+            if hw == 0xF20F || hw == 0xF60F {
+                let imm12 = (((hw >> 10) & 1) << 11 | ((hw2 >> 12) & 0x7) << 8 | hw2 & 0xFF) as u64;
+                let rd = ((hw2 >> 8) & 0xF) as u32;
+                let value = ((addr + 4) & !3).wrapping_add(imm12);
+                if value == target {
+                    out.push((addr, "Data", format!("adr.w   r{}, #0x{:x}", rd, target)));
+                }
             }
             i += 4;
             continue;
@@ -683,7 +728,7 @@ fn scan_data_refs_arm32(
 
         // Thumb 16-bit literal load: ldr Rt, [pc, #imm8*4]
         if (hw & 0xF800) == 0x4800 {
-            let rt = (hw & 0x7) as u32;
+            let rt = ((hw >> 8) & 0x7) as u32;
             let imm = ((hw & 0xFF) as u64) * 4;
             let pool = ((addr + 4) & !3).wrapping_add(imm);
             if let Some(v) = read_word(pool) {
@@ -703,7 +748,7 @@ fn scan_data_refs_arm32(
 
         // Thumb ADR: add Rd, pc, #imm8*4
         if (hw & 0xF800) == 0xA000 {
-            let rd = (hw & 0x7) as u32;
+            let rd = ((hw >> 8) & 0x7) as u32;
             let imm = ((hw & 0xFF) as u64) * 4;
             let value = ((addr + 4) & !3).wrapping_add(imm);
             if value == target {
@@ -713,92 +758,134 @@ fn scan_data_refs_arm32(
             continue;
         }
 
-        if i + 4 <= data.len() && (addr & 3) == 0 {
-            let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-            // A32 MOVW / MOVT
-            let class = word & 0x0FF0_0000;
-            if class == 0x0300_0000 || class == 0x0340_0000 {
-                let imm16 = ((((word >> 16) & 0xF) << 12) | (word & 0xFFF)) as u16;
-                let rd = (word >> 12) & 0xF;
-                let half = MovHalf {
-                    reg: rd,
-                    imm16,
-                    movt: class == 0x0340_0000,
-                    addr,
-                };
-                record_mov_half(&mut out, &mut halves, half, target, seq);
-                i += 4;
-                continue;
+        i += 2;
+    }
+    out
+}
+
+/// A32 (ARM mode) pass: `movw`/`movt` halves, `adr`, `add Rd, pc, Rm` after a
+/// literal-pool delta, and `ldr Rt, [pc, #±imm12]`.
+fn scan_a32_refs(
+    base: u64,
+    data: &[u8],
+    target: u64,
+    read_word: &dyn Fn(u64) -> Option<u32>,
+) -> Vec<(u64, &'static str, String)> {
+    const HALF_TTL: u32 = 16;
+    let mut out = Vec::new();
+    let mut halves: MovHalves = HashMap::new();
+    // register -> (signed literal-pool delta, instruction)
+    let mut pc_rel: HashMap<u32, (i64, u32)> = HashMap::new();
+    let mut seq: u32 = 0;
+    let mut i = ((4 - (base & 3)) & 3) as usize;
+    while i + 4 <= data.len() {
+        seq += 1;
+        let addr = base + i as u64;
+        let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        // A32 MOVW / MOVT
+        let class = word & 0x0FF0_0000;
+        if class == 0x0300_0000 || class == 0x0340_0000 {
+            let imm16 = ((((word >> 16) & 0xF) << 12) | (word & 0xFFF)) as u16;
+            let rd = (word >> 12) & 0xF;
+            let half = MovHalf {
+                reg: rd,
+                imm16,
+                movt: class == 0x0340_0000,
+                addr,
+            };
+            record_mov_half(&mut out, &mut halves, half, target, seq);
+            i += 4;
+            continue;
+        }
+        // A32 ADR: add/sub Rd, pc, #imm12
+        let dp_class = (word >> 16) & 0xFFF;
+        if dp_class == 0x28F || dp_class == 0x24F {
+            let imm = (word & 0xFFF) as u64;
+            let rd = (word >> 12) & 0xF;
+            let pc = addr.wrapping_add(8);
+            let value = if dp_class == 0x28F {
+                pc.wrapping_add(imm)
+            } else {
+                pc.wrapping_sub(imm)
+            };
+            if value == target {
+                out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
             }
-            // A32 ADR: add/sub Rd, pc, #imm12
-            let dp_class = (word >> 16) & 0xFFF;
-            if dp_class == 0x28F || dp_class == 0x24F {
-                let imm = (word & 0xFFF) as u64;
-                let rd = (word >> 12) & 0xF;
-                let pc = addr.wrapping_add(8);
-                let value = if dp_class == 0x28F {
-                    pc.wrapping_add(imm)
-                } else {
-                    pc.wrapping_sub(imm)
-                };
-                if value == target {
-                    out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
+            i += 4;
+            continue;
+        }
+        // A32 add Rd, pc, Rm: Rm came from a literal pool holding a
+        // PC-relative delta (PIC string addressing).
+        if (word & 0x0FFF_0000) == 0x008F_0000 && (word & 0xFF0) == 0 {
+            let rd = (word >> 12) & 0xF;
+            let rm = word & 0xF;
+            if let Some((delta, _)) = pc_rel.get(&rm) {
+                let value = (addr as i64 + 8).wrapping_add(*delta);
+                if value as u64 == target {
+                    out.push((
+                        addr,
+                        "Data",
+                        format!("ldr+add r{}, pc, r{} -> #0x{:x}", rd, rm, target),
+                    ));
                 }
-                i += 4;
-                continue;
             }
-            // A32 add Rd, pc, Rm: Rm came from a literal pool holding a
-            // PC-relative delta (PIC string addressing).
-            if (word & 0x0FFF_0000) == 0x008F_0000 && (word & 0xFF0) == 0 {
-                let rd = (word >> 12) & 0xF;
-                let rm = word & 0xF;
-                if let Some((delta, _)) = pc_rel.get(&rm) {
-                    let value = (addr as i64 + 8).wrapping_add(*delta);
-                    if value as u64 == target {
-                        out.push((
-                            addr,
-                            "Data",
-                            format!("ldr+add r{}, pc, r{} -> #0x{:x}", rd, rm, target),
-                        ));
-                    }
+            i += 4;
+            continue;
+        }
+        // A32 LDR Rt, [pc, #±imm12]
+        if (word & 0x0C00_0000) == 0x0400_0000
+            && (word & 0x0200_0000) == 0
+            && (word & 0x0100_0000) != 0
+            && (word & 0x0040_0000) == 0
+            && (word & 0x0020_0000) == 0
+            && (word & 0x0010_0000) != 0
+            && ((word >> 16) & 0xF) == 15
+        {
+            let imm12 = (word & 0xFFF) as u64;
+            let pool = if (word & 0x0080_0000) != 0 {
+                addr.wrapping_add(8).wrapping_add(imm12)
+            } else {
+                addr.wrapping_add(8).wrapping_sub(imm12)
+            };
+            let rt = (word >> 12) & 0xF;
+            if let Some(v) = read_word(pool) {
+                if v as u64 == target {
+                    out.push((
+                        addr,
+                        "Data",
+                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm12, target),
+                    ));
                 }
-                i += 4;
-                continue;
+                pc_rel.insert(rt, (v as i32 as i64, seq));
             }
-            // A32 LDR Rt, [pc, #±imm12]
-            if (word & 0x0C00_0000) == 0x0400_0000
-                && (word & 0x0200_0000) == 0
-                && (word & 0x0100_0000) != 0
-                && (word & 0x0040_0000) == 0
-                && (word & 0x0020_0000) == 0
-                && (word & 0x0010_0000) != 0
-                && ((word >> 16) & 0xF) == 15
-            {
-                let imm12 = (word & 0xFFF) as u64;
-                let pool = if (word & 0x0080_0000) != 0 {
-                    addr.wrapping_add(8).wrapping_add(imm12)
-                } else {
-                    addr.wrapping_add(8).wrapping_sub(imm12)
-                };
-                let rt = (word >> 12) & 0xF;
-                if let Some(v) = read_word(pool) {
-                    if v as u64 == target {
-                        out.push((
-                            addr,
-                            "Data",
-                            format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm12, target),
-                        ));
-                    }
-                    pc_rel.insert(rt, (v as i32 as i64, seq));
-                }
-                halves.remove(&rt);
-            }
+            halves.remove(&rt);
         }
         halves.retain(|_, (lo, hi)| {
             seq.saturating_sub(lo.1) <= HALF_TTL && seq.saturating_sub(hi.1) <= HALF_TTL
         });
         pc_rel.retain(|_, (_, at)| seq.saturating_sub(*at) <= HALF_TTL);
-        i += 2;
+        i += 4;
+    }
+    out
+}
+
+/// 4-byte aligned words inside executable segments that hold `target` verbatim.
+/// ARM32 compilers park 32-bit address literals in `.text` right after a basic
+/// block, so the pool word is a reference site on its own even when no single
+/// instruction decode reaches it.
+fn scan_pool_words_arm32(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+    let mut out = Vec::new();
+    if target > u32::MAX as u64 {
+        return out;
+    }
+    let want = target as u32;
+    let mut i = ((4 - (base & 3)) & 3) as usize;
+    while i + 4 <= data.len() {
+        let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        if word == want {
+            out.push((base + i as u64, "Pointer", format!(".word   #0x{word:08x}")));
+        }
+        i += 4;
     }
     out
 }
@@ -1447,5 +1534,256 @@ mod tests {
 
         // An address that belongs to no section still answers empty.
         assert!(find_callers_to(&ctx, 0xdead_0000).is_empty());
+    }
+
+    const ARM32_TEXT_ADDR: u64 = 0x1000;
+    const ARM32_RODATA_ADDR: u64 = 0x2000;
+    const ARM32_TEXT_OFF: usize = 0x40;
+    const ARM32_RODATA_OFF: usize = 0x80;
+    const ARM32_SYMTAB_OFF: usize = 0xe0;
+    const ARM32_STRTAB_OFF: usize = 0x140;
+    const ARM32_SHSTRTAB_OFF: usize = 0x1a0;
+    const ARM32_SHOFF: usize = 0x1e0;
+    /// Offset of `"VIP_REQUIRED"` inside `.rodata`.
+    const ARM32_STRING_OFF: u64 = 0x54;
+
+    fn put16(buf: &mut [u8], off: usize, v: u16) {
+        buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
+    }
+
+    fn put32(buf: &mut [u8], off: usize, v: u32) {
+        buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// Thumb-2 `movw`/`movt rd, #imm16` (T3/T1) as two halfwords.
+    fn thumb_mov_imm(movt: bool, rd: u16, imm16: u16) -> [u16; 2] {
+        let base = if movt { 0xf2c0 } else { 0xf240 };
+        [
+            base | ((imm16 >> 11) & 1) << 10 | (imm16 >> 12),
+            ((imm16 >> 8) & 0x7) << 12 | (rd & 0xf) << 8 | (imm16 & 0xff),
+        ]
+    }
+
+    /// A32 `movw`/`movt rd, #imm16` (A1/A2) as one instruction word.
+    fn a32_mov_imm(movt: bool, rd: u32, imm16: u16) -> u32 {
+        let base = if movt { 0xe340_0000 } else { 0xe300_0000 };
+        base | (((imm16 as u32) >> 12) << 16) | (rd & 0xf) << 12 | (imm16 as u32 & 0xfff)
+    }
+
+    /// Minimal ELF32 ARM image with one `.text` holding the ARMv7/Thumb-2 ways
+    /// a compiler materialises a `.rodata` string address, plus a `.rodata`
+    /// holding `"VIP_REQUIRED"`:
+    ///
+    /// * `0x1000 thumb_movw_movt`  — Thumb-2 `movw r0, #lo` + `movt r0, #hi`
+    /// * `0x100c thumb_literal_pool` — 16-bit `ldr r0, [pc, #4]`
+    /// * `0x1018 a32_movw_movt`    — A32 `movw r0, #lo` + `movt r0, #hi`
+    /// * `0x1024 a32_literal_pool` — A32 `ldr r0, [pc, #4]`
+    /// * `0x1034 pool_only`        — a `.word` in `.text` no instruction loads
+    fn arm32_fixture() -> Vec<u8> {
+        let mut buf = vec![0u8; ARM32_SHOFF + 6 * 40];
+
+        // ELF32 header
+        buf[0..4].copy_from_slice(b"\x7fELF");
+        buf[4] = 1; // ELFCLASS32
+        buf[5] = 1; // ELFDATA2LSB
+        buf[6] = 1; // EV_CURRENT
+        put16(&mut buf, 16, 3); // ET_DYN
+        put16(&mut buf, 18, 40); // EM_ARM
+        put32(&mut buf, 20, 1);
+        put32(&mut buf, 24, ARM32_TEXT_ADDR as u32); // e_entry
+        put32(&mut buf, 28, 0); // e_phoff
+        put32(&mut buf, 32, ARM32_SHOFF as u32); // e_shoff
+        put32(&mut buf, 36, 0x0500_0000); // e_flags, EABI v5
+        put16(&mut buf, 40, 52); // e_ehsize
+        put16(&mut buf, 42, 0); // e_phentsize
+        put16(&mut buf, 44, 0); // e_phnum
+        put16(&mut buf, 46, 40); // e_shentsize
+        put16(&mut buf, 48, 6); // e_shnum
+        put16(&mut buf, 50, 5); // e_shstrndx
+
+        let target = (ARM32_RODATA_ADDR + ARM32_STRING_OFF) as u32;
+        let text = ARM32_TEXT_OFF;
+        // 0x1000: movw r0, #0x2054 ; movt r0, #0 ; bx lr
+        for (i, hw) in thumb_mov_imm(false, 0, target as u16)
+            .iter()
+            .chain(thumb_mov_imm(true, 0, (target >> 16) as u16).iter())
+            .enumerate()
+        {
+            put16(&mut buf, text + 2 * i, *hw);
+        }
+        put16(&mut buf, text + 8, 0x4770);
+        put16(&mut buf, text + 10, 0xbf00);
+        // 0x100c: ldr r0, [pc, #4] ; bx lr ; nop ; .word 0x2054
+        put16(&mut buf, text + 0x0c, 0x4801);
+        put16(&mut buf, text + 0x0e, 0x4770);
+        put16(&mut buf, text + 0x10, 0xbf00);
+        put16(&mut buf, text + 0x12, 0xbf00);
+        put32(&mut buf, text + 0x14, target);
+        // 0x1018: movw r0, #0x2054 ; movt r0, #0 ; bx lr
+        put32(&mut buf, text + 0x18, a32_mov_imm(false, 0, target as u16));
+        put32(
+            &mut buf,
+            text + 0x1c,
+            a32_mov_imm(true, 0, (target >> 16) as u16),
+        );
+        put32(&mut buf, text + 0x20, 0xe12f_ff1e);
+        // 0x1024: ldr r0, [pc, #4] ; bx lr ; nop ; .word 0x2054
+        put32(&mut buf, text + 0x24, 0xe59f_0004);
+        put32(&mut buf, text + 0x28, 0xe12f_ff1e);
+        put32(&mut buf, text + 0x2c, 0xe1a0_0000);
+        put32(&mut buf, text + 0x30, target);
+        // 0x1034: bx lr ; .word 0x2054
+        put32(&mut buf, text + 0x34, 0xe12f_ff1e);
+        put32(&mut buf, text + 0x38, target);
+
+        // .rodata with the string at ARM32_STRING_OFF
+        let ro = ARM32_RODATA_OFF + ARM32_STRING_OFF as usize;
+        buf[ro..ro + 12].copy_from_slice(b"VIP_REQUIRED");
+        buf[ro + 12] = 0;
+
+        // .symtab: null entry + the five functions
+        let names = [
+            ("thumb_movw_movt", 0x1000u32, 0x0c),
+            ("thumb_literal_pool", 0x100c, 0x0c),
+            ("a32_movw_movt", 0x1018, 0x0c),
+            ("a32_literal_pool", 0x1024, 0x10),
+            ("pool_only", 0x1034, 0x08),
+        ];
+        let mut strtab = vec![0u8];
+        for (i, (name, addr, size)) in names.iter().enumerate() {
+            let at = strtab.len() as u32;
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            let sym = ARM32_SYMTAB_OFF + 16 * (i + 1);
+            put32(&mut buf, sym, at);
+            put32(&mut buf, sym + 4, *addr);
+            put32(&mut buf, sym + 8, *size);
+            buf[sym + 12] = 0x12; // STB_GLOBAL | STT_FUNC
+            put16(&mut buf, sym + 14, 1); // st_shndx = .text
+        }
+        buf[ARM32_STRTAB_OFF..ARM32_STRTAB_OFF + strtab.len()].copy_from_slice(&strtab);
+        let shstr = b"\0.text\0.rodata\0.symtab\0.strtab\0.shstrtab\0";
+        buf[ARM32_SHSTRTAB_OFF..ARM32_SHSTRTAB_OFF + shstr.len()].copy_from_slice(shstr);
+
+        let sh = |i: usize| ARM32_SHOFF + i * 40;
+        // [1] .text
+        put32(&mut buf, sh(1), 1); // sh_name
+        put32(&mut buf, sh(1) + 4, 1); // SHT_PROGBITS
+        put32(&mut buf, sh(1) + 8, 0x6); // SHF_ALLOC | SHF_EXECINSTR
+        put32(&mut buf, sh(1) + 12, ARM32_TEXT_ADDR as u32);
+        put32(&mut buf, sh(1) + 16, ARM32_TEXT_OFF as u32);
+        put32(&mut buf, sh(1) + 20, 0x3c);
+        put32(&mut buf, sh(1) + 32, 4);
+        // [2] .rodata
+        put32(&mut buf, sh(2), 7);
+        put32(&mut buf, sh(2) + 4, 1);
+        put32(&mut buf, sh(2) + 8, 0x2); // SHF_ALLOC
+        put32(&mut buf, sh(2) + 12, ARM32_RODATA_ADDR as u32);
+        put32(&mut buf, sh(2) + 16, ARM32_RODATA_OFF as u32);
+        put32(&mut buf, sh(2) + 20, 0x60);
+        put32(&mut buf, sh(2) + 32, 4);
+        // [3] .symtab
+        put32(&mut buf, sh(3), 15);
+        put32(&mut buf, sh(3) + 4, 2); // SHT_SYMTAB
+        put32(&mut buf, sh(3) + 16, ARM32_SYMTAB_OFF as u32);
+        put32(&mut buf, sh(3) + 20, 16 * (names.len() as u32 + 1));
+        put32(&mut buf, sh(3) + 24, 4); // sh_link -> .strtab
+        put32(&mut buf, sh(3) + 28, 1); // sh_info -> first global
+        put32(&mut buf, sh(3) + 32, 4);
+        put32(&mut buf, sh(3) + 36, 16);
+        // [4] .strtab
+        put32(&mut buf, sh(4), 23);
+        put32(&mut buf, sh(4) + 4, 3);
+        put32(&mut buf, sh(4) + 16, ARM32_STRTAB_OFF as u32);
+        put32(&mut buf, sh(4) + 20, strtab.len() as u32);
+        put32(&mut buf, sh(4) + 32, 1);
+        // [5] .shstrtab
+        put32(&mut buf, sh(5), 31);
+        put32(&mut buf, sh(5) + 4, 3);
+        put32(&mut buf, sh(5) + 16, ARM32_SHSTRTAB_OFF as u32);
+        put32(&mut buf, sh(5) + 20, shstr.len() as u32);
+        put32(&mut buf, sh(5) + 32, 1);
+
+        buf
+    }
+
+    #[test]
+    fn arm32_string_references_resolve_to_their_function() {
+        let ctx = ElfContext::from_bytes(arm32_fixture()).unwrap();
+        let target = ARM32_RODATA_ADDR + ARM32_STRING_OFF;
+        let refs = find_callers_to(&ctx, target);
+        let got: Vec<(u64, &str, Option<&str>)> = refs
+            .iter()
+            .map(|r| (r.from_address, r.kind.as_str(), r.caller_func.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0x1004, "Data", Some("thumb_movw_movt")),
+                (0x100c, "Data", Some("thumb_literal_pool")),
+                (0x1014, "Pointer", Some("thumb_literal_pool")),
+                (0x101c, "Data", Some("a32_movw_movt")),
+                (0x1024, "Data", Some("a32_literal_pool")),
+                (0x1030, "Pointer", Some("a32_literal_pool")),
+                (0x1038, "Pointer", Some("pool_only")),
+            ],
+            "refs for 0x{target:x}: {refs:#?}"
+        );
+    }
+
+    #[test]
+    fn arm32_scanner_covers_wide_pc_relative_forms() {
+        let mut data = vec![0u8; 0x40];
+        for off in [0x00usize, 0x04, 0x08, 0x10, 0x14] {
+            put16(&mut data, off, 0x4770);
+            put16(&mut data, off + 2, 0xbf00);
+        }
+        // .word 0x2054 at 0x100c, loaded by ldr.w r0, [pc, #-0x10] at 0x1018
+        put32(&mut data, 0x0c, 0x2054);
+        put16(&mut data, 0x18, 0xf85f);
+        put16(&mut data, 0x1a, 0x0010);
+        // add.w r1, pc, #8 at 0x101c -> 0x1028
+        put16(&mut data, 0x1c, 0xf20f);
+        put16(&mut data, 0x1e, 0x0108);
+        // movw r2, #0xc54 ; movt r2, #1 -> 0x10c54 (the Thumb i bit)
+        let lo = thumb_mov_imm(false, 2, 0x0c54);
+        let hi = thumb_mov_imm(true, 2, 1);
+        put16(&mut data, 0x20, lo[0]);
+        put16(&mut data, 0x22, lo[1]);
+        put16(&mut data, 0x24, hi[0]);
+        put16(&mut data, 0x26, hi[1]);
+        // movw r3, #0xc54 ; movt r3, #1 -> 0x10c54 (A32 imm4 half)
+        put32(&mut data, 0x28, a32_mov_imm(false, 3, 0x0c54));
+        put32(&mut data, 0x2c, a32_mov_imm(true, 3, 1));
+        // ldr.w r0, [pc, #4] at 0x1030 -> 0x1038, a small imm12 (the top nibble
+        // of the offset is imm12, not a register field)
+        put16(&mut data, 0x30, 0xf8df);
+        put16(&mut data, 0x32, 0x0004);
+        put32(&mut data, 0x38, 0x2054);
+
+        let read_word = |addr: u64| -> Option<u32> {
+            let off = addr.checked_sub(0x1000)? as usize;
+            (off + 4 <= data.len()).then(|| {
+                u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]])
+            })
+        };
+        let hits = scan_data_refs_arm32(0x1000, &data, 0x2054, &read_word);
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            vec![(0x1018, "Data"), (0x1030, "Data")],
+            "{hits:?}"
+        );
+        let hits = scan_data_refs_arm32(0x1000, &data, 0x1028, &read_word);
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            vec![(0x101c, "Data")],
+            "{hits:?}"
+        );
+        let hits = scan_data_refs_arm32(0x1000, &data, 0x10c54, &read_word);
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            vec![(0x1024, "Data"), (0x102c, "Data")],
+            "{hits:?}"
+        );
     }
 }
