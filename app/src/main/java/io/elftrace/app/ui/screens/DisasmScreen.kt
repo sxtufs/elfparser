@@ -18,7 +18,9 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.elftrace.app.core.ExportStorage
 import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
@@ -167,6 +170,38 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var showPropagateDialog by remember { mutableStateOf(false) }
     var propagateInsnAddr by remember { mutableStateOf(0L) }
     var propagateSeedLabel by remember { mutableStateOf("") }
+
+    // Full-library export: the format waiting on the all-files grant, and the
+    // live progress of the run in flight (null when idle).
+    var pendingExportFormat by remember { mutableStateOf<String?>(null) }
+    var showExportPermissionDialog by remember { mutableStateOf(false) }
+    val exportProgress by viewModel.exportProgress.collectAsState()
+
+    fun runLibraryExport(format: String) {
+        selectedInsn = null
+        viewModel.exportLibrary(format) { outcome ->
+            when (outcome) {
+                is ELFTraceViewModel.LibraryExportOutcome.Done -> toast(
+                    if (outcome.functions == 0) "Exported to ${outcome.path}"
+                    else "Exported ${outcome.functions} functions to ${outcome.path}",
+                    Toast.LENGTH_LONG
+                )
+                ELFTraceViewModel.LibraryExportOutcome.Cancelled -> toast("Export cancelled")
+                is ELFTraceViewModel.LibraryExportOutcome.Failed ->
+                    toast("Export failed: ${outcome.message}", Toast.LENGTH_LONG)
+            }
+        }
+    }
+
+    fun startLibraryExport(format: String) {
+        selectedInsn = null
+        if (ExportStorage.isUsingFallback(context)) {
+            pendingExportFormat = format
+            showExportPermissionDialog = true
+        } else {
+            runLibraryExport(format)
+        }
+    }
 
     // Emulation state (Unicorn): args form, in-flight flag and the last report.
     var showEmulateDialog by remember { mutableStateOf(false) }
@@ -472,7 +507,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 ).show()
                             }
                         },
-                        SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
+                        SheetAction("Patched .so", Icons.Default.SaveAlt, colors.primary) {
                             viewModel.savePatchedBinary(context) { outcome ->
                                 when (outcome) {
                                     is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
@@ -482,6 +517,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                                 selectedInsn = null
                             }
+                        },
+                        SheetAction("Full C", Icons.Default.Code, colors.primary) {
+                            startLibraryExport("c")
+                        },
+                        SheetAction("Full Disasm", Icons.Default.Terminal, colors.primary) {
+                            startLibraryExport("asm")
                         }
                     )
 
@@ -1014,6 +1055,115 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     }
                                     showAssembleDialog = false
                                 }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showExportPermissionDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showExportPermissionDialog = false
+                    pendingExportFormat = null
+                }
+            ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = colors.surface, tonalElevation = 2.dp) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(
+                            text = "Export to Download/ELFTrace/",
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "All files access lets ELFTrace write the shared folder. " +
+                                "Without it the export still works, but lands in the app's own storage.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DialogFooter {
+                            DialogSecondaryButton(
+                                label = "Use app storage",
+                                onClick = {
+                                    showExportPermissionDialog = false
+                                    pendingExportFormat?.let { runLibraryExport(it) }
+                                    pendingExportFormat = null
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            DialogPrimaryButton(
+                                label = "Grant access",
+                                onClick = {
+                                    showExportPermissionDialog = false
+                                    pendingExportFormat = null
+                                    try {
+                                        context.startActivity(ExportStorage.accessSettingsIntent())
+                                    } catch (_: Exception) {
+                                        toast("Cannot open Settings on this device", Toast.LENGTH_LONG)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val progress = exportProgress
+        if (progress != null) {
+            AlertDialog(
+                onDismissRequest = {},
+                properties = DialogProperties(
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false
+                )
+            ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = colors.surface, tonalElevation = 2.dp) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(
+                            text = if (progress.format == "asm") "Exporting full disassembly"
+                            else "Exporting full C",
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.border)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(progress.fraction)
+                                    .fillMaxHeight()
+                                    .background(colors.primary)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (progress.total > 0) "${progress.done} / ${progress.total} functions"
+                            else "Collecting functions...",
+                            color = colors.textPrimary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = progress.current,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        DialogFooter {
+                            DialogSecondaryButton(
+                                label = "Cancel",
+                                onClick = { viewModel.cancelExport() }
                             )
                         }
                     }
