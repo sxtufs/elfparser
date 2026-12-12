@@ -354,21 +354,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
-            // The in-house listing needs milliseconds, the Ghidra backend may
-            // spend minutes parsing its sleigh spec on first use. Show the
-            // former at once so the panel is never blank, then replace it.
-            var fastShown = false
-            try {
-                val fast = b.decompileInHouse(addr)
-                if (_currentAddress.value == addr && fast.isNotEmpty()) {
-                    _decompileText.value = fast
-                    fastShown = true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // No fallback text: the backend call below still decides.
-            }
             val text: String? = try {
                 b.decompile(addr)
             } catch (e: CancellationException) {
@@ -383,13 +368,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            _decompileText.value = text
-                ?: if (fastShown) {
-                    _decompileText.value
-                } else {
-                    "// Decompilation failed for this function."
-                }
+            _decompileText.value = text?.takeIf { it.isNotBlank() }
+                ?: inHouseText(b, addr)
+                ?: "// Decompilation failed for this function."
         }
+    }
+
+    /// The in-house listing, used when the Ghidra backend has nothing to show.
+    /// Only a fallback: painting it while the backend runs makes the panel show
+    /// one decompiler's output and then swap it for the other's.
+    private fun inHouseText(b: JNIBridge, addr: Long): String? = try {
+        b.decompileInHouse(addr).takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /// Build the flowchart for the function on screen when it is missing or stale.
