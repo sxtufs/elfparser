@@ -7,7 +7,7 @@
 
 use elftrace::decompiler::analysis::DecompilerPipeline;
 use elftrace::decompiler::arch::ArchKind;
-use elftrace::decompiler::decompile_to_c_structured;
+use elftrace::decompiler::decompile_to_c_structured_in_house;
 use elftrace::decompiler::generate_flowchart_text;
 use elftrace::decompiler::ir::IrStmt;
 use elftrace::decompiler::structuring::cfgraph::CfGraph;
@@ -265,7 +265,9 @@ fn switch_is_emitted_for_decompile_and_flowchart() {
     let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
     let (addr, _) = symbol(&ctx, "jump_absolute");
 
-    let code = decompile_to_c_structured(&ctx, addr);
+    // The in-house listing is the one that prints `case N: goto loc_`; the
+    // Ghidra backend, when it loads, inlines the case bodies instead.
+    let code = decompile_to_c_structured_in_house(&ctx, addr);
     assert!(
         code.contains("switch ("),
         "no switch in decompiled C:\n{code}"
