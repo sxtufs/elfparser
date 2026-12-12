@@ -493,7 +493,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
 
-                hermesBusy -> Row(
+                hermesBusy || decompilePending -> Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -505,31 +505,6 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Decompiling the function",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-
-                // The in-house listing is already on screen: say so instead of
-                // covering the code with a spinner while Ghidra catches up.
-                !hermesBusy && decompilePending -> Row(
-                    modifier = Modifier
-                        .align(if (decompileCode.isEmpty()) Alignment.Center else Alignment.TopEnd)
-                        .padding(end = 12.dp, top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.primary
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (decompileCode.isEmpty()) {
-                            "Decompiling the function"
-                        } else {
-                            "Refining with Ghidra"
-                        },
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
