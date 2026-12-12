@@ -9,6 +9,7 @@
     ghidra_decompile_addr;
     ghidra_set_signature;
     ghidra_set_jni_slots;
+    ghidra_set_jumptable;
     ghidra_set_context;
     ghidra_last_error;
     ghidra_close;
