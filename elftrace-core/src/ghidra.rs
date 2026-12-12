@@ -32,6 +32,7 @@ type DecompileFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
 type SignatureFn = unsafe extern "C" fn(*const c_char, c_int, *const c_int, c_int) -> c_int;
 type ContextFn = unsafe extern "C" fn(*const c_char, i64, u64, u64) -> c_int;
 type JniSlotsFn = unsafe extern "C" fn(*const *const c_char, c_int) -> c_int;
+type JumpTableFn = unsafe extern "C" fn(u64, u64, *const u64, c_int) -> c_int;
 
 struct Backend {
     open: OpenFn,
@@ -45,6 +46,10 @@ struct Backend {
     /// `JNIEnv`/`JavaVM` datatypes from them. Absent in an older shared object,
     /// which then prints a typed `JNIEnv *` with unnamed slot accesses.
     jni_slots: Option<JniSlotsFn>,
+    /// Hands the switch table our own CFG pass recovered to the adapter as a
+    /// jump-table override. Absent in an older shared object, which is then
+    /// left to Ghidra's own recovery.
+    jumptable: Option<JumpTableFn>,
 }
 
 /// Signatures the file itself cannot carry, keyed by exact symbol name. Kinds
@@ -207,6 +212,7 @@ fn backend() -> Option<&'static Backend> {
             let sig_sym = libc::dlsym(handle, c"ghidra_set_signature".as_ptr());
             let ctx_sym = libc::dlsym(handle, c"ghidra_set_context".as_ptr());
             let slots_sym = libc::dlsym(handle, c"ghidra_set_jni_slots".as_ptr());
+            let jt_sym = libc::dlsym(handle, c"ghidra_set_jumptable".as_ptr());
             if open_sym.is_null() || decomp_sym.is_null() {
                 return None;
             }
@@ -233,6 +239,13 @@ fn backend() -> Option<&'static Backend> {
                 } else {
                     Some(std::mem::transmute::<*mut std::ffi::c_void, JniSlotsFn>(
                         slots_sym,
+                    ))
+                },
+                jumptable: if jt_sym.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*mut std::ffi::c_void, JumpTableFn>(
+                        jt_sym,
                     ))
                 },
             })
@@ -290,6 +303,74 @@ fn is_thumb_veneer(ctx: &ElfContext, address: u64) -> bool {
 /// thread safety inside libdecomp.
 static DECOMP_LOCK: Mutex<()> = Mutex::new(());
 
+/// Calls the backend's decompile entry and takes the C string it returns.
+fn backend_decompile(be: &Backend, address: u64, name: &CStr) -> Option<String> {
+    unsafe {
+        let ptr = (be.decompile)(address, name.as_ptr());
+        if ptr.is_null() {
+            return None;
+        }
+        let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        libc::free(ptr as *mut libc::c_void);
+        Some(s)
+    }
+}
+
+/// Hands Ghidra the switch tables this crate's own CFG pass recovered for the
+/// function at `address`, so the backend emits a `switch` instead of an
+/// indirect call. Returns whether any table was found.
+///
+/// Ghidra derives a table's bounds from the guard on the switch variable; when
+/// that fails it reports `Could not recover jumptable ... Too many branches`,
+/// prints the dispatch as a call through the table, and then reads the table
+/// bytes as code while tracing flow.
+fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
+    let Some(set) = be.jumptable else {
+        return false;
+    };
+    // Clear whatever the previous function left behind: the adapter keeps one
+    // engine per process.
+    unsafe { set(0, 0, std::ptr::null(), 0) };
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let range = crate::decompiler::find_function_range(ctx, address);
+    let pipeline = crate::decompiler::analysis::DecompilerPipeline::new(
+        crate::decompiler::arch::ArchKind::from_e_machine(e_machine),
+    );
+    let Ok(func) = pipeline.analyze_function(
+        ctx,
+        range.name.clone(),
+        range.start,
+        range.size,
+        range.thumb,
+    ) else {
+        return false;
+    };
+    let tables = crate::decompiler::structuring::regions::recover_jump_tables(ctx, &func);
+    let mut installed = false;
+    for b in &func.blocks {
+        let Some(jt) = tables.get(&b.start_address) else {
+            continue;
+        };
+        if jt.cases.is_empty() {
+            continue;
+        }
+        // Only the case targets: an out-of-range default is not a table entry,
+        // and listing it would shift every case by one.
+        let targets: Vec<u64> = jt.cases.iter().map(|(_, t)| *t).collect();
+        let start = jt.cases[0].0 as u64;
+        unsafe {
+            set(
+                b.end_address,
+                start,
+                targets.as_ptr(),
+                targets.len() as c_int,
+            )
+        };
+        installed = true;
+    }
+    installed
+}
+
 /// Decompile one function through the backend. `None` means "not available or
 /// the backend refused" and the caller should fall back to the in-house engine.
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
@@ -322,15 +403,22 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
             sig(c_name.as_ptr(), ret, kinds.as_ptr(), kinds.len() as c_int);
         }
     }
-    let text = unsafe {
-        let ptr = (be.decompile)(address, c_name.as_ptr());
-        if ptr.is_null() {
-            return None;
+    // A switch table our CFG pass recovered goes in before flow: Ghidra cannot
+    // bound these images' tables from the guard alone, and would otherwise
+    // print the dispatch as an indirect call and read the table as code.
+    push_jump_tables(ctx, address, be);
+    let mut text = backend_decompile(be, address, &c_name)?;
+    // A refusal to recover a switch table makes the listing read as an indirect
+    // call and sends flow through the table bytes. This crate's CFG pass
+    // recovers those tables, so pass what it found to the decompiler and take
+    // its second answer.
+    if text.contains("Could not recover jumptable") && push_jump_tables(ctx, address, be) {
+        if let Some(again) = backend_decompile(be, address, &c_name) {
+            if !again.trim_start().starts_with("/* error") {
+                text = again;
+            }
         }
-        let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-        libc::free(ptr as *mut libc::c_void);
-        s
-    };
+    }
     if text.trim_start().starts_with("/* error") || text.trim_start().starts_with("/* load failed")
     {
         return None;

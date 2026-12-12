@@ -23,6 +23,12 @@ class Engine {
   // elftrace-core/src/jni_resolver.rs so both sides name a slot identically.
   std::vector<std::string> jniSlots;
   bool jniSeeded;
+  // Switch tables elftrace's own CFG pass recovered, keyed by the address of
+  // the BRANCHIND they feed: (branch address, first case value, targets in
+  // table order). Ghidra cannot always derive these from a flat XML image
+  // ("Could not recover jumptable ... Too many branches"), so they are handed
+  // in as a jump-table override instead of being guessed.
+  std::vector<std::pair<uintb, std::pair<uintb, std::vector<uintb> > > > jumpTables;
   Datatype *jniEnvType, *javaVmType, *jobjectType, *jclassType, *jstringType,
       *jmethodIdType, *jfieldIdType;
 
@@ -324,6 +330,45 @@ public:
 
   void note(const std::string &text) { log << text << "\n"; }
 
+  /// Replace the recovered switch tables for the next decompile. `count == 0`
+  /// with `jmpaddr == 0` clears them, so one function's tables never leak into
+  /// the next request.
+  void setJumpTable(uintb jmpaddr, uintb startval, const uintb *targets, int4 count) {
+    if (jmpaddr == 0 && count <= 0) {
+      jumpTables.clear();
+      return;
+    }
+    for (size_t i = 0; i < jumpTables.size(); ++i) {
+      if (jumpTables[i].first == jmpaddr) {
+        jumpTables.erase(jumpTables.begin() + i);
+        break;
+      }
+    }
+    if (count <= 0) return;
+    std::vector<uintb> table(targets, targets + count);
+    jumpTables.push_back(std::make_pair(jmpaddr, std::make_pair(startval, table)));
+  }
+
+  /// Install the recovered tables as overrides. Flow has not run yet, which is
+  /// what `installJumpTable` requires; a table whose branch address this
+  /// function does not contain is simply never looked up.
+  void installJumpTables(Funcdata *fd) {
+    if (jumpTables.empty()) return;
+    AddrSpace *spc = conf->getDefaultCodeSpace();
+    for (size_t i = 0; i < jumpTables.size(); ++i) {
+      Address opaddr(spc, jumpTables[i].first);
+      std::vector<Address> addrtable;
+      const std::vector<uintb> &targets = jumpTables[i].second.second;
+      for (size_t k = 0; k < targets.size(); ++k) addrtable.push_back(Address(spc, targets[k]));
+      try {
+        JumpTable *jt = fd->installJumpTable(opaddr);
+        jt->setOverride(addrtable, Address(), (uintb)0, jumpTables[i].second.first);
+      } catch (LowlevelError &e) {
+        note("jumptable: " + e.explain);
+      }
+    }
+  }
+
   bool decompile(uintb addr, const std::string &name, std::string &out) {
     if (!conf) return false;
     try {
@@ -332,6 +377,7 @@ public:
       Scope *scope = conf->symboltab->findCreateScopeFromSymbolName(name, basename, (Scope *)0);
       Funcdata *fd = scope->addFunction(a, name)->getFunction();
       if (fd->hasNoCode()) { out = "/* no code */"; return false; }
+      installJumpTables(fd);
       bool open = isOpenEnded(name);
       // The open form names only `env`/`thiz`; its arity comes from the first
       // pass, so it is applied between the two passes instead of before them.
@@ -415,6 +461,19 @@ GHIDRA_EXPORT int ghidra_set_jni_slots(const char *const *names, int count) {
     return 0;
   } catch (...) {
     if (engine) engine->note("jni slots: unknown exception");
+    return -1;
+  }
+}
+
+GHIDRA_EXPORT int ghidra_set_jumptable(unsigned long long jmpaddr, unsigned long long startval,
+                                       const unsigned long long *targets, int count) {
+  try {
+    if (!engine) return -1;
+    engine->setJumpTable((ghidra::uintb)jmpaddr, (ghidra::uintb)startval,
+                         (const ghidra::uintb *)targets, count);
+    return 0;
+  } catch (...) {
+    if (engine) engine->note("jumptable: unknown exception");
     return -1;
   }
 }
