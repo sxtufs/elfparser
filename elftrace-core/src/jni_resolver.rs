@@ -1,3 +1,6 @@
+/// Number of slots in the `JNIEnv` dispatch table, `reserved0`..`GetModule`.
+pub const JNI_ENV_SLOTS: u64 = 234;
+
 /// Resolves JNIEnv vtable indices to their standard method names.
 ///
 /// Only the JNIEnv vtable is modelled here. The JavaVM vtable (Return value of

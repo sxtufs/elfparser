@@ -31,6 +31,7 @@ type OpenFn = unsafe extern "C" fn(*const c_char, *const c_char) -> c_int;
 type DecompileFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
 type SignatureFn = unsafe extern "C" fn(*const c_char, c_int, *const c_int, c_int) -> c_int;
 type ContextFn = unsafe extern "C" fn(*const c_char, i64, u64, u64) -> c_int;
+type JniSlotsFn = unsafe extern "C" fn(*const *const c_char, c_int) -> c_int;
 
 struct Backend {
     open: OpenFn,
@@ -40,18 +41,31 @@ struct Backend {
     /// in a shared object built before ARM32 support, which then simply has no
     /// Thumb decoding.
     context: Option<ContextFn>,
+    /// Hands the JNI dispatch slot names to the adapter, which builds its
+    /// `JNIEnv`/`JavaVM` datatypes from them. Absent in an older shared object,
+    /// which then prints a typed `JNIEnv *` with unnamed slot accesses.
+    jni_slots: Option<JniSlotsFn>,
 }
 
 /// Signatures the file itself cannot carry, keyed by exact symbol name. Kinds
-/// are the adapter's: 0 = `void *`, 1 = `int`, 2 = `long`, and the return value
-/// uses the same numbering. Only shapes that are fixed by a contract belong
-/// here — a JNI entry point always takes `(JavaVM *, void *)`, while
-/// `Java_*` methods take whatever their Java signature says, so they are left
-/// to the decompiler's own inference.
+/// are the adapter's: 0 = `void *`, 1 = `int`, 2 = `long`, 3 = `JNIEnv *`,
+/// 4 = `JavaVM *`, 5 = `jobject *`, 6 = `jclass *`, 10 = `jint`, 12 = `jboolean`;
+/// the return value uses the same numbering, and `-1` means only the leading
+/// parameters are known. Only shapes that are fixed by a contract belong here —
+/// a JNI entry point always takes `(JavaVM *, void *)`.
 fn known_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
-    const ON_LOAD: &[c_int] = &[0, 0];
+    const ON_LOAD: &[c_int] = &[4, 0];
+    // `(JNIEnv *, jobject)`: the receiver is a `jclass` on a static native
+    // method, but the symbol does not say which, and both are opaque pointers.
+    const JAVA_ENTRY: &[c_int] = &[3, 5];
+    // Every `Java_*` entry starts this way; how many arguments follow, and what
+    // it returns, lives in the Java declaration, so the adapter applies this
+    // prototype with its arity and return type left open.
+    if name.starts_with("Java_") {
+        return Some((-1, JAVA_ENTRY));
+    }
     match name {
-        "JNI_OnLoad" => Some((1, ON_LOAD)),
+        "JNI_OnLoad" => Some((10, ON_LOAD)),
         "JNI_OnUnload" => Some((0, ON_LOAD)),
         _ => libc_signature(name),
     }
@@ -192,6 +206,7 @@ fn backend() -> Option<&'static Backend> {
             let decomp_sym = libc::dlsym(handle, c"ghidra_decompile_addr".as_ptr());
             let sig_sym = libc::dlsym(handle, c"ghidra_set_signature".as_ptr());
             let ctx_sym = libc::dlsym(handle, c"ghidra_set_context".as_ptr());
+            let slots_sym = libc::dlsym(handle, c"ghidra_set_jni_slots".as_ptr());
             if open_sym.is_null() || decomp_sym.is_null() {
                 return None;
             }
@@ -213,9 +228,33 @@ fn backend() -> Option<&'static Backend> {
                         ctx_sym,
                     ))
                 },
+                jni_slots: if slots_sym.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*mut std::ffi::c_void, JniSlotsFn>(
+                        slots_sym,
+                    ))
+                },
             })
         })
         .as_ref()
+}
+
+/// The JNI dispatch table in jni.h order (slot 0 is `reserved0`), taken from
+/// the resolver the listing annotations use, so the name the adapter prints on
+/// a slot and the name the annotation writes for the same offset cannot
+/// disagree.
+fn jni_slot_names() -> Vec<CString> {
+    (0..crate::jni_resolver::JNI_ENV_SLOTS)
+        .filter_map(|idx| {
+            let name = if idx < 4 {
+                format!("reserved{idx}")
+            } else {
+                crate::jni_resolver::resolve_jni_offset(idx * 8, true)?.to_string()
+            };
+            CString::new(name).ok()
+        })
+        .collect()
 }
 
 /// True when the shared object is present and loadable in this process.
@@ -443,6 +482,16 @@ fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     let rc = unsafe { (be.open)(c_home.as_ptr(), c_xml.as_ptr()) };
     if rc != 0 {
         return None;
+    }
+    // The JNI datatypes belong to the architecture `open` just built, so the
+    // slot names go across after it. Without them the adapter still types a
+    // `JNIEnv *`, but every slot access stays an anonymous offset.
+    if let Some(set_slots) = be.jni_slots {
+        let names = jni_slot_names();
+        let mut ptrs: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
+        unsafe {
+            set_slots(ptrs.as_mut_ptr(), ptrs.len() as c_int);
+        }
     }
     // The XML carries bytes and names only; ARM32's instruction mode lives in
     // the decompiler's context database, which has to be told after the image
@@ -1131,7 +1180,6 @@ fn escape(s: &str) -> String {
 fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
     let mut body = text.to_string();
     let mut vm_param: Option<String> = None;
-    let mut prelude = "";
     for name in ["JNI_OnLoad", "JNI_OnUnload"] {
         let Some((line_idx, params)) = signature_params(&body, name) else {
             continue;
@@ -1151,7 +1199,6 @@ fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
         if let Some(second) = params.get(1).filter(|p| *p != "reserved") {
             body = rename_ident(&body, second, "reserved");
         }
-        prelude = "typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n";
         break;
     }
 
@@ -1161,8 +1208,7 @@ fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
     body = fold_unaffiliated_returns(&body);
 
     let data = data_sections(ctx);
-    let mut out = String::with_capacity(body.len() + 256);
-    out.push_str(prelude);
+    let mut out = String::with_capacity(body.len() + 512);
     let mut in_comment = false;
     for line in body.lines() {
         annotate_line(
@@ -1174,6 +1220,43 @@ fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
             vm_param.as_deref(),
             &mut in_comment,
         );
+        out.push('\n');
+    }
+    let prelude = jni_prelude(&out);
+    out.insert_str(0, &prelude);
+    out
+}
+
+/// C declarations for the JNI datatypes the adapter prints, so the listing
+/// compiles or reads on its own. Only the names the listing actually uses are
+/// emitted: a function with no JNI call gets no prelude.
+const JNI_TYPEDEFS: &[(&str, &str)] = &[
+    ("jint", "typedef int32_t jint;\n"),
+    ("jlong", "typedef long long jlong;\n"),
+    ("jboolean", "typedef uint8_t jboolean;\n"),
+    ("jobject", "typedef struct jobject jobject;\n"),
+    ("jclass", "typedef struct jclass jclass;\n"),
+    ("jstring", "typedef struct jstring jstring;\n"),
+    ("jmethodID", "typedef struct jmethodID jmethodID;\n"),
+    ("jfieldID", "typedef struct jfieldID jfieldID;\n"),
+    (
+        "JNIEnv",
+        "typedef struct JNIEnv JNIEnv;\ntypedef struct JNINativeInterface JNINativeInterface;\n",
+    ),
+    (
+        "JavaVM",
+        "typedef struct JavaVM JavaVM;\ntypedef struct JNIInvokeInterface JNIInvokeInterface;\n",
+    ),
+];
+
+fn jni_prelude(body: &str) -> String {
+    let mut out = String::new();
+    for (name, decl) in JNI_TYPEDEFS {
+        if body.contains(name) {
+            out.push_str(decl);
+        }
+    }
+    if !out.is_empty() {
         out.push('\n');
     }
     out
@@ -2259,12 +2342,36 @@ mod tests {
             eprintln!("SKIP: backend refused the fixture");
             return;
         };
-        assert!(text.contains("/* JavaVM->GetEnv */"), "{text}");
         assert!(text.contains("/* JNI: GetVersion */"), "{text}");
+        assert!(text.contains("/* JNI: GetJavaVM */"), "{text}");
         assert!(text.contains("/* JNI_VERSION_1_6 */"), "{text}");
         assert!(
             text.contains("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
             "{text}"
         );
+        // The backend's own type propagation resolves the VM slot, so the
+        // listing calls through the table instead of a raw offset.
+        assert!(text.contains("(*vm->functions->GetEnv)(vm,"), "{text}");
+        assert!(text.contains("typedef struct JavaVM JavaVM;"), "{text}");
+
+        let Some((&entry, _)) = ctx
+            .syms_map
+            .iter()
+            .find(|(_, s)| s.sym == "Java_elftrace_probe_arg_string")
+        else {
+            panic!("fixture has no Java_* entry");
+        };
+        let Some(java) = decompile(&ctx, entry, "Java_elftrace_probe_arg_string") else {
+            panic!("backend refused the Java_* entry");
+        };
+        assert!(
+            java.contains("Java_elftrace_probe_arg_string(JNIEnv *env,jobject *thiz,"),
+            "{java}"
+        );
+        assert!(
+            java.contains("(*env->functions->GetStringUTFChars)(env,"),
+            "{java}"
+        );
+        assert!(java.contains("typedef struct JNIEnv JNIEnv;"), "{java}");
     }
 }
