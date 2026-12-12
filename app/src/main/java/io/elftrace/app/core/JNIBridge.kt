@@ -227,8 +227,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     /**
      * The same structured listing from the in-house decompiler (mode 5). The
      * Ghidra backend loads its sleigh spec on first use, which can take minutes
-     * on a phone; this text is ready immediately and is replaced by
-     * [decompile] once the backend answers.
+     * on a phone; this text is ready immediately and is used when [decompile]
+     * has nothing to show.
      */
     fun decompileInHouse(address: Long): String {
         return dec0(5, handle, address)
