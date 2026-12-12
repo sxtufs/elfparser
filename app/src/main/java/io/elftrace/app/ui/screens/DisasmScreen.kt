@@ -745,7 +745,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     items(callHierarchy.callees) { callee ->
-                                        val jni = callee.target_name.startsWith("JNI:")
+                                        val jni = callee.target_name.startsWith("JNI:") ||
+                                            callee.target_name.startsWith("JavaVM:")
                                         val reachable = callee.target_address != 0L
                                         FlatRow(
                                             onClick = if (reachable) {

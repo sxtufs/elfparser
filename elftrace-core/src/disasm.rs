@@ -420,7 +420,7 @@ fn parse_imm(s: &str) -> Option<u64> {
 }
 
 /// JNI versions a `JNI_OnLoad` can ask `JavaVM->GetEnv` for: 1.1, 1.2, 1.4, 1.6.
-fn is_jni_version(v: u64) -> bool {
+pub(crate) fn is_jni_version(v: u64) -> bool {
     matches!(v, 0x1_0001 | 0x1_0002 | 0x1_0004 | 0x1_0006)
 }
 
@@ -430,7 +430,7 @@ fn is_jni_version(v: u64) -> bool {
 /// `Some(state)` means the instruction writes that register — `Some(Some(v))`
 /// with the constant it now holds, `Some(None)` once it holds something else.
 /// `None` means the register is untouched and the caller keeps its state.
-fn jni_version_arg_write(
+pub(crate) fn jni_version_arg_write(
     e_machine: u32,
     mnem: &str,
     ops: &str,
