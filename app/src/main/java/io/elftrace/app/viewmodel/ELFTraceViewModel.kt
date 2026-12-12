@@ -354,6 +354,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
+            // The in-house listing needs milliseconds, the Ghidra backend may
+            // spend minutes parsing its sleigh spec on first use. Show the
+            // former at once so the panel is never blank, then replace it.
+            var fastShown = false
+            try {
+                val fast = b.decompileInHouse(addr)
+                if (_currentAddress.value == addr && fast.isNotEmpty()) {
+                    _decompileText.value = fast
+                    fastShown = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // No fallback text: the backend call below still decides.
+            }
             val text: String? = try {
                 b.decompile(addr)
             } catch (e: CancellationException) {
@@ -368,7 +383,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            _decompileText.value = text ?: "// Decompilation failed for this function."
+            _decompileText.value = text
+                ?: if (fastShown) {
+                    _decompileText.value
+                } else {
+                    "// Decompilation failed for this function."
+                }
         }
     }
 
