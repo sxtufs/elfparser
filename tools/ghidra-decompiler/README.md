@@ -43,6 +43,19 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   the same version the library is built from).
 - Android: NDK r30, and `libdecomp.a` rebuilt with `CMAKE_POSITION_INDEPENDENT_CODE=ON`
   (a non-PIC archive fails to link with `R_AARCH64_ADR_PREL_PG_HI21`).
+  It must also be configured with `-fsigned-char`:
+
+  ```
+  cmake -DCMAKE_C_FLAGS=-fsigned-char -DCMAKE_CXX_FLAGS=-fsigned-char \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release ...
+  ```
+
+  Plain `char` is unsigned on the Android arm64 target, and `LoadImageXml`'s hex
+  decoder ends with `while ((c1>0)&&(c2>0))` on `char`: at end of stream the -1
+  becomes 255, so the loop keeps appending `0xff` and every image load spins
+  until the process is killed. `build-android.sh` refuses an archive whose
+  CMake cache does not record the flag.
+
 
 ## XML gotchas (cost a day each)
 

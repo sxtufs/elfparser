@@ -252,3 +252,37 @@ fn test_poweramp_jni_onload_return_value_synthesized() {
         total_gotos
     );
 }
+
+#[test]
+fn android_backend_build_refuses_archive_without_signed_char() {
+    // Plain `char` is unsigned on the Android arm64 target, so Ghidra's
+    // `while ((c1>0)&&(c2>0))` hex decoder never sees end-of-stream and every
+    // binary image load spins for minutes. The build must reject an archive
+    // that was not compiled with -fsigned-char.
+    let dir = std::env::temp_dir().join(format!("elftrace-sleigh-nosigned-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(
+        dir.join("CMakeCache.txt"),
+        "CMAKE_CXX_FLAGS:STRING=-O3 -DNDEBUG\n",
+    )
+    .expect("write cache");
+
+    let out = std::process::Command::new("bash")
+        .arg("../tools/ghidra-decompiler/build-android.sh")
+        .env("NDK", "/nonexistent-ndk")
+        .env("SLEIGH_BUILD", &dir)
+        .output()
+        .expect("run build-android.sh");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "build script accepted an archive without -fsigned-char"
+    );
+    assert!(
+        err.contains("-fsigned-char"),
+        "guard did not explain the flag: {err}"
+    );
+}
+

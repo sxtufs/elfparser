@@ -9,6 +9,24 @@ D="$SLEIGH_BUILD/_deps/ghidrasource-src/Ghidra/Features/Decompiler/src/decompile
 CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
 
 # The archive must have been configured with CMAKE_POSITION_INDEPENDENT_CODE=ON.
+# It must also be compiled with -fsigned-char: Ghidra's XML hex decoder
+# (loadimage_xml.cc) does `char c1,c2; ... while ((c1>0)&&(c2>0))`, and plain
+# char is unsigned on the Android arm64 target, so end-of-stream (-1 -> 255)
+# passes the test and the loop appends 0xff forever. Every <bytechunk> image
+# then "loads" for minutes; the x86 host never sees it because char is signed
+# there. -fsigned-char restores the semantics Ghidra is written for.
+SIGNED_CHAR=0
+for f in CMakeCache.txt build.ninja compile_commands.json; do
+  if [ -f "$SLEIGH_BUILD/$f" ] && grep -q -- '-fsigned-char' "$SLEIGH_BUILD/$f"; then
+    SIGNED_CHAR=1
+  fi
+done
+if [ "$SIGNED_CHAR" != "1" ]; then
+  echo "libdecomp.a at $SLEIGH_BUILD was not built with -fsigned-char." >&2
+  echo "Reconfigure it with: cmake -DCMAKE_C_FLAGS=-fsigned-char -DCMAKE_CXX_FLAGS=-fsigned-char ..." >&2
+  echo "Otherwise every binary image load loops in LoadImageXml on arm64." >&2
+  exit 1
+fi
 # EXPORT_HIDING=1 keeps Ghidra's internal symbols out of .dynsym and exports
 # only exports.map's six C entry points. It is off by default because the app
 # hung on device with the hidden-export library, and this default reproduces
