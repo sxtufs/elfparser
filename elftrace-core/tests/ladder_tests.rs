@@ -285,4 +285,3 @@ fn android_backend_build_refuses_archive_without_signed_char() {
         "guard did not explain the flag: {err}"
     );
 }
-
