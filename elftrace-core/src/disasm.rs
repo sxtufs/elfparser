@@ -120,14 +120,22 @@ pub fn disassemble_with_resolver(
         .disasm_all(slice, address)
         .map_err(|e| format!("Disassembly error: {}", e))?;
 
-    let mut items = Vec::with_capacity(insns.len());
+    let mut items: Vec<CodeInsItem> = Vec::with_capacity(insns.len());
 
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
     let mut last_rax_val: Option<u64> = None;
-    let mut jni_regs: HashMap<String, &'static str> = HashMap::new();
+    // Register → (index of the instruction that loaded the slot, JNI table
+    // entry). The index lets a later call relabel the load when the slot turns
+    // out to be on the JavaVM table (`GetEnv` shares its offset with
+    // `JNIEnv::FindClass`).
+    let mut jni_regs: HashMap<String, (usize, &'static str)> = HashMap::new();
+    // JNI version requested in argument 3 of `JavaVM->GetEnv(vm, &env, version)`
+    // (`w2`/`x2`, `r2`, `edx`/`rdx`). That constant is what tells the shared
+    // vtable offset 0x30 (64-bit) / 0x18 (32-bit) apart from `FindClass`.
+    let mut jni_version_arg: Option<u64> = None;
     let mut tls_regs: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for insn in insns.iter() {
@@ -137,6 +145,10 @@ pub fn disassemble_with_resolver(
         // Exact target from Capstone's operand detail, falling back to operand
         // text for architectures/forms where no immediate operand is exposed.
         let target_of = || detail_branch_target(&cs, insn).or_else(|| parse_imm_target(&ops));
+
+        if let Some(state) = jni_version_arg_write(e_machine, &mnem, &ops, jni_version_arg) {
+            jni_version_arg = state;
+        }
 
         // Thread Local Storage (Stack Canary tracking)
         if mnem == "mrs" && ops.contains("tpidr_el0") {
@@ -220,7 +232,7 @@ pub fn disassemble_with_resolver(
                         let target_vaddr = page + off;
                         if let Some(res) = resolver {
                             if let Some(s) = res(target_vaddr) {
-                                comment = Some(format!("; \"{}\"", s));
+                                comment = Some(format!("; {}", s));
                             }
                         }
                     }
@@ -247,7 +259,7 @@ pub fn disassemble_with_resolver(
                                     let target_vaddr = page + off;
                                     if let Some(res) = resolver {
                                         if let Some(s) = res(target_vaddr) {
-                                            comment = Some(format!("; \"{}\"", s));
+                                            comment = Some(format!("; {}", s));
                                         }
                                     }
                                 }
@@ -274,7 +286,7 @@ pub fn disassemble_with_resolver(
                                             .unwrap_or("")
                                             .trim()
                                             .to_lowercase();
-                                        jni_regs.insert(dst_reg, jni_fn);
+                                        jni_regs.insert(dst_reg, (items.len(), jni_fn));
                                     }
                                 }
                             }
@@ -282,10 +294,20 @@ pub fn disassemble_with_resolver(
                     }
                 }
             }
-        } else if (mnem == "blr" || mnem == "br") && comment.is_none() {
+        } else if matches!(mnem.as_str(), "blr" | "br" | "blx") && comment.is_none() {
             let call_reg = ops.trim().to_lowercase();
-            if let Some(&jni_fn) = jni_regs.get(&call_reg) {
-                comment = Some(format!("; call JNI: {}", jni_fn));
+            if let Some(&(load_idx, jni_fn)) = jni_regs.get(&call_reg) {
+                if jni_fn == "FindClass" && jni_version_arg.is_some_and(is_jni_version) {
+                    // `ldr <reg>, [vm, #0x30]` (0x18 on 32-bit) followed by a
+                    // call with a JNI version in argument 3 is
+                    // `JavaVM->GetEnv(vm, &env, version)`, not FindClass.
+                    comment = Some("; call JavaVM: GetEnv".to_string());
+                    if let Some(load) = items.get_mut(load_idx) {
+                        load.comment = Some("; JavaVM: GetEnv".to_string());
+                    }
+                } else {
+                    comment = Some(format!("; call JNI: {}", jni_fn));
+                }
             }
         }
 
@@ -323,6 +345,12 @@ pub fn disassemble_with_resolver(
                     adrp_regs.remove(dst);
                 }
             }
+        }
+
+        // Argument registers are caller-saved: a JNI version seen before one
+        // call says nothing about the next, so it is dropped here.
+        if matches!(mnem.as_str(), "bl" | "blr" | "blx" | "call" | "svc") {
+            jni_version_arg = None;
         }
 
         items.push(CodeInsItem {
@@ -388,6 +416,58 @@ fn parse_imm(s: &str) -> Option<u64> {
         u64::from_str_radix(hex, 16).ok()
     } else {
         s.parse::<u64>().ok()
+    }
+}
+
+/// JNI versions a `JNI_OnLoad` can ask `JavaVM->GetEnv` for: 1.1, 1.2, 1.4, 1.6.
+fn is_jni_version(v: u64) -> bool {
+    matches!(v, 0x1_0001 | 0x1_0002 | 0x1_0004 | 0x1_0006)
+}
+
+/// Tracks argument 3 of `JavaVM->GetEnv(vm, &env, version)`: `w2`/`x2` on
+/// AArch64, `r2` on ARM, `edx`/`rdx` on x86.
+///
+/// `Some(state)` means the instruction writes that register — `Some(Some(v))`
+/// with the constant it now holds, `Some(None)` once it holds something else.
+/// `None` means the register is untouched and the caller keeps its state.
+fn jni_version_arg_write(
+    e_machine: u32,
+    mnem: &str,
+    ops: &str,
+    current: Option<u64>,
+) -> Option<Option<u64>> {
+    let (reg64, reg32) = match e_machine {
+        183 => ("x2", "w2"),
+        40 => ("r2", "r2"),
+        62 => ("rdx", "edx"),
+        3 => ("edx", "edx"),
+        _ => return None,
+    };
+    let mut operands = ops.split(',').map(str::trim);
+    let dst = operands.next()?.to_lowercase();
+    if dst != reg64 && dst != reg32 {
+        return None;
+    }
+    let imm = operands.next().and_then(parse_imm);
+    let shift_text = operands.next();
+    let shift_bits = |op: &str| op.rsplit_once('#').and_then(|(_, bits)| parse_imm(bits));
+    match (e_machine, mnem) {
+        // `mov`/`movz`/`movw` load a 16-bit immediate, optionally shifted.
+        (183, "mov" | "movz") | (40, "mov" | "movs" | "movw") | (62 | 3, "mov" | "movabs") => {
+            let shift = shift_text.and_then(shift_bits).unwrap_or(0);
+            Some(imm.map(|v| (v << shift) & 0xffff_ffff))
+        }
+        // `movk` inserts a 16-bit halfword at `lsl #0` unless it says otherwise;
+        // `movt` has no shift syntax because it always writes bits 16..31.
+        (183, "movk") | (40, "movt") => {
+            let default_shift = if mnem == "movt" { 16 } else { 0 };
+            let shift = shift_text.and_then(shift_bits).unwrap_or(default_shift);
+            Some(imm.map(|v| {
+                let mask = 0xffff_u64 << shift;
+                (current.unwrap_or(0) & !mask) | ((v & 0xffff) << shift)
+            }))
+        }
+        _ => Some(None),
     }
 }
 
@@ -481,7 +561,9 @@ mod tests {
     fn adrp_add_still_resolves_strings() {
         // adrp x1, #0x5000 ; add x0, x1, #0x10
         let code = a64(&[0x9000_0021, 0x9100_4020]);
-        let any = |_: u64| Some("str_here".to_string());
+        // The resolver returns display-ready text: `c_string_literal` already
+        // carries the quotes, so the listing must not add a second pair.
+        let any = |_: u64| Some("\"str_here\"".to_string());
         let out = disassemble_with_resolver(
             &code,
             0x1000,
@@ -493,6 +575,118 @@ mod tests {
         )
         .expect("disassemble");
         assert_eq!(out.data[1].comment.as_deref(), Some("; \"str_here\""));
+    }
+
+    #[test]
+    fn string_comment_is_quoted_once() {
+        // adrp x1, #0x59000 ; add x1, x1, #0x8e1  →  "(core)jni_onload.c"
+        let code = a64(&[0x90ff_f281, 0x9123_8421]);
+        let literal = crate::decompiler::c_string_literal("(core)jni_onload.c");
+        let resolver = move |target: u64| {
+            assert_eq!(target, 0x598e1);
+            Some(literal.clone())
+        };
+        let out = disassemble_with_resolver(
+            &code,
+            0x209_52c,
+            code.len() as u64,
+            183,
+            false,
+            Some(&resolver),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(
+            out.data[1].comment.as_deref(),
+            Some("; \"(core)jni_onload.c\"")
+        );
+    }
+
+    #[test]
+    fn jni_version_argument_is_assembled_per_architecture() {
+        // AArch64 mov/movk pair, ARM movw/movt pair, one move on x86.
+        assert_eq!(
+            jni_version_arg_write(183, "mov", "w2, #6", None),
+            Some(Some(6))
+        );
+        assert_eq!(
+            jni_version_arg_write(183, "movk", "w2, #1, lsl #16", Some(6)),
+            Some(Some(0x1_0006))
+        );
+        assert_eq!(
+            jni_version_arg_write(40, "movw", "r2, #6", None),
+            Some(Some(6))
+        );
+        assert_eq!(
+            jni_version_arg_write(40, "movt", "r2, #1", Some(6)),
+            Some(Some(0x1_0006))
+        );
+        assert_eq!(
+            jni_version_arg_write(62, "mov", "edx, 0x10006", None),
+            Some(Some(0x1_0006))
+        );
+        assert_eq!(
+            jni_version_arg_write(3, "mov", "edx, 0x10004", None),
+            Some(Some(0x1_0004))
+        );
+        // Any other write to the argument register drops the constant.
+        assert_eq!(
+            jni_version_arg_write(183, "ldr", "w2, [sp, #8]", None),
+            Some(None)
+        );
+        // Unrelated registers are not tracked at all.
+        assert_eq!(jni_version_arg_write(183, "mov", "w3, #6", None), None);
+    }
+
+    #[test]
+    fn java_vm_get_env_is_not_labelled_find_class() {
+        // JNI_OnLoad: ldr x8, [x20] ; ldr x8, [x8, #0x30] ; mov x1, sp ;
+        // mov x0, x20 ; mov w2, #6 ; movk w2, #1, lsl #16 ; blr x8
+        let code = a64(&[
+            0xf940_0288,
+            0xf940_1908,
+            0x9100_03e1,
+            0xaa14_03e0,
+            0x5280_00c2,
+            0x72a0_0022,
+            0xd63f_0100,
+        ]);
+        let out =
+            disassemble_with_resolver(&code, 0x1000, code.len() as u64, 183, false, None, true)
+                .expect("disassemble");
+        assert_eq!(out.data[1].comment.as_deref(), Some("; JavaVM: GetEnv"));
+        assert_eq!(
+            out.data[6].comment.as_deref(),
+            Some("; call JavaVM: GetEnv")
+        );
+    }
+
+    #[test]
+    fn find_class_without_a_version_argument_stays_find_class() {
+        // ldr x8, [x0, #0x30] ; blr x8
+        let code = a64(&[0xf940_1808, 0xd63f_0100]);
+        let out =
+            disassemble_with_resolver(&code, 0x1000, code.len() as u64, 183, false, None, true)
+                .expect("disassemble");
+        assert_eq!(out.data[0].comment.as_deref(), Some("; JNI: FindClass"));
+        assert_eq!(
+            out.data[1].comment.as_deref(),
+            Some("; call JNI: FindClass")
+        );
+    }
+
+    #[test]
+    fn arm32_get_env_is_not_labelled_find_class() {
+        // ldr r8, [r0, #0x18] ; mov r2, #6 ; movt r2, #1 ; blx r8
+        let code = a64(&[0xe590_8018, 0xe3a0_2006, 0xe340_2001, 0xe12f_ff38]);
+        let out =
+            disassemble_with_resolver(&code, 0x1000, code.len() as u64, 40, false, None, true)
+                .expect("disassemble");
+        assert_eq!(out.data[0].comment.as_deref(), Some("; JavaVM: GetEnv"));
+        assert_eq!(
+            out.data[3].comment.as_deref(),
+            Some("; call JavaVM: GetEnv")
+        );
     }
 
     #[test]
