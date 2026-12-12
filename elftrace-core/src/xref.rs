@@ -965,7 +965,7 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
     let callers = find_callers_to(ctx, address);
 
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
-    let mut callees_map: HashMap<u64, (String, String, usize)> = HashMap::new();
+    let mut callees_map: HashMap<(u64, String), (String, String, usize)> = HashMap::new();
 
     if let Some(offset) = ctx.vaddr_to_offset(fn_range.start) {
         let max_bytes = (fn_range.size as usize).min(ctx.raw.len().saturating_sub(offset as usize));
@@ -978,9 +978,22 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
             fn_range.thumb,
         ) {
             let mut jni_regs: HashMap<String, &'static str> = HashMap::new();
+            let mut jni_version_arg: Option<u64> = None;
             for ins in insns.data {
                 let mnem = ins.mnemonic.as_str();
                 let ops = ins.op_str.as_str();
+
+                if let Some(state) =
+                    crate::disasm::jni_version_arg_write(e_machine, mnem, ops, jni_version_arg)
+                {
+                    jni_version_arg = state;
+                }
+
+                let imm_target = if matches!(mnem, "bl" | "blx" | "call") {
+                    parse_imm_addr(ops)
+                } else {
+                    None
+                };
 
                 if mnem == "ldr" {
                     if let Some(start_b) = ops.find('[') {
@@ -1017,31 +1030,49 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
                             }
                         }
                     }
-                } else if mnem == "bl" || mnem == "blx" || mnem == "call" {
-                    if let Some(target) = parse_imm_addr(ops) {
-                        let name = ctx
-                            .syms_map
-                            .get(&target)
-                            .map(|s| s.sym.clone())
-                            .unwrap_or_else(|| format!("sub_{:08X}", target));
-                        let entry = callees_map.entry(target).or_insert((
+                } else if let Some(target) = imm_target {
+                    let name = ctx
+                        .syms_map
+                        .get(&target)
+                        .map(|s| s.sym.clone())
+                        .unwrap_or_else(|| format!("sub_{:08X}", target));
+                    let entry = callees_map.entry((target, name.clone())).or_insert((
+                        name,
+                        format!("{} {}", mnem, ops),
+                        0,
+                    ));
+                    entry.2 += 1;
+                } else if matches!(mnem, "blr" | "br" | "blx" | "call") {
+                    // ARM loads the slot into a register first; x86 calls
+                    // through the memory operand directly.
+                    let jni_fn = jni_regs
+                        .get(&ops.trim().to_lowercase())
+                        .copied()
+                        .or_else(|| jni_slot_operand(ops, matches!(e_machine, 62 | 183)));
+                    if let Some(jni_fn) = jni_fn {
+                        // Slot 0x30 (64-bit) / 0x18 (32-bit) is both
+                        // `JNIEnv->FindClass` and `JavaVM->GetEnv`; the JNI
+                        // version in argument 3 says it is the latter.
+                        let is_vm_get_env = jni_fn == "FindClass"
+                            && jni_version_arg.is_some_and(crate::disasm::is_jni_version);
+                        let name = if is_vm_get_env {
+                            "JavaVM: GetEnv".to_string()
+                        } else {
+                            format!("JNI: {}", jni_fn)
+                        };
+                        let entry = callees_map.entry((0, name.clone())).or_insert((
                             name,
                             format!("{} {}", mnem, ops),
                             0,
                         ));
                         entry.2 += 1;
                     }
-                } else if mnem == "blr" || mnem == "br" {
-                    let reg = ops.trim().to_lowercase();
-                    if let Some(&jni_fn) = jni_regs.get(&reg) {
-                        let fake_addr = 0;
-                        let entry = callees_map.entry(fake_addr).or_insert((
-                            format!("JNI: {}", jni_fn),
-                            format!("{} {}", mnem, ops),
-                            0,
-                        ));
-                        entry.2 += 1;
-                    }
+                }
+
+                // Argument registers are caller-saved, so the version does not
+                // survive a call.
+                if matches!(mnem, "bl" | "blr" | "blx" | "call" | "svc") {
+                    jni_version_arg = None;
                 }
             }
         }
@@ -1049,14 +1080,14 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
 
     let mut callees: Vec<CalleeItem> = callees_map
         .into_iter()
-        .map(|(addr, (name, insn, count))| CalleeItem {
+        .map(|((addr, _), (name, insn, count))| CalleeItem {
             target_address: addr,
             target_name: name,
             instruction: insn,
             call_count: count,
         })
         .collect();
-    callees.sort_by_key(|c| c.target_address);
+    callees.sort_by_key(|c| (c.target_address, c.target_name.clone()));
 
     CallHierarchy {
         function_address: address,
@@ -1064,6 +1095,18 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
         callers,
         callees,
     }
+}
+
+/// The JNI table slot an x86 branch calls through, e.g.
+/// `call qword ptr [rax + 0x30]`. `None` for anything that is not a
+/// bracketed `[reg + imm]` reference, including RIP-relative PLT calls.
+fn jni_slot_operand(ops: &str, is_64: bool) -> Option<&'static str> {
+    let inside = ops.get(ops.find('[')? + 1..ops.find(']')?)?;
+    let (base, off) = inside.split_once('+')?;
+    if base.trim().eq_ignore_ascii_case("rip") {
+        return None;
+    }
+    crate::jni_resolver::resolve_jni_offset(parse_imm_addr(off)?, is_64)
 }
 
 fn parse_imm_addr(s: &str) -> Option<u64> {
@@ -1534,6 +1577,46 @@ mod tests {
 
         // An address that belongs to no section still answers empty.
         assert!(find_callers_to(&ctx, 0xdead_0000).is_empty());
+    }
+
+    #[test]
+    fn call_hierarchy_separates_getenv_from_findclass() {
+        for fixture_name in ["jni_sample.so", "jni_sample_arm32.so", "jni_sample_x64.so"] {
+            let (ctx, raw) = fixture(fixture_name);
+            let f = object::File::parse(&*raw).unwrap();
+            let callees = |name: &str| -> Vec<(String, usize)> {
+                get_hierarchy(&ctx, symbol(&f, name))
+                    .callees
+                    .iter()
+                    .map(|c| (c.target_name.clone(), c.call_count))
+                    .collect()
+            };
+
+            // `JNI_OnLoad` asks `JavaVM->GetEnv(vm, &env, 0x10006)`: the
+            // `FindClass` slot with the JNI version in argument 3.
+            let onload = callees("JNI_OnLoad");
+            assert!(
+                onload.iter().any(|(n, c)| n == "JavaVM: GetEnv" && *c == 1),
+                "{fixture_name} JNI_OnLoad: {onload:?}"
+            );
+            assert!(
+                !onload.iter().any(|(n, _)| n == "JNI: FindClass"),
+                "{fixture_name} JNI_OnLoad: {onload:?}"
+            );
+
+            // The same slot without a version argument is `JNIEnv->FindClass`.
+            let find_class = callees("Java_elftrace_probe_findClass");
+            assert!(
+                find_class
+                    .iter()
+                    .any(|(n, c)| n == "JNI: FindClass" && *c == 1),
+                "{fixture_name} findClass: {find_class:?}"
+            );
+            assert!(
+                !find_class.iter().any(|(n, _)| n == "JavaVM: GetEnv"),
+                "{fixture_name} findClass: {find_class:?}"
+            );
+        }
     }
 
     const ARM32_TEXT_ADDR: u64 = 0x1000;
