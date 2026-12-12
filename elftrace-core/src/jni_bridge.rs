@@ -268,6 +268,11 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
         // per-block listing mode 1 produces. Kept as a separate mode so the
         // existing Decompile output is unchanged for callers that expect it.
         4 => crate::decompiler::decompile_to_c_structured(ctx, vaddr),
+        // Mode 5: the same structured listing without the Ghidra backend. The
+        // backend parses its sleigh spec on first use, which can take minutes
+        // on a phone, so the screen shows this text at once and swaps in the
+        // mode 4 text when that lands.
+        5 => crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr),
         _ => format!("// Unknown mode: {}\n", mode),
     };
     env.new_string(output).unwrap().as_raw() as jstring
