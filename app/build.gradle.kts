@@ -66,6 +66,15 @@ android {
             // Robolectric renders Compose on the JVM, so it needs the merged
             // manifest and resources of this variant.
             isIncludeAndroidResources = true
+            all {
+                // Robolectric caches the android-all jar in $user.home/.m2, and
+                // user.home comes from the account record: it can name a home that
+                // is read-only even when $HOME is fine, which fails every
+                // Robolectric test with "Couldn't create repository directory".
+                // Follow $HOME the way Maven does.
+                val home = System.getenv("HOME") ?: System.getProperty("user.home")
+                it.systemProperty("maven.repo.local", File(home, ".m2/repository").absolutePath)
+            }
         }
     }
 }
