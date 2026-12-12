@@ -1310,43 +1310,9 @@ fn annotate_c_listing(text: &str, ctx: &ElfContext, is_64: bool) -> String {
         );
         out.push('\n');
     }
-    let prelude = jni_prelude(&out);
-    out.insert_str(0, &prelude);
-    out
-}
-
-/// C declarations for the JNI datatypes the adapter prints, so the listing
-/// compiles or reads on its own. Only the names the listing actually uses are
-/// emitted: a function with no JNI call gets no prelude.
-const JNI_TYPEDEFS: &[(&str, &str)] = &[
-    ("jint", "typedef int32_t jint;\n"),
-    ("jlong", "typedef long long jlong;\n"),
-    ("jboolean", "typedef uint8_t jboolean;\n"),
-    ("jobject", "typedef struct jobject jobject;\n"),
-    ("jclass", "typedef struct jclass jclass;\n"),
-    ("jstring", "typedef struct jstring jstring;\n"),
-    ("jmethodID", "typedef struct jmethodID jmethodID;\n"),
-    ("jfieldID", "typedef struct jfieldID jfieldID;\n"),
-    (
-        "JNIEnv",
-        "typedef struct JNIEnv JNIEnv;\ntypedef struct JNINativeInterface JNINativeInterface;\n",
-    ),
-    (
-        "JavaVM",
-        "typedef struct JavaVM JavaVM;\ntypedef struct JNIInvokeInterface JNIInvokeInterface;\n",
-    ),
-];
-
-fn jni_prelude(body: &str) -> String {
-    let mut out = String::new();
-    for (name, decl) in JNI_TYPEDEFS {
-        if body.contains(name) {
-            out.push_str(decl);
-        }
-    }
-    if !out.is_empty() {
-        out.push('\n');
-    }
+    // No `typedef` prelude: the `j*` and `JNIEnv`/`JavaVM` names are Ghidra's
+    // own output, and the listing starts at the signature line the way a
+    // Hex-Rays view does. The names stand in for their C definitions.
     out
 }
 
@@ -1456,9 +1422,9 @@ fn jni_slot_note(
     crate::jni_resolver::resolve_jni_offset(offset, is_64).map(|name| format!("JNI: {name}"))
 }
 
-/// A standalone `0x…` literal that is a JNI version or the address of a
-/// printable string gets a comment. Literals used as an offset (`base + 0x3c`)
-/// or in arithmetic are left alone.
+/// A standalone `0x…` literal that is a JNI version, a named constant or the
+/// address of a printable string is replaced by that name or string. Literals
+/// used as an offset (`base + 0x3c`) or in arithmetic are left alone.
 fn annotate_constant(
     out: &mut String,
     line: &str,
@@ -1485,32 +1451,27 @@ fn annotate_constant(
     let end = start + 2 + digits;
     let value = u64::from_str_radix(&hex[..digits], 16).ok()?;
 
-    let literal = &line[start..end];
     let argument = matches!(prev, Some(',') | Some('('));
     if argument {
         if let Some(version) = jni_version_name(value) {
-            out.push_str(literal);
-            out.push_str(&format!(" /* {version} */"));
+            out.push_str(version);
             return Some(end);
         }
     }
     if let Some(text) = string_at(ctx, data, value) {
-        out.push_str(literal);
-        out.push_str(&format!(" /* \"{}\" */", escape_c_string(&text)));
+        out.push_str(&format!("\"{}\"", escape_c_string(&text)));
         return Some(end);
     }
     if let Some((callee, arg)) = call_site(line, start) {
         if let Some(note) = named_call_argument(&callee, arg, value) {
-            out.push_str(literal);
-            out.push_str(&format!(" /* {note} */"));
+            out.push_str(&note);
             return Some(end);
         }
     }
     // `BASE + 0xOFF`: neither half names the string, their sum does.
     let (offset, sum_end) = literal_plus_offset(line, end)?;
     let text = string_at(ctx, data, value.checked_add(offset)?)?;
-    out.push_str(&line[start..sum_end]);
-    out.push_str(&format!(" /* \"{}\" */", escape_c_string(&text)));
+    out.push_str(&format!("\"{}\"", escape_c_string(&text)));
     Some(sum_end)
 }
 
@@ -1729,8 +1690,8 @@ fn log_priority(value: u64) -> Option<&'static str> {
     })
 }
 
-/// A decimal literal in a named argument position (`prctl(4,…)`) gets a
-/// comment; every other number keeps the form the backend printed.
+/// A decimal literal in a named argument position (`prctl(4,…)`) becomes the
+/// constant's C name; every other number keeps the form the backend printed.
 fn annotate_decimal(out: &mut String, line: &str, start: usize) -> Option<usize> {
     if let Some(c) = previous_non_space(line, start) {
         if !matches!(c, ',' | '(' | ')') {
@@ -1753,8 +1714,7 @@ fn annotate_decimal(out: &mut String, line: &str, start: usize) -> Option<usize>
     let value: u64 = line[start..end].parse().ok()?;
     let (callee, arg) = call_site(line, start)?;
     let note = named_call_argument(&callee, arg, value)?;
-    out.push_str(&line[start..end]);
-    out.push_str(&format!(" /* {note} */"));
+    out.push_str(&note);
     Some(end)
 }
 
@@ -2235,8 +2195,8 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("/* JNI: GetJavaVM */"), "{out}");
-        assert!(out.contains("/* JNI_VERSION_1_6 */"), "{out}");
-        assert!(out.contains("0x848 /* \"java/lang/Object\" */"), "{out}");
+        assert!(out.contains(",JNI_VERSION_1_6);"), "{out}");
+        assert!(out.contains(",\"java/lang/Object\");"), "{out}");
         assert!(
             out.contains("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
             "{out}"
@@ -2260,11 +2220,11 @@ mod tests {
         );
         assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
         assert!(out.contains("/* JNI: ReleaseStringUTFChars */"), "{out}");
-        assert!(out.contains("/* JNI_VERSION_1_4 */"), "{out}");
+        assert!(out.contains(",JNI_VERSION_1_4);"), "{out}");
         // The same offset means a different slot at a 4-byte stride: 0x2a4 is
         // index 169 here, where the 64-bit table puts 0x2a4 at index 84.
         assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
-        assert!(out.contains("0x84c /* \"java/lang/Object\" */"), "{out}");
+        assert!(out.contains(",\"java/lang/Object\");"), "{out}");
     }
 
     #[test]
@@ -2278,7 +2238,7 @@ mod tests {
         assert!(out.contains("/* JavaVM->GetEnv */"), "{out}");
         assert!(out.contains("/* JNI: GetJavaVM */"), "{out}");
         assert!(
-            out.contains("0x2000 /* \"java/lang/Object\" */"),
+            out.contains(",\"java/lang/Object\");"),
             "the x86-64 image keeps its strings at a different address: {out}"
         );
     }
@@ -2298,7 +2258,7 @@ mod tests {
         let out = annotate_c_listing(text, &ctx, false);
         assert!(out.contains("/* JavaVM->GetEnv */"), "{out}");
         assert!(out.contains("/* JNI: GetStringUTFChars */"), "{out}");
-        assert!(out.contains("/* JNI_VERSION_1_6 */"), "{out}");
+        assert!(out.contains(",JNI_VERSION_1_6);"), "{out}");
     }
 
     #[test]
@@ -2313,8 +2273,8 @@ mod tests {
             out.contains("void JNI_OnUnload(JavaVM *vm, void *reserved)"),
             "{out}"
         );
-        assert!(out.contains("/* JNI_VERSION_1_2 */"), "{out}");
-        assert!(out.contains("/* JNI_VERSION_1_4 */"), "{out}");
+        assert!(out.contains(",JNI_VERSION_1_2);"), "{out}");
+        assert!(out.contains(",JNI_VERSION_1_4);"), "{out}");
     }
 
     #[test]
@@ -2325,10 +2285,7 @@ mod tests {
         };
         // Neither 0x830 (just before .rodata) nor 0x1c is the string; their sum is.
         let out = annotate_c_listing("  find_class(env,0x830 + 0x1c);\n", &ctx, false);
-        assert!(
-            out.contains("0x830 + 0x1c /* \"java/lang/Object\" */"),
-            "{out}"
-        );
+        assert!(out.contains("\"java/lang/Object\");"), "{out}");
         // A plain arithmetic offset that lands on no string stays untouched.
         let out = annotate_c_listing("  x = 0x10000 + 0x4;\n", &ctx, false);
         assert!(!out.contains("/* \""), "{out}");
@@ -2357,21 +2314,18 @@ mod tests {
             return;
         };
         let out = annotate_c_listing(CORE_ONLOAD, &ctx, true);
-        assert!(out.contains("signal(8 /* SIGFPE */,"), "{out}");
+        assert!(out.contains("signal(SIGFPE,"), "{out}");
         assert!(
-            out.contains("(void *)0x1 /* SIG_IGN */)"),
+            out.contains("(void *)SIG_IGN)"),
             "the handler is argument 1, past the cast: {out}"
         );
         assert!(
-            out.contains("__android_log_print(6 /* ANDROID_LOG_ERROR */,"),
+            out.contains("__android_log_print(ANDROID_LOG_ERROR,"),
             "{out}"
         );
         // Only the option is named; the four values after it are not.
-        assert_eq!(out.matches("/* PR_SET_DUMPABLE */").count(), 1, "{out}");
-        assert!(
-            out.contains("prctl(4 /* PR_SET_DUMPABLE */,1,0,0,0)"),
-            "{out}"
-        );
+        assert_eq!(out.matches("PR_SET_DUMPABLE").count(), 1, "{out}");
+        assert!(out.contains("prctl(PR_SET_DUMPABLE,1,0,0,0)"), "{out}");
     }
 
     #[test]
@@ -2430,17 +2384,26 @@ mod tests {
             eprintln!("SKIP: backend refused the fixture");
             return;
         };
-        assert!(text.contains("/* JNI: GetVersion */"), "{text}");
-        assert!(text.contains("/* JNI: GetJavaVM */"), "{text}");
-        assert!(text.contains("/* JNI_VERSION_1_6 */"), "{text}");
+        // `GetEnv` carries a real prototype, so its out-parameter types the
+        // local and the VM slots print as named table fields.
         assert!(
-            text.contains("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
+            text.contains("(*vm->functions->GetEnv)(vm,&pJStack_28,JNI_VERSION_1_6);"),
             "{text}"
         );
-        // The backend's own type propagation resolves the VM slot, so the
-        // listing calls through the table instead of a raw offset.
-        assert!(text.contains("(*vm->functions->GetEnv)(vm,"), "{text}");
-        assert!(text.contains("typedef struct JavaVM JavaVM;"), "{text}");
+        assert!(
+            text.contains("pJStack_28->functions->GetVersion;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("(*pJStack_28->functions->GetJavaVM)(pJStack_28,&pJStack_30);"),
+            "{text}"
+        );
+        assert!(
+            text.trim_start()
+                .starts_with("jint JNI_OnLoad(JavaVM *vm, void *reserved)"),
+            "the listing starts at the signature: {text}"
+        );
+        assert!(!text.contains("typedef "), "no typedef prelude: {text}");
 
         let Some((&entry, _)) = ctx
             .syms_map
@@ -2457,9 +2420,9 @@ mod tests {
             "{java}"
         );
         assert!(
-            java.contains("(*env->functions->GetStringUTFChars)(env,"),
+            java.contains("(*env->functions->GetStringUTFChars)(env,param_3,"),
             "{java}"
         );
-        assert!(java.contains("typedef struct JNIEnv JNIEnv;"), "{java}");
+        assert!(!java.contains("typedef struct JNIEnv"), "{java}");
     }
 }

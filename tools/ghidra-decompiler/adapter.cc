@@ -173,6 +173,27 @@ public:
     fields.clear();
     fields.push_back(TypeField(0, -1, "functions", types->getTypePointer(psz, native, 1)));
     types->assignRawFields(env, fields, bits);
+    // Built here, not with the other handles below: `GetEnv`'s `penv` needs the
+    // finished `JNIEnv *` type.
+    jniEnvType = types->getTypePointer(psz, env, 1);
+
+    TypeStruct *vm = types->getTypeStruct("JavaVM");
+    // `GetEnv(JavaVM *, JNIEnv **penv, jint)`: the out-parameter is a real
+    // prototype, so the decompiler types the local it writes through it as
+    // `JNIEnv *`. A bare `code *` leaves that local a pointer-to-pointer and
+    // every later slot call prints as a cast through it.
+    PrototypePieces getEnv;
+    getEnv.model = conf->defaultfp;
+    getEnv.firstVarArgSlot = -1;
+    getEnv.outtype = types->getBase(4, TYPE_INT);
+    getEnv.intypes.push_back(types->getTypePointer(psz, vm, 1));
+    getEnv.intypes.push_back(types->getTypePointer(psz, jniEnvType, 1));
+    getEnv.intypes.push_back(types->getBase(4, TYPE_INT));
+    getEnv.innames.push_back("vm");
+    getEnv.innames.push_back("penv");
+    getEnv.innames.push_back("version");
+    Datatype *getEnvPtr =
+        types->getTypePointer(psz, types->getTypeCode(getEnv), 1);
 
     static const char *const invoke[] = {
         "reserved0",    "reserved1", "reserved2", "DestroyJavaVM",
@@ -181,15 +202,14 @@ public:
     TypeStruct *inv = types->getTypeStruct("JNIInvokeInterface");
     fields.clear();
     for (int4 i = 0; i < 8; ++i)
-      fields.push_back(TypeField(i, -1, invoke[i], i < 3 ? voidptr : codeptr));
+      fields.push_back(TypeField(i, -1, invoke[i],
+                                 i == 6 ? getEnvPtr : (i < 3 ? voidptr : codeptr)));
     types->assignRawFields(inv, fields, bits);
 
-    TypeStruct *vm = types->getTypeStruct("JavaVM");
     fields.clear();
     fields.push_back(TypeField(0, -1, "functions", types->getTypePointer(psz, inv, 1)));
     types->assignRawFields(vm, fields, bits);
 
-    jniEnvType = types->getTypePointer(psz, env, 1);
     javaVmType = types->getTypePointer(psz, vm, 1);
     jobjectType = handleType(types, psz, "jobject");
     jclassType = handleType(types, psz, "jclass");
