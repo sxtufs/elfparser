@@ -48,6 +48,7 @@ import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
+import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.components.EmulationPanel
@@ -120,7 +121,7 @@ internal fun InstructionRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
@@ -148,6 +149,20 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
     var showHierarchyDialog by remember { mutableStateOf(false) }
     var callHierarchy by remember { mutableStateOf(CallHierarchy()) }
+
+    var showTraceDialog by remember { mutableStateOf(false) }
+    var traceReport by remember { mutableStateOf(TraceValueReport()) }
+    var traceLoading by remember { mutableStateOf(false) }
+    var traceTarget by remember { mutableStateOf("x0") }
+
+    fun runTrace(target: String) {
+        traceTarget = target
+        traceLoading = true
+        viewModel.loadTraceValue(currentAddr, target) { report ->
+            traceReport = report
+            traceLoading = false
+        }
+    }
 
     var showGotoDialog by remember { mutableStateOf(false) }
     var gotoAddressInput by remember { mutableStateOf("") }
@@ -263,6 +278,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     callHierarchy = hierarchy
                     showHierarchyDialog = true
                 }
+            }
+            ActionPill("Trace", Icons.Default.CallSplit, Modifier.weight(1f)) {
+                val seed = firstRegisterOperand(selectedInsn) ?: "x0"
+                showTraceDialog = true
+                runTrace(seed)
             }
         }
 
@@ -830,6 +850,185 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        if (showTraceDialog) {
+            AlertDialog(onDismissRequest = { showTraceDialog = false }) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(max = dialogMaxHeight())
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Trace Value",
+                                    color = colors.primary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 20.sp
+                                )
+                                Text(
+                                    text = traceReport.function_name.ifBlank {
+                                        "0x${"%08X".format(traceReport.function_address)}"
+                                    },
+                                    color = colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            MetaChip(traceTarget.uppercase(), tone = MetaTone.Action)
+                        }
+
+                        if (traceReport.registers.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                traceReport.registers.forEach { reg ->
+                                    ChoiceChip(
+                                        label = reg,
+                                        selected = reg == traceTarget,
+                                        onClick = { if (reg != traceTarget) runTrace(reg) }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        val traceError = traceReport.error
+                        if (traceLoading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Walking the definition chain…",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else if (traceError != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.card, RoundedCornerShape(8.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = traceError,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.card, RoundedCornerShape(8.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Eyebrow("ORIGIN")
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = traceReport.origin,
+                                    color = colors.textPrimary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            if (traceReport.steps.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "The value is written here and used nowhere else.",
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                                    flingBehavior = rememberMomentumFlingBehavior(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    items(traceReport.steps) { step ->
+                                        FlatRow(
+                                            onClick = {
+                                                viewModel.selectFunction(
+                                                    step.address,
+                                                    "sub_${"%08X".format(step.address)}"
+                                                )
+                                                showTraceDialog = false
+                                            },
+                                            onClickLabel = "Jump to 0x${"%08X".format(step.address)}"
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    MetaChip(
+                                                        traceRoleLabel(step.role),
+                                                        tone = traceRoleTone(step.role)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        text = "0x${"%08X".format(step.address)}",
+                                                        color = colors.address,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = step.instruction,
+                                                    color = colors.textPrimary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = step.note,
+                                                    color = colors.textSecondary,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        DialogFooter {
+                            DialogCloseButton(onClick = { showTraceDialog = false })
+                        }
+                    }
+                }
+            }
+        }
+
         if (showFridaDialog) {
             AlertDialog(onDismissRequest = { showFridaDialog = false }) {
                 Surface(
@@ -1353,4 +1552,33 @@ private fun ActionPill(
             maxLines = 1
         )
     }
+}
+
+/** First register operand of an instruction (`x0`…`x30`, `wN`, `sp`), for
+ *  seeding the value trace from whatever the row shows. */
+private fun firstRegisterOperand(ins: Instruction?): String? {
+    val operands = ins?.op_str ?: return null
+    for (token in operands.split(',', ' ', '!', '[', ']', '{', '}')) {
+        val t = token.trim().trimStart('#').lowercase()
+        if (t == "sp") return "sp"
+        if (t.length in 2..3 && (t[0] == 'x' || t[0] == 'w' || t[0] == 'r') && t.drop(1).all { it.isDigit() }) {
+            return t
+        }
+    }
+    return null
+}
+
+private fun traceRoleLabel(role: String): String = when (role) {
+    "origin" -> "ORIGIN"
+    "modify" -> "MODIFY"
+    "use" -> "USE"
+    "call_arg" -> "CALL"
+    "return" -> "RETURN"
+    else -> role.uppercase()
+}
+
+private fun traceRoleTone(role: String): MetaTone = when (role) {
+    "origin" -> MetaTone.Action
+    "call_arg", "return" -> MetaTone.Annotation
+    else -> MetaTone.Muted
 }

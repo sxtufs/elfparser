@@ -12,6 +12,7 @@ pub mod apk;
 pub mod axml;
 pub mod batch;
 pub mod cross;
+pub mod dataflow;
 pub mod decompiler;
 pub mod disasm;
 pub mod discovery;

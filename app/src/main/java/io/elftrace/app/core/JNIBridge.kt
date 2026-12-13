@@ -107,6 +107,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Native Cross-References (XREF) & Call Hierarchy
         @JvmStatic private external fun getXrefs(handle: Long, address: Long): String
         @JvmStatic private external fun getHierarchy(handle: Long, address: Long): String
+        @JvmStatic private external fun traceValue0(handle: Long, address: Long, target: String): String
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         // Quick Patcher
@@ -289,6 +290,21 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             gson.fromJson(json, CallHierarchy::class.java) ?: CallHierarchy()
         } catch (e: Exception) {
             CallHierarchy()
+        }
+    }
+
+    /** Definition chain and uses of [target] (`x0`, `w0`, `[sp, #8]`) in the function containing [address]. */
+    fun traceValue(address: Long, target: String): TraceValueReport {
+        val json = try {
+            traceValue0(handle, address, target)
+        } catch (e: Exception) {
+            return TraceValueReport(target = target, error = e.message ?: "Trace failed")
+        }
+        return try {
+            gson.fromJson(json, TraceValueReport::class.java)
+                ?: TraceValueReport(target = target, error = "Empty trace response")
+        } catch (e: Exception) {
+            TraceValueReport(target = target, error = e.message ?: "Invalid trace response")
         }
     }
 

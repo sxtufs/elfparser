@@ -255,6 +255,23 @@ data class CallHierarchy(
     val callees: List<CalleeItem> = emptyList()
 )
 
+data class TraceStep(
+    val address: Long = 0,
+    val role: String = "",
+    val instruction: String = "",
+    val note: String = ""
+)
+
+data class TraceValueReport(
+    val function_address: Long = 0,
+    val function_name: String = "",
+    val target: String = "",
+    val origin: String = "",
+    val registers: List<String> = emptyList(),
+    val steps: List<TraceStep> = emptyList(),
+    val error: String? = null
+)
+
 data class PluginPatch(
     val mode: String = "",
     val value: String = "",

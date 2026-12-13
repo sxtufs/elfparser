@@ -1579,6 +1579,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Definition chain and uses of [target] in the function containing [address]. */
+    fun loadTraceValue(address: Long, target: String, onResult: (TraceValueReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) {
+                    onResult(TraceValueReport(target = target, error = "No binary loaded"))
+                }
+                return@launch
+            }
+            val report = b.traceValue(address, target)
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
     fun renameFunction(address: Long, newName: String, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
