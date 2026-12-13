@@ -317,6 +317,7 @@ const TOOL_NAMES: &[&str] = &[
     "decompile",
     "xrefs",
     "call_hierarchy",
+    "trace_value",
     "security_scan",
     "entropy",
     "strings",
@@ -438,6 +439,15 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address inside the function")
             }), &["path", "address"])
+        },
+        {
+            "name": "trace_value",
+            "description": "Definition chain and uses of a register or stack slot inside one function (AArch64 and ARM32). Reports the origin of the value and an ordered timeline of the instructions that define, change and read it.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Virtual address of the instruction that reads or writes the value"),
+                "target": string_prop("Register or stack slot to trace, e.g. x0, w8, [sp, #0x10]")
+            }), &["path", "address", "target"])
         },
         {
             "name": "security_scan",
@@ -1115,6 +1125,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "decompile" => tool_decompile(host, args),
         "xrefs" => tool_xrefs(host, args),
         "call_hierarchy" => tool_call_hierarchy(host, args),
+        "trace_value" => tool_trace_value(host, args),
         "security_scan" => tool_security_scan(host, args),
         "entropy" => tool_entropy(host, args),
         "strings" => tool_strings(host, args),
@@ -2549,6 +2560,41 @@ fn tool_call_hierarchy(host: &mut Host, args: &Value) -> Result<String, String> 
         "function_address": hex(hierarchy.function_address),
         "callers": callers,
         "callees": callees,
+    })
+    .to_string())
+}
+
+fn tool_trace_value(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let target = args
+        .get("target")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "missing string argument 'target'".to_string())?;
+    let ctx = host.context(&path)?;
+    let report = crate::dataflow::trace_value(ctx, address, target);
+    if let Some(error) = report.error.as_ref() {
+        return Ok(json!({ "error": error, "target": report.target }).to_string());
+    }
+    let steps: Vec<Value> = report
+        .steps
+        .iter()
+        .map(|s| {
+            json!({
+                "address": hex(s.address),
+                "role": s.role,
+                "instruction": s.instruction,
+                "note": s.note,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "function_name": report.function_name,
+        "function_address": hex(report.function_address),
+        "target": report.target,
+        "origin": report.origin,
+        "registers": report.registers,
+        "steps": steps,
     })
     .to_string())
 }

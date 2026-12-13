@@ -641,6 +641,36 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getHierarchy(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_traceValue0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+    target: JString,
+) -> jstring {
+    if handle == 0 {
+        return env
+            .new_string("{\"error\":\"Invalid handle\"}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    let target_text: String = match env.get_string(&target) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    let ctx = &*(handle as *const ElfContext);
+    guard_jstring(
+        &mut env,
+        "{\"error\":\"panic while tracing the value\"}",
+        |env| {
+            let report = crate::dataflow::trace_value(ctx, address as u64, &target_text);
+            let json = serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_pathToOffset0(
     mut env: JNIEnv,
     _class: JClass,
