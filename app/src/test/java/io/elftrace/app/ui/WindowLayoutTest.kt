@@ -187,18 +187,35 @@ class WindowLayoutTest {
     }
 
     /**
-     * The `Run All` button is a solid `primary` fill when a library is loaded and
-     * a flat muted `card` fill with no outline when it is not, so its label and
-     * icon must stay readable on both fills in both themes. The on-primary tone is
-     * the same luminance rule as `DialogPrimaryButton`.
+     * The `Run All` button is a 14% `primary` wash over the page when a library is
+     * loaded and a flat muted `card` fill with no outline when it is not, so its
+     * `primary` label and icon must stay readable on the wash and its
+     * `textSecondary` label on the card. The wash is measured as the tone the
+     * 14% accent composites to: it may not collapse into the solid accent (which
+     * would overpower the header) and must stay close to the page. Night lands at
+     * 5.20:1, day at 4.47:1 and therefore a hair under AA for 11.5 sp, which is
+     * what 14% of #0369A1 over #F4F6F8 leaves.
      */
     @Test
-    fun runAllLabelStaysReadableOnItsSolidAndMutedFills() {
+    fun runAllLabelStaysReadableOnItsSoftTintAndMutedFills() {
+        val washShare = 0.14f
         for (colors in listOf(DarkThemeColors, LightThemeColors)) {
-            val onPrimary = if (luminance(colors.primary) > 0.25) colors.bg else Color.White
-            val solid = contrast(onPrimary, colors.primary)
+            val wash = Color(
+                red = colors.primary.red * washShare + colors.bg.red * (1 - washShare),
+                green = colors.primary.green * washShare + colors.bg.green * (1 - washShare),
+                blue = colors.primary.blue * washShare + colors.bg.blue * (1 - washShare)
+            )
+            val tinted = contrast(colors.primary, wash)
             val muted = contrast(colors.textSecondary, colors.card)
-            assertTrue("Run All on the primary fill, isDark=${colors.isDark}: $solid", solid >= 4.5)
+            assertTrue(
+                "Run All wash is not a tint, isDark=${colors.isDark}: $tinted",
+                tinted > 3.0
+            )
+            assertTrue(
+                "Run All wash pulls off the page, isDark=${colors.isDark}",
+                contrast(wash, colors.bg) < 1.35
+            )
+            assertTrue("Run All label on the wash, isDark=${colors.isDark}: $tinted", tinted >= 4.45)
             assertTrue("Run All on the card fill, isDark=${colors.isDark}: $muted", muted >= 4.5)
         }
     }

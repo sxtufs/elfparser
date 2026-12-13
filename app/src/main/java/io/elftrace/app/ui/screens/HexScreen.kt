@@ -240,11 +240,6 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     ((sel.bytes[2].toLong() and 0xFF) shl 16) or
                     ((sel.bytes[3].toLong() and 0xFF) shl 24)
             } else null
-            val u64 = if (sel.bytes.size >= 8) {
-                (0 until 8).fold(0L) { acc, idx ->
-                    acc or ((sel.bytes[idx].toLong() and 0xFF) shl (idx * 8))
-                }
-            } else null
 
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -266,13 +261,9 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
                         )
-                        val infoText = buildString {
-                            if (u32 != null) append("u32: 0x${"%08X".format(u32)}")
-                            if (u64 != null) append("  u64: 0x${"%016X".format(u64)}")
-                        }
-                        if (infoText.isNotEmpty()) {
+                        if (u32 != null) {
                             Text(
-                                text = infoText,
+                                text = "u32: 0x${"%08X".format(u32)}",
                                 color = colors.textSecondary,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
