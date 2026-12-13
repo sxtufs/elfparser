@@ -5,6 +5,7 @@ import io.elftrace.app.core.models.ElfSectionDTO
 import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.screens.plural
+import io.elftrace.app.ui.screens.pluralNoun
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -117,6 +118,25 @@ class EmulationTextTest {
         assertEquals("0 MATCHES", plural(0, "match", "matches").uppercase())
         assertEquals("1 plugin", plural(1, "plugin"))
         assertEquals("3 plugins", plural(3, "plugin"))
+    }
+
+    @Test
+    fun countLabelsAgreeWithTheirNouns() {
+        assertEquals("1 block", plural(1, "block"))
+        assertEquals("8 blocks", plural(8, "block"))
+        assertEquals("1 byte", plural(1L, "byte"))
+        assertEquals("172 bytes", plural(172L, "byte"))
+        assertEquals("1 target", plural(1, "target"))
+        assertEquals("24 targets", plural(24, "target"))
+        assertEquals("1 caller", plural(1, "caller"))
+        assertEquals("8 callers", plural(8, "caller"))
+        assertEquals("1 dep", plural(1, "dep"))
+        assertEquals("12 deps", plural(12, "dep"))
+        assertEquals("31,428 strings", plural(31_428, "string"))
+        assertEquals("FINDING", pluralNoun(1, "finding").uppercase())
+        assertEquals("FINDINGS", pluralNoun(69, "finding").uppercase())
+        assertEquals("RULE", pluralNoun(1, "rule").uppercase())
+        assertEquals("RULES", pluralNoun(8, "rule").uppercase())
     }
 
     private fun image(vararg sections: ElfSectionDTO) = ElfInfo(sections = sections.toList())

@@ -24,10 +24,10 @@ pub fn emit_structured_c(
     out.push_str(&format!(
         "{}\n",
         codegen::c_comment(&format!(
-            "Address:  0x{:08x} - 0x{:08x} ({} bytes)",
+            "Address:  0x{:08x} - 0x{:08x} ({})",
             func.start_address,
             func.start_address + func.size,
-            func.size
+            crate::plural(func.size, "byte", "bytes")
         ))
     ));
     if goto_count > 0 {
@@ -38,8 +38,8 @@ pub fn emit_structured_c(
         out.push_str(&format!(
             "{}\n",
             codegen::c_comment(&format!(
-                "Note: {} goto(s) kept - shared exit/return tail not fully structured",
-                goto_count
+                "Note: {} kept - shared exit/return tail not fully structured",
+                crate::plural(goto_count as u64, "goto", "gotos")
             ))
         ));
     }

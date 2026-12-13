@@ -81,9 +81,9 @@ internal fun HermesRow(
                 when {
                     summary != null -> buildString {
                         append(formatCount(summary.functions))
-                        append(" functions · ")
+                        append(" ${pluralNoun(summary.functions, "function")} · ")
                         append(formatCount(summary.strings))
-                        append(" strings · ")
+                        append(" ${pluralNoun(summary.strings, "string")} · ")
                         append(formatSize(bundle.size))
                     }
 

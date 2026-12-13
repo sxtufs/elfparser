@@ -124,3 +124,34 @@ fn jni_entry_points_use_the_jni_h_signature() {
         "JNI_OnUnload must return void with its jni.h signature:\n{on_unload}"
     );
 }
+
+#[test]
+fn header_counts_agree_with_their_nouns() {
+    let ctx = ElfContext::stub();
+    let cg = CodeGenerator::new(&ctx, ArchKind::AArch64);
+
+    let mut one = synthetic("one_byte", 0, IrType::Int32);
+    one.size = 1;
+    one.blocks[0].end_address = 0x1001;
+    let single = cg.generate_c_pseudocode(&one);
+    assert!(
+        single.contains("(1 byte)"),
+        "a one-byte function must not read \"1 bytes\":\n{single}"
+    );
+
+    let mut many = synthetic("many_bytes", 0, IrType::Int32);
+    many.size = 172;
+    many.blocks[0].end_address = 0x1000 + 172;
+    let plural = cg.generate_c_pseudocode(&many);
+    assert!(
+        plural.contains("(172 bytes)"),
+        "a 172-byte function keeps the plural:\n{plural}"
+    );
+}
+
+#[test]
+fn plural_labels_agree_with_count() {
+    assert_eq!(elftrace::plural(1, "block", "blocks"), "1 block");
+    assert_eq!(elftrace::plural(8, "block", "blocks"), "8 blocks");
+    assert_eq!(elftrace::plural(0, "goto", "gotos"), "0 gotos");
+}

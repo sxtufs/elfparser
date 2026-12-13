@@ -184,7 +184,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "fn #${fn.id}   ${fn.paramCount} params   ${fn.size} B",
+                            text = "fn #${fn.id}   ${plural(fn.paramCount, "param")}   ${fn.size} B",
                             color = colors.textSecondary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,

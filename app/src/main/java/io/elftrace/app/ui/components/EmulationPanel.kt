@@ -25,6 +25,7 @@ import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.PathDecisionPoint
 import io.elftrace.app.core.models.PathToOffsetReport
+import io.elftrace.app.ui.screens.plural
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 
@@ -439,7 +440,7 @@ private fun EmuResultBody(
             EmuResultRow(
                 "Writes",
                 current.writes.joinToString(" · ") { "0x${"%08X".format(it.address)} +${it.size}" } +
-                    " (${current.write_bytes} bytes)",
+                    " (${plural(current.write_bytes, "byte")})",
                 colors
             )
         }
@@ -454,7 +455,7 @@ private fun EmuResultBody(
                 PanelLabel("TRACE", colors)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${current.trace.size} targets",
+                    text = plural(current.trace.size, "target"),
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )
