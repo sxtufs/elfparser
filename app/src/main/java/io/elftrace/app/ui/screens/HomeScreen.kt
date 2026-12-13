@@ -319,9 +319,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val headerCard: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = colors.card),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -962,7 +961,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = colors.card),
                                     shape = RoundedCornerShape(8.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
@@ -1058,7 +1056,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = colors.card),
                                     shape = RoundedCornerShape(8.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))

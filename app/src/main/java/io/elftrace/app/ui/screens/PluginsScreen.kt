@@ -442,7 +442,6 @@ internal fun PluginCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = colors.card),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
