@@ -146,10 +146,16 @@ impl Decoded {
     }
 
     fn is_copy(&self) -> bool {
-        matches!(
-            self.mnem.as_str(),
-            "mov" | "movz" | "movn" | "orr" | "orr.w"
-        ) && self.reads.len() <= 1
+        let is_move = match self.mnem.as_str() {
+            "mov" | "movz" | "movn" | "orr" | "orr.w" => true,
+            // Thumb-1 `movs Rd, Rm` (encoding `0x0000`..`0x00ff`) is the
+            // flag-setting register move; its immediate form (`movs r4, #1`)
+            // is not a copy of a tracked register.
+            "movs" => self.imm.is_none(),
+            _ => false,
+        };
+        is_move
+            && self.reads.len() <= 1
             && self.writes.len() == 1
             && self.mem_reads.is_empty()
             && self.mem_writes.is_empty()
@@ -279,9 +285,16 @@ pub fn canonical_target(target: &str, e_machine: u32) -> Option<String> {
     }
     if let Some(inner) = t.strip_prefix('[') {
         let inner = inner.strip_suffix(']')?;
-        let mut parts = inner.split(',');
-        let base = parts.next()?;
-        let disp = match parts.next() {
+        // Both spellings appear: `[rbp, #-0x8]` (what the dialog suggests) and
+        // the compact `[rbp-0x8]` (the exact form of the decoded notes).
+        let (base, raw_disp) = match inner.split_once(',') {
+            Some((base, raw)) => (base, Some(raw)),
+            None => match inner.rfind(['+', '-']) {
+                Some(cut) if cut > 0 => (&inner[..cut], Some(&inner[cut..])),
+                _ => (inner, None),
+            },
+        };
+        let disp = match raw_disp {
             Some(raw) => {
                 let raw = raw.trim_start_matches('#');
                 let (negative, digits) = match raw.strip_prefix('-') {
@@ -330,6 +343,23 @@ fn return_register(e_machine: u32) -> &'static str {
 
 fn arg_index(reg: &str, e_machine: u32) -> Option<usize> {
     arg_registers(e_machine).iter().position(|r| *r == reg)
+}
+
+/// The register an indirect call jumps through (`blr x8`, `blx r3`,
+/// `call rax`). A direct call encodes its target instead, and a memory-indirect
+/// call (`call [rsp+0x8]`) has no register target.
+fn indirect_call_target(ins: &Decoded, e_machine: u32) -> Option<String> {
+    if !ins.is_call() || ins.branch_target.is_some() {
+        return None;
+    }
+    let pointers: &[&str] = match e_machine {
+        AARCH64 | ARM32 => &["pc", "lr", "sp"],
+        _ => &["rsp", "esp", "rbp", "ebp", "rip", "eip"],
+    };
+    ins.reads
+        .iter()
+        .find(|reg| !pointers.contains(&reg.as_str()))
+        .cloned()
 }
 
 fn base_of(slot: &str) -> Option<&str> {
@@ -628,24 +658,42 @@ fn trace_forward(insns: &[Decoded], at: usize, target: &str, e_machine: u32) -> 
         }
 
         if ins.is_call() {
-            // The argument read is the use; the return value is a new value.
-            let arg_uses = live
-                .iter()
-                .filter(|v| !v.starts_with('[') && ins.reads.contains(*v))
-                .count();
-            for _ in 0..arg_uses {
+            // The call reads its target and its argument registers; the return
+            // value is a new value. A register target (`blr x8`) is a use even
+            // when the call is the selected instruction, because the call
+            // consumes it. Register arguments are only reported past the
+            // selection point (`index > at`): on the call itself a value in the
+            // return register is the callee's result, not an argument.
+            let target = indirect_call_target(ins, e_machine);
+            if let Some(reg) = target.as_deref() {
+                if live.contains(reg) {
+                    steps.push(TraceStep {
+                        address: ins.address,
+                        role: "call_arg".to_string(),
+                        instruction: ins.text.clone(),
+                        note: format!("indirect call target ({reg})"),
+                    });
+                }
+            }
+            if index > at {
                 let callee = ins
                     .branch_target
                     .map(|a| format!("call to 0x{a:x}"))
                     .unwrap_or_else(|| "indirect call".to_string());
-                steps.push(TraceStep {
-                    address: ins.address,
-                    role: "call_arg".to_string(),
-                    instruction: ins.text.clone(),
-                    note: format!("argument to {callee}"),
-                });
-            }
-            if index > at {
+                // AArch64/ARM32/x86-64 pass arguments in registers; the value
+                // is passed when it is live in one of them. 32-bit x86 uses
+                // the stack, so it has no argument registers to report.
+                for (position, reg) in arg_registers(e_machine).iter().enumerate() {
+                    if target.as_deref() == Some(*reg) || !live.contains(*reg) {
+                        continue;
+                    }
+                    steps.push(TraceStep {
+                        address: ins.address,
+                        role: "call_arg".to_string(),
+                        instruction: ins.text.clone(),
+                        note: format!("passed as arg{position} ({reg}) to {callee}"),
+                    });
+                }
                 for reg in arg_registers(e_machine) {
                     live.remove(*reg);
                 }
@@ -659,9 +707,17 @@ fn trace_forward(insns: &[Decoded], at: usize, target: &str, e_machine: u32) -> 
 
         let used_as_read = live.iter().any(|v| ins.reads.contains(v));
         let used_as_base = live.iter().any(|v| ins.mem_reads.contains(v));
+        // Tracing a slot itself: the load reads the slot's value, so it is not
+        // merely the base of the access.
+        let loaded_slot = live
+            .iter()
+            .find(|v| v.starts_with('[') && ins.mem_reads.contains(*v))
+            .cloned();
         if used_as_read || used_as_base {
             let note = if ins.is_conditional_branch() {
                 "branch condition".to_string()
+            } else if let Some(slot) = loaded_slot {
+                format!("loaded from {slot}")
             } else if used_as_base && !used_as_read {
                 "base address of a memory access".to_string()
             } else if ins.is_store() {
@@ -1481,5 +1537,132 @@ mod tests {
             canonical_target("[esp, #4]", X86).as_deref(),
             Some("[esp+0x4]")
         );
+    }
+
+    #[test]
+    fn direct_calls_report_abi_argument_registers() {
+        // mov x1, x0 ; bl #0x1104 ; ret — the value is arg0 and arg1 at once.
+        let insns = decode_aarch64(0x1000, &[0xAA00_03E1, 0x9400_0040, 0xD65F_03C0]);
+        let steps = trace_forward(&insns, 0, "x0", AARCH64);
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert_eq!(steps[0].role, "use");
+        assert_eq!(steps[1].role, "call_arg");
+        assert_eq!(steps[1].address, 0x1004);
+        assert_eq!(steps[1].note, "passed as arg0 (x0) to call to 0x1104");
+        assert_eq!(steps[2].note, "passed as arg1 (x1) to call to 0x1104");
+
+        // mov rsi, rdi ; call rel32 — System V arg0 and arg1.
+        let insns = decode_x86_64(
+            0x5000,
+            &[0x48, 0x89, 0xFE, 0xE8, 0x10, 0x00, 0x00, 0x00, 0xC3],
+        );
+        let steps = trace_forward(&insns, 0, "rdi", X86_64);
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert_eq!(steps[1].note, "passed as arg0 (rdi) to call to 0x5018");
+        assert_eq!(steps[2].note, "passed as arg1 (rsi) to call to 0x5018");
+
+        // 32-bit x86 passes arguments on the stack: no argument registers.
+        let insns = decode(
+            &[0x89, 0xC3, 0xE8, 0x10, 0x00, 0x00, 0x00],
+            0x4000,
+            X86,
+            false,
+        )
+        .expect("decode");
+        let steps = trace_forward(&insns, 0, "eax", X86);
+        assert!(steps.iter().all(|s| s.role != "call_arg"), "{steps:?}");
+    }
+
+    #[test]
+    fn indirect_calls_separate_the_target_register_from_arguments() {
+        // mov x20, x0 ; blr x20 ; ret — x20 jumps, x0 is arg0.
+        let insns = decode_aarch64(0x1000, &[0xAA00_03F4, 0xD63F_0280, 0xD65F_03C0]);
+        let steps = trace_forward(&insns, 0, "x0", AARCH64);
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert_eq!(steps[1].note, "indirect call target (x20)");
+        assert_eq!(steps[2].note, "passed as arg0 (x0) to indirect call");
+
+        // mov rax, rdi ; call rax — rax jumps, rdi is arg0.
+        let insns = decode_x86_64(0x6000, &[0x48, 0x89, 0xF8, 0xFF, 0xD0, 0xC3]);
+        let steps = trace_forward(&insns, 0, "rdi", X86_64);
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert_eq!(steps[1].note, "indirect call target (rax)");
+        assert_eq!(steps[2].note, "passed as arg0 (rdi) to indirect call");
+
+        // call rdi jumps through the traced value: that is the target, not an
+        // argument, even when the call is the selected instruction.
+        let insns = decode_x86_64(0x7000, &[0xFF, 0xD7, 0xC3]);
+        let steps = trace_forward(&insns, 0, "rdi", X86_64);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].note, "indirect call target (rdi)");
+    }
+
+    #[test]
+    fn thumb_movs_is_a_register_copy() {
+        // movs r4, r0 ; movs r5, r4 ; nop — Thumb-1 `movs Rd, Rm` aliases.
+        let insns =
+            decode(&[0x04, 0x00, 0x25, 0x00, 0x00, 0xBF], 0x3000, ARM32, true).expect("decode");
+        assert_eq!(insns[0].mnem, "movs");
+        let (origin, _) = trace_backward(&insns, 1, "r5", ARM32);
+        assert_eq!(origin, "function argument arg0 (r0)");
+        let steps = trace_forward(&insns, 0, "r0", ARM32);
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(steps[1].address, 0x3002);
+        assert_eq!(steps[1].role, "use");
+
+        // The immediate form is not a copy of a tracked register.
+        // movs r4, #1 ; nop
+        let insns = decode(&[0x01, 0x24, 0x00, 0xBF], 0x3100, ARM32, true).expect("decode");
+        assert!(!insns[0].is_copy(), "movs r4, #1 must not alias");
+    }
+
+    #[test]
+    fn compact_stack_slots_parse_like_the_notes() {
+        assert_eq!(
+            canonical_target("[rbp-0x8]", X86_64).as_deref(),
+            Some("[rbp-0x8]")
+        );
+        assert_eq!(
+            canonical_target("[rbp-0x8]", X86_64),
+            canonical_target("[rbp, #-0x8]", X86_64)
+        );
+        assert_eq!(
+            canonical_target("[sp+0x8]", AARCH64).as_deref(),
+            Some("[sp+0x8]")
+        );
+        assert_eq!(
+            canonical_target("[x29-0x10]", AARCH64).as_deref(),
+            Some("[x29-0x10]")
+        );
+        assert_eq!(
+            canonical_target("[esp+4]", X86).as_deref(),
+            Some("[esp+0x4]")
+        );
+        assert_eq!(canonical_target("[sp]", AARCH64).as_deref(), Some("[sp]"));
+
+        // The compact form addresses the exact slot a decode reports in its
+        // `stored to [...]` note.
+        let insns = decode(&[0x8B, 0x44, 0x24, 0x04], 0x6000, X86, false).expect("decode");
+        let slot = canonical_target("[esp+4]", X86).expect("slot");
+        assert!(
+            insns[0].mem_reads.contains(&slot),
+            "{:?}",
+            insns[0].mem_reads
+        );
+    }
+
+    #[test]
+    fn loading_from_a_tracked_slot_says_loaded_from() {
+        // ldr x9, [sp, #8]
+        let insns = decode_aarch64(0x1000, &[0xF940_07E9]);
+        assert!(insns[0].mem_reads.contains("[sp+0x8]"));
+        let steps = trace_forward(&insns, 0, "[sp+0x8]", AARCH64);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].role, "use");
+        assert_eq!(steps[0].note, "loaded from [sp+0x8]");
+
+        // The note names the slot the user asked for in either spelling.
+        let slot = canonical_target("[sp, #8]", AARCH64).expect("slot");
+        assert_eq!(slot, "[sp+0x8]");
     }
 }
