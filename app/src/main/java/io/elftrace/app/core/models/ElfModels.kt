@@ -21,12 +21,18 @@ data class ElfSectionDTO(
 )
 
 /** Instruction set of the open image, used for emulation register labels. */
-enum class EmuArch(val returnRegister: String, val maxArgs: Int, val argumentHint: String) {
-    AARCH64("x0", 8, "Comma-separated x0..x7 values, decimal or 0x hex"),
-    ARM32("r0", 4, "Comma-separated r0..r3 values (Thumb is detected from the symbol table)"),
-    X86_64("rax", 8, "Comma-separated: rdi, rsi, rdx, rcx, r8, r9, then stack slots"),
-    I386("eax", 8, "Comma-separated stack arguments, first argument first (cdecl)"),
-    UNKNOWN("x0", 8, "Comma-separated argument values, decimal or 0x hex");
+enum class EmuArch(
+    val returnRegister: String,
+    val maxArgs: Int,
+    val argumentHint: String,
+    /** Register the Trace dialog starts from on this ABI. */
+    val traceRegister: String,
+) {
+    AARCH64("x0", 8, "Comma-separated x0..x7 values, decimal or 0x hex", "x0"),
+    ARM32("r0", 4, "Comma-separated r0..r3 values (Thumb is detected from the symbol table)", "r0"),
+    X86_64("rax", 8, "Comma-separated: rdi, rsi, rdx, rcx, r8, r9, then stack slots", "rdi"),
+    I386("eax", 8, "Comma-separated stack arguments, first argument first (cdecl)", "eax"),
+    UNKNOWN("x0", 8, "Comma-separated argument values, decimal or 0x hex", "x0");
 
     companion object {
         fun of(eMachine: Int): EmuArch = when (eMachine) {

@@ -153,7 +153,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var showTraceDialog by remember { mutableStateOf(false) }
     var traceReport by remember { mutableStateOf(TraceValueReport()) }
     var traceLoading by remember { mutableStateOf(false) }
-    var traceTarget by remember { mutableStateOf("x0") }
+    // The seed register follows the loaded image's ABI: x0 has no meaning on
+    // ARM32 or x86, so a hardcoded one failed before the dialog could open.
+    val traceDefaultRegister = remember(elfInfo?.e_machine) { viewModel.traceDefaultRegister() }
+    var traceTarget by remember { mutableStateOf(traceDefaultRegister) }
+    LaunchedEffect(elfInfo) {
+        traceTarget = traceDefaultRegister
+        traceReport = TraceValueReport()
+    }
 
     fun runTrace(target: String) {
         traceTarget = target
@@ -280,7 +287,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 }
             }
             ActionPill("Trace", Icons.Default.CallSplit, Modifier.weight(1f)) {
-                val seed = firstRegisterOperand(selectedInsn) ?: "x0"
+                val seed = firstRegisterOperand(selectedInsn) ?: traceDefaultRegister
                 showTraceDialog = true
                 runTrace(seed)
             }
