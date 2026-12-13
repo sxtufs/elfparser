@@ -37,7 +37,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `decompile` | `path`?, `address` or `symbol`, `format` | `c` (default), `structured`, `linear`, `flowchart`, `disassembly` |
 | `xrefs` | `path`?, `address` | Every instruction referencing the address |
 | `call_hierarchy` | `path`?, `address` / `symbol` | Callers and callees |
-| `trace_value` | `path`?, `address`, `target` | Origin and uses of a register or stack slot (AArch64, ARM32) |
+| `trace_value` | `path`?, `address`, `target` | Origin and uses of a register or stack slot (AArch64, ARM32, x86-64, x86) |
 | `security_scan` | `path`? | Protection and packer findings |
 | `entropy` | `path`? | Section entropy |
 | `strings` | `path`?, `limit`, `min_length` | Extracted strings |
