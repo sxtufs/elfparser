@@ -159,7 +159,7 @@ fun McpServerDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = colors.card),
+            colors = CardDefaults.cardColors(containerColor = colors.surface),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
@@ -396,11 +396,10 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp)
-            // `surface` is white in light mode, the same colour as the dialog
-            // card, so the chip vanished there; `bg` plus a hairline reads as
-            // a field in both themes.
-            .background(if (colors.isDark) colors.surface else colors.bg, shape)
-            .border(1.dp, colors.border.copy(alpha = if (colors.isDark) 0f else 1f), shape)
+            // A field inside the surface dialog: the card step reads as a
+            // recessed box in both themes, so no per-theme branch is needed.
+            .background(colors.card, shape)
+            .border(1.dp, colors.border.copy(alpha = if (colors.isDark) 0.7f else 1f), shape)
             .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Text(
