@@ -6,19 +6,26 @@
 //! Capstone operand detail supplies the register reads/writes and the memory
 //! operands; the slicing itself is pure so it can be tested on decoded words.
 //!
-//! Scope: AArch64 and ARM32/Thumb, the two targets the Android app analyses.
+//! Scope: AArch64, ARM32/Thumb, x86-64 and x86, the targets the app analyses.
 //! Any other machine reports a single clean "unsupported" message instead of a
 //! half-resolved timeline.
 
 use crate::elf_parser::ElfContext;
 use capstone::arch::arm::ArmOperandType;
 use capstone::arch::arm64::Arm64OperandType;
+use capstone::arch::x86::X86OperandType;
 use capstone::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const AARCH64: u32 = 183;
 const ARM32: u32 = 40;
+const X86_64: u32 = 62;
+const X86: u32 = 3;
+
+/// Stack and frame bases whose slots are tracked through the store that filled
+/// them: `sp`/`x29` on AArch64, `r11`/`r7` on ARM32, `rsp`/`rbp` on x86.
+const STACK_BASES: [&str; 8] = ["sp", "x29", "r11", "r7", "rsp", "rbp", "esp", "ebp"];
 
 /// One point in a value's lifetime.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,12 +83,17 @@ impl Decoded {
     fn is_call(&self) -> bool {
         matches!(
             self.mnem.as_str(),
-            "bl" | "blr" | "blx" | "blraa" | "blraaz"
+            "bl" | "blr" | "blx" | "blraa" | "blraaz" | "call" | "callq" | "lcall"
         )
     }
 
     fn is_ret(&self) -> bool {
-        matches!(self.mnem.as_str(), "ret" | "retaa" | "retab" | "bx" | "pop")
+        match self.mnem.as_str() {
+            "ret" | "retf" | "iretq" | "iretd" | "retaa" | "retab" | "bx" => true,
+            // ARM's `pop {..., pc}` returns; x86's `pop rbp` does not.
+            "pop" => self.text.contains("pc"),
+            _ => false,
+        }
     }
 
     fn is_conditional_branch(&self) -> bool {
@@ -93,6 +105,10 @@ impl Decoded {
             || m == "tbnz"
             || m == "cbz.w"
             || m == "cbnz.w"
+            // x86: `jmp` is the unconditional form, every other `j*` is a
+            // condition; `loop` decrements and branches.
+            || (m.starts_with('j') && m != "jmp")
+            || m == "loop"
     }
 
     fn is_load(&self) -> bool {
@@ -108,6 +124,8 @@ impl Decoded {
             || m.starts_with("ld2")
             || m.starts_with("ld3")
             || m.starts_with("ld4")
+            // x86 has no `ldr`: a memory operand that is a source is a load.
+            || (!self.mem_reads.is_empty() && self.mem_writes.is_empty())
     }
 
     fn is_store(&self) -> bool {
@@ -124,6 +142,7 @@ impl Decoded {
             || m.starts_with("st4")
             || m.starts_with("stm")
             || m == "push"
+            || (!self.mem_writes.is_empty() && self.mem_reads.is_empty())
     }
 
     fn is_copy(&self) -> bool {
@@ -132,6 +151,8 @@ impl Decoded {
             "mov" | "movz" | "movn" | "orr" | "orr.w"
         ) && self.reads.len() <= 1
             && self.writes.len() == 1
+            && self.mem_reads.is_empty()
+            && self.mem_writes.is_empty()
     }
 
     fn is_immediate_only(&self) -> bool {
@@ -140,8 +161,9 @@ impl Decoded {
 }
 
 /// Canonical register name for the value model: AArch64 half registers fold
-/// into their parent (`w3` -> `x3`) and `sp`/`x29`/`x30` keep their own names,
-/// so a `str w0` and a later `ldr x2` hit the same value.
+/// into their parent (`w3` -> `x3`), x86 widths into their widest form
+/// (`edi`/`di`/`dil` -> `rdi`, `r8d` -> `r8`), and `sp`/`x29`/`x30` keep their
+/// own names, so a `str w0` and a later `ldr x2` hit the same value.
 pub fn canonical_reg(name: &str, e_machine: u32) -> Option<String> {
     let n = name.trim().to_ascii_lowercase();
     if n.is_empty() {
@@ -150,6 +172,8 @@ pub fn canonical_reg(name: &str, e_machine: u32) -> Option<String> {
     match e_machine {
         AARCH64 => aarch64_reg(&n),
         ARM32 => arm_reg(&n),
+        X86_64 => x86_64_reg(&n),
+        X86 => x86_reg(&n),
         _ => None,
     }
 }
@@ -192,6 +216,49 @@ fn arm_reg(n: &str) -> Option<String> {
     Some(format!("r{index}"))
 }
 
+/// x86-64: every width of a register is one value. The instruction pointer is
+/// not a value register here (`lea`/RIP operands resolve to an address).
+fn x86_64_reg(n: &str) -> Option<String> {
+    if let Some(rest) = n.strip_prefix('r') {
+        let digits = rest.trim_end_matches(['d', 'w', 'b']);
+        if !digits.is_empty() && digits.len() <= 2 {
+            if let Ok(index) = digits.parse::<u32>() {
+                if (8..=15).contains(&index) {
+                    return Some(format!("r{index}"));
+                }
+            }
+        }
+    }
+    let canon = match n {
+        "rax" | "eax" | "ax" | "al" | "ah" => "rax",
+        "rbx" | "ebx" | "bx" | "bl" | "bh" => "rbx",
+        "rcx" | "ecx" | "cx" | "cl" | "ch" => "rcx",
+        "rdx" | "edx" | "dx" | "dl" | "dh" => "rdx",
+        "rsi" | "esi" | "si" | "sil" => "rsi",
+        "rdi" | "edi" | "di" | "dil" => "rdi",
+        "rbp" | "ebp" | "bp" | "bpl" => "rbp",
+        "rsp" | "esp" | "sp" | "spl" => "rsp",
+        _ => return None,
+    };
+    Some(canon.to_string())
+}
+
+/// 32-bit x86: the `e`-registers and their 16/8-bit views fold together.
+fn x86_reg(n: &str) -> Option<String> {
+    let canon = match n {
+        "eax" | "ax" | "al" | "ah" => "eax",
+        "ebx" | "bx" | "bl" | "bh" => "ebx",
+        "ecx" | "cx" | "cl" | "ch" => "ecx",
+        "edx" | "dx" | "dl" | "dh" => "edx",
+        "esi" | "si" | "sil" => "esi",
+        "edi" | "di" | "dil" => "edi",
+        "ebp" | "bp" | "bpl" => "ebp",
+        "esp" | "sp" | "spl" => "esp",
+        _ => return None,
+    };
+    Some(canon.to_string())
+}
+
 /// Stable key for a stack or global slot, e.g. `[sp+0x10]`, `[x29-0x8]`.
 pub fn slot_key(base: &str, disp: i64) -> String {
     if disp > 0 {
@@ -203,8 +270,8 @@ pub fn slot_key(base: &str, disp: i64) -> String {
     }
 }
 
-/// Parse what the user typed (`x0`, `w0`, `[sp, #0x10]`) into a canonical
-/// register name or slot key.
+/// Parse what the user typed (`x0`, `w0`, `[sp, #0x10]`, `edi`, `[rbp-0x8]`)
+/// into a canonical register name or slot key.
 pub fn canonical_target(target: &str, e_machine: u32) -> Option<String> {
     let t = target.trim().to_ascii_lowercase().replace(' ', "");
     if t.is_empty() {
@@ -244,6 +311,10 @@ fn arg_registers(e_machine: u32) -> &'static [&'static str] {
     match e_machine {
         AARCH64 => &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"],
         ARM32 => &["r0", "r1", "r2", "r3"],
+        // System V AMD64 (the Android x86-64 ABI).
+        X86_64 => &["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
+        // 32-bit x86 passes arguments on the stack.
+        X86 => &[],
         _ => &[],
     }
 }
@@ -251,6 +322,8 @@ fn arg_registers(e_machine: u32) -> &'static [&'static str] {
 fn return_register(e_machine: u32) -> &'static str {
     match e_machine {
         ARM32 => "r0",
+        X86_64 => "rax",
+        X86 => "eax",
         _ => "x0",
     }
 }
@@ -428,6 +501,14 @@ fn classify_def(
         }
     }
 
+    // `lea rax, [rip+off]` / `lea rax, [0x...]` computes an address and never
+    // touches memory, so the resolved address is the value.
+    if ins.mnem == "lea" {
+        if let Some(address) = ins.imm {
+            return (format!("address 0x{address:x} ({written})"), follow);
+        }
+    }
+
     if ins.is_load() {
         if let Some(slot) = ins.mem_reads.iter().next() {
             if let Some(base) = base_of(slot) {
@@ -439,12 +520,21 @@ fn classify_def(
                     );
                 }
                 // A stack slot: keep walking to the store that filled it.
-                if matches!(base, "sp" | "x29" | "r11" | "r7") {
+                if STACK_BASES.contains(&base) {
                     follow.insert(slot.clone());
                 }
             }
             return (format!("memory load from {slot} into {written}"), follow);
         }
+    }
+
+    // `xor eax, eax` is the x86 zero idiom, not a read of the old value.
+    if ins.mnem == "xor"
+        && ins.reads.len() == 1
+        && ins.writes.len() == 1
+        && ins.reads.iter().eq(ins.writes.iter())
+    {
+        return (format!("immediate 0x0 into {written}"), follow);
     }
 
     if ins.is_immediate_only() {
@@ -596,26 +686,31 @@ fn trace_forward(insns: &[Decoded], at: usize, target: &str, e_machine: u32) -> 
             });
         }
 
-        // A copy moves the value on: stop watching the destination and follow
-        // the source instead.
-        if ins.is_copy() && index > at {
-            if let Some(dest) = ins.writes.iter().next().filter(|d| live.contains(*d)) {
-                if let Some(source) = ins.reads.iter().next().filter(|s| s != &dest) {
-                    live.remove(dest);
-                    live.insert(source.clone());
-                    continue;
+        // The instruction at `at` produces the value; it does not end it.
+        // Anywhere else a write that does not read the register replaces the
+        // value, so the old value stops here (`mov x0, sp`, `ldr x0, [x1]`,
+        // `mov rax, 0`). A read-modify-write (`add x0, x0, #1`) is not a kill.
+        if index > at {
+            for written in ins.writes.iter() {
+                if !ins.reads.contains(written) {
+                    live.remove(written);
                 }
             }
         }
 
-        // The instruction at `at` produces the value; it does not end it.
-        if index > at {
-            for written in ins.writes.iter() {
-                live.remove(written);
+        // A copy keeps the value in the source and puts a copy of it in the
+        // destination, so both registers carry the value afterwards
+        // (`mov x19, x0` aliases x19). A store writes memory, not a register.
+        if ins.is_copy() && ins.reads.iter().any(|r| live.contains(r)) {
+            for dest in ins.writes.iter() {
+                if !ins.reads.contains(dest) {
+                    live.insert(dest.clone());
+                }
             }
-            if live.is_empty() {
-                break;
-            }
+        }
+
+        if index > at && live.is_empty() {
+            break;
         }
     }
 
@@ -648,9 +743,19 @@ pub fn decode(
                 .build()
                 .map_err(|e| format!("Failed to create ARM Capstone: {e}"))?
         }
+        X86_64 => Capstone::new()
+            .x86()
+            .mode(arch::x86::ArchMode::Mode64)
+            .build()
+            .map_err(|e| format!("Failed to create X86_64 Capstone: {e}"))?,
+        X86 => Capstone::new()
+            .x86()
+            .mode(arch::x86::ArchMode::Mode32)
+            .build()
+            .map_err(|e| format!("Failed to create X86 Capstone: {e}"))?,
         other => {
             return Err(format!(
-                "Trace Value supports AArch64 and ARM32 only; this file is {} (e_machine {other})",
+                "Trace Value supports AArch64, ARM32, x86-64 and x86 only; this file is {} (e_machine {other})",
                 crate::elf_parser::arch_name(other)
             ))
         }
@@ -699,7 +804,13 @@ pub fn decode(
                     }
                 }
             }
-            decode_operands(&cs, &detail, e_machine, &mut decoded);
+            decode_operands(
+                &cs,
+                &detail,
+                e_machine,
+                insn.address() + insn.bytes().len() as u64,
+                &mut decoded,
+            );
         }
 
         out.push(decoded);
@@ -707,7 +818,13 @@ pub fn decode(
     Ok(out)
 }
 
-fn decode_operands(cs: &Capstone, detail: &InsnDetail, e_machine: u32, decoded: &mut Decoded) {
+fn decode_operands(
+    cs: &Capstone,
+    detail: &InsnDetail,
+    e_machine: u32,
+    insn_end: u64,
+    decoded: &mut Decoded,
+) {
     // A store writes memory, a load reads it. Capstone lists the operands in
     // assembly order, which differs between the store and load forms.
     let memory_is_write = decoded.is_store() && !decoded.is_load();
@@ -785,7 +902,116 @@ fn decode_operands(cs: &Capstone, detail: &InsnDetail, e_machine: u32, decoded: 
                 }
             }
         }
+        X86_64 | X86 => {
+            if let Some(arch) = detail.arch_detail().x86() {
+                for (index, op) in arch.operands().enumerate() {
+                    match op.op_type {
+                        X86OperandType::Imm(value) => decoded.imm = Some(value as u64),
+                        X86OperandType::Mem(mem) => {
+                            let (slot, regs) = x86_mem(cs, &mem, insn_end, e_machine);
+                            decoded.reads.extend(regs);
+                            // `lea` computes an address and reads no memory.
+                            if decoded.mnem == "lea" {
+                                if let Some(address) = x86_effective_address(cs, &mem, insn_end) {
+                                    decoded.imm = Some(address);
+                                }
+                                continue;
+                            }
+                            if let Some(slot) = slot {
+                                // Intel syntax: a memory operand in position 0
+                                // is the destination (a store).
+                                if index == 0 {
+                                    decoded.mem_writes.insert(slot);
+                                } else {
+                                    decoded.mem_reads.insert(slot);
+                                }
+                            }
+                        }
+                        X86OperandType::Reg(reg) if index == 0 && decoded.writes.is_empty() => {
+                            if let Some(name) = cs.reg_name(reg) {
+                                if let Some(canon) = canonical_reg(&name, e_machine) {
+                                    decoded.writes.insert(canon);
+                                }
+                            }
+                        }
+                        X86OperandType::Reg(_) => {}
+                        _ => {}
+                    }
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// Slot key for an x86 memory operand, plus the registers it reads. A
+/// RIP-relative operand resolves to its absolute address (`[0x...]`), as does
+/// a plain absolute displacement; `[rsp+0x10]` / `[rbp-0x8]` keep their base.
+fn x86_mem(
+    cs: &Capstone,
+    mem: &capstone::arch::x86::X86OpMem,
+    insn_end: u64,
+    e_machine: u32,
+) -> (Option<String>, BTreeSet<String>) {
+    let mut regs = BTreeSet::new();
+    let base_id = mem.base();
+    let mut base_name = None;
+    for id in [base_id, mem.index()] {
+        if let Some(name) = cs.reg_name(id) {
+            if id == base_id {
+                base_name = Some(name.clone());
+            }
+            // A RIP base is a position, not a value to follow.
+            if let Some(canon) = canonical_reg(&name, e_machine) {
+                regs.insert(canon);
+            }
+        }
+    }
+    let disp = mem.disp();
+    let index = cs
+        .reg_name(mem.index())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| canonical_reg(&name, e_machine));
+    let slot = match base_name.as_deref() {
+        Some("rip") | Some("eip") => {
+            let target = insn_end.wrapping_add_signed(disp);
+            Some(slot_key(&format!("0x{target:x}"), 0))
+        }
+        _ => {
+            // An indexed access keeps the index in the key, so `[rbp+rax*8]`
+            // and `[rbp+rdx*8]` are not the same slot.
+            let key_base = match (
+                base_name
+                    .as_deref()
+                    .and_then(|n| canonical_reg(n, e_machine)),
+                index,
+            ) {
+                (Some(base), Some(index)) => Some(format!("{base}+{index}*{}", mem.scale())),
+                (Some(base), None) => Some(base),
+                (None, Some(index)) => Some(format!("{index}*{}", mem.scale())),
+                (None, None) => None,
+            };
+            match key_base {
+                Some(base) => Some(slot_key(&base, disp)),
+                None if disp != 0 => Some(slot_key(&format!("0x{:x}", disp as u64), 0)),
+                None => None,
+            }
+        }
+    };
+    (slot, regs)
+}
+
+/// Absolute address computed by `lea` when it has no register base.
+fn x86_effective_address(
+    cs: &Capstone,
+    mem: &capstone::arch::x86::X86OpMem,
+    insn_end: u64,
+) -> Option<u64> {
+    let disp = mem.disp();
+    match cs.reg_name(mem.base()).as_deref() {
+        Some("rip") | Some("eip") => Some(insn_end.wrapping_add_signed(disp)),
+        Some(_) => None,
+        None => Some(disp as u64),
     }
 }
 
@@ -797,12 +1023,12 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         Err(err) => return TraceValueReport::failed(0, target, format!("Invalid ELF: {err}")),
     };
     let e_machine = info.e_machine;
-    if e_machine != AARCH64 && e_machine != ARM32 {
+    if !matches!(e_machine, AARCH64 | ARM32 | X86_64 | X86) {
         return TraceValueReport::failed(
             0,
             target,
             format!(
-                "Trace Value supports AArch64 and ARM32 only; this file is {} (e_machine {e_machine})",
+                "Trace Value supports AArch64, ARM32, x86-64 and x86 only; this file is {} (e_machine {e_machine})",
                 crate::elf_parser::arch_name(e_machine)
             ),
         );
@@ -864,7 +1090,13 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
     let mut registers: Vec<String> = insns
         .iter()
         .flat_map(|i| i.writes.iter().chain(i.reads.iter()).cloned())
-        .filter(|r| !r.starts_with('[') && r != "pc" && r != "lr" && r != "sp")
+        .filter(|r| {
+            !r.starts_with('[')
+                && !matches!(
+                    r.as_str(),
+                    "pc" | "lr" | "sp" | "rsp" | "rbp" | "esp" | "ebp"
+                )
+        })
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect();
@@ -896,14 +1128,26 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
 }
 
 fn reg_sort_key(reg: &str) -> (u8, u32) {
-    let (kind, digits) = match reg.strip_prefix('x') {
-        Some(d) => (0u8, d),
-        None => match reg.strip_prefix('r') {
-            Some(d) => (1u8, d),
-            None => (2u8, reg),
-        },
-    };
-    (kind, digits.parse::<u32>().unwrap_or(99))
+    if let Some(digits) = reg.strip_prefix('x') {
+        return (0, digits.parse::<u32>().unwrap_or(99));
+    }
+    if let Some(digits) = reg.strip_prefix('r') {
+        if let Ok(index) = digits.parse::<u32>() {
+            return (1, index);
+        }
+    }
+    const X86_64_ORDER: [&str; 16] = [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
+        "r13", "r14", "r15",
+    ];
+    if let Some(index) = X86_64_ORDER.iter().position(|r| *r == reg) {
+        return (2, index as u32);
+    }
+    const X86_ORDER: [&str; 8] = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"];
+    if let Some(index) = X86_ORDER.iter().position(|r| *r == reg) {
+        return (3, index as u32);
+    }
+    (4, 99)
 }
 
 #[cfg(test)]
@@ -920,6 +1164,10 @@ mod tests {
 
     fn decode_aarch64(base: u64, words: &[u32]) -> Vec<Decoded> {
         decode(&encode(words), base, AARCH64, false).expect("decode")
+    }
+
+    fn decode_x86_64(base: u64, bytes: &[u8]) -> Vec<Decoded> {
+        decode(bytes, base, X86_64, false).expect("decode")
     }
 
     #[test]
@@ -1017,10 +1265,136 @@ mod tests {
     }
 
     #[test]
-    fn x86_reports_unsupported_instead_of_a_partial_timeline() {
-        let err = decode(&encode(&[0x9090_9090]), 0x1000, 62, false).unwrap_err();
+    fn overwriting_a_register_ends_its_forward_lifetime() {
+        // mov x19, x0 ; mov x0, sp ; str x1, [sp, #8] ; ret
+        let insns = decode_aarch64(
+            0x6000,
+            &[0xAA00_03F3, 0x9100_03E0, 0xF900_07E1, 0xD65F_03C0],
+        );
+        let steps = trace_forward(&insns, 0, "x0", AARCH64);
+
+        // The reg-reg copy is the use, and it keeps the value in x19.
+        assert_eq!(steps[0].address, 0x6000);
+        assert_eq!(steps[0].role, "use");
+
+        // `mov x0, sp` replaces x0; it does not read the old value, so it is
+        // not a use, and `sp` is not followed under x0 (the `str` through sp
+        // would otherwise look like a use).
         assert!(
-            err.contains("supports AArch64 and ARM32 only"),
+            !steps.iter().any(|s| s.address == 0x6004),
+            "mov x0, sp must not be a use: {steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|s| s.address == 0x6008),
+            "sp must not be tracked under x0: {steps:?}"
+        );
+
+        // Only the alias carries the value from here on.
+        let ret = steps
+            .iter()
+            .find(|s| s.role == "return")
+            .expect("return step");
+        assert_eq!(ret.note, "live in x19 at return");
+    }
+
+    #[test]
+    fn x86_64_follows_registers_and_rip_relative_lea() {
+        // mov rax, rdi ; mov [rbp-8], rax ; mov rbx, rax ; ret
+        let insns = decode_x86_64(
+            0x7000,
+            &[
+                0x48, 0x89, 0xF8, // mov rax, rdi
+                0x48, 0x89, 0x45, 0xF8, // mov [rbp-8], rax
+                0x48, 0x89, 0xC3, // mov rbx, rax
+                0xC3, // ret
+            ],
+        );
+        assert_eq!(insns.len(), 4);
+        assert!(insns[1].mem_writes.contains("[rbp-0x8]"), "{:?}", insns[1]);
+        assert!(insns[2].reads.contains("rax"));
+
+        let (origin, _) = trace_backward(&insns, 0, "rax", X86_64);
+        assert_eq!(origin, "function argument arg0 (rdi)");
+
+        let steps = trace_forward(&insns, 0, "rax", X86_64);
+        assert_eq!(steps[0].note, "stored to [rbp-0x8]");
+        assert_eq!(steps[1].note, "used by mov");
+        assert_eq!(steps.last().unwrap().role, "return");
+        assert_eq!(steps.last().unwrap().note, "returned in rax");
+
+        // lea rax, [rip+0x10] at 0x7100 (7 bytes) -> 0x7117
+        let insns = decode_x86_64(0x7100, &[0x48, 0x8D, 0x05, 0x10, 0x00, 0x00, 0x00]);
+        assert_eq!(insns[0].imm, Some(0x7117));
+        assert!(insns[0].mem_reads.is_empty());
+        let (origin, _) = trace_backward(&insns, 0, "rax", X86_64);
+        assert_eq!(origin, "address 0x7117 (rax)");
+    }
+
+    #[test]
+    fn x86_64_and_x86_follow_stack_slots() {
+        // mov [rbp-8], rsi ; mov rax, [rbp-8] ; ret
+        let insns = decode_x86_64(
+            0x7200,
+            &[
+                0x48, 0x89, 0x75, 0xF8, // mov [rbp-8], rsi
+                0x48, 0x8B, 0x45, 0xF8, // mov rax, [rbp-8]
+                0xC3, // ret
+            ],
+        );
+        assert!(insns[0].mem_writes.contains("[rbp-0x8]"), "{:?}", insns[0]);
+        assert!(insns[1].mem_reads.contains("[rbp-0x8]"), "{:?}", insns[1]);
+        let (origin, _) = trace_backward(&insns, 1, "rax", X86_64);
+        assert_eq!(origin, "function argument arg1 (rsi)");
+
+        // Indexed accesses keep the index in the slot key.
+        let insns = decode_x86_64(
+            0x7400,
+            &[
+                0x48, 0x8B, 0x44, 0xC5, 0xF0, // mov rax, [rbp+rax*8-0x10]
+                0x48, 0x8B, 0x44, 0xD5, 0xF0, // mov rax, [rbp+rdx*8-0x10]
+            ],
+        );
+        assert!(
+            insns[0].mem_reads.contains("[rbp+rax*8-0x10]"),
+            "{:?}",
+            insns[0]
+        );
+        assert!(
+            insns[1].mem_reads.contains("[rbp+rdx*8-0x10]"),
+            "{:?}",
+            insns[1]
+        );
+
+        // 32-bit: mov eax, [esp+4] ; mov [ebp-4], eax ; mov edx, [ebp-4] ; ret
+        let insns = decode(
+            &[
+                0x8B, 0x44, 0x24, 0x04, // mov eax, [esp+4]
+                0x89, 0x45, 0xFC, // mov [ebp-4], eax
+                0x8B, 0x55, 0xFC, // mov edx, [ebp-4]
+                0xC3, // ret
+            ],
+            0x7300,
+            X86,
+            false,
+        )
+        .expect("decode");
+        assert!(insns[0].writes.contains("eax"), "{:?}", insns[0]);
+        assert!(insns[0].mem_reads.contains("[esp+0x4]"), "{:?}", insns[0]);
+
+        let (origin, _) = trace_backward(&insns, 0, "eax", X86);
+        assert_eq!(origin, "memory load from [esp+0x4] into eax");
+
+        // The stack slot follows its store back to that load.
+        let (origin, _) = trace_backward(&insns, 2, "[ebp-0x4]", X86);
+        assert_eq!(origin, "memory load from [esp+0x4] into eax");
+    }
+
+    #[test]
+    fn unsupported_machines_get_one_clean_message() {
+        // e_machine 8 is MIPS.
+        let err = decode(&encode(&[0x9090_9090]), 0x1000, 8, false).unwrap_err();
+        assert!(
+            err.contains("supports AArch64, ARM32, x86-64 and x86 only"),
             "unexpected error: {err}"
         );
     }
@@ -1036,8 +1410,24 @@ mod tests {
         assert_eq!(canonical_target("q0", AARCH64), None);
         assert_eq!(canonical_target("r0", ARM32).as_deref(), Some("r0"));
         assert_eq!(canonical_target("r13", ARM32).as_deref(), Some("sp"));
-        // x86 is out of scope for now, so its registers are not canonicalised.
-        assert_eq!(canonical_target("eax", 62), None);
-        assert_eq!(canonical_target("r8d", 62), None);
+
+        // x86-64 widths fold into one value; the pointer registers stay named.
+        assert_eq!(canonical_target("EAX", X86_64).as_deref(), Some("rax"));
+        assert_eq!(canonical_target("edi", X86_64).as_deref(), Some("rdi"));
+        assert_eq!(canonical_target("r8d", X86_64).as_deref(), Some("r8"));
+        assert_eq!(canonical_target("ah", X86_64).as_deref(), Some("rax"));
+        assert_eq!(canonical_target("rsp", X86_64).as_deref(), Some("rsp"));
+        assert_eq!(
+            canonical_target("[rbp, #-0x8]", X86_64).as_deref(),
+            Some("[rbp-0x8]")
+        );
+
+        // 32-bit x86 keeps its `e` names.
+        assert_eq!(canonical_target("EDI", X86).as_deref(), Some("edi"));
+        assert_eq!(canonical_target("ax", X86).as_deref(), Some("eax"));
+        assert_eq!(
+            canonical_target("[esp, #4]", X86).as_deref(),
+            Some("[esp+0x4]")
+        );
     }
 }

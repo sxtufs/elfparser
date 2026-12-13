@@ -442,11 +442,11 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "trace_value",
-            "description": "Definition chain and uses of a register or stack slot inside one function (AArch64 and ARM32). Reports the origin of the value and an ordered timeline of the instructions that define, change and read it.",
+            "description": "Definition chain and uses of a register or stack slot inside one function (AArch64, ARM32, x86-64 and x86). Reports the origin of the value and an ordered timeline of the instructions that define, change and read it.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address of the instruction that reads or writes the value"),
-                "target": string_prop("Register or stack slot to trace, e.g. x0, w8, [sp, #0x10]")
+                "target": string_prop("Register or stack slot to trace, e.g. x0, w8, [sp, #0x10], edi, [rbp-0x8]")
             }), &["path", "address", "target"])
         },
         {
