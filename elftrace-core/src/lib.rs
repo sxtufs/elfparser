@@ -2,6 +2,12 @@
 // The tools/list schema is one json! literal, which needs more macro recursion
 // than the default 128 once every tool is declared.
 #![recursion_limit = "256"]
+
+/// `"1 block"` / `"8 blocks"`: a count always agrees with the noun it labels.
+pub fn plural(count: u64, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
 pub mod apk;
 pub mod axml;
 pub mod batch;

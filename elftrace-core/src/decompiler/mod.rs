@@ -286,10 +286,10 @@ pub fn generate_disassembly_text(ctx: &ElfContext, address: u64) -> String {
     let mut out = String::new();
     out.push_str(&format!("; Function: {}\n", fn_range.name));
     out.push_str(&format!(
-        "; Address:  0x{:08x} - 0x{:08x} ({} bytes)\n\n",
+        "; Address:  0x{:08x} - 0x{:08x} ({})\n\n",
         fn_range.start,
         fn_range.start + fn_range.size,
-        fn_range.size
+        crate::plural(fn_range.size, "byte", "bytes")
     ));
     out.push_str(&format!("{}:\n", fn_range.name));
 
@@ -453,8 +453,8 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     out.push_str(&format!(
         "{}\n\n",
         codegen::c_comment(&format!(
-            "{} blocks · {} B · 0x{:08x} - 0x{:08x}",
-            blocks.len(),
+            "{} · {} B · 0x{:08x} - 0x{:08x}",
+            crate::plural(blocks.len() as u64, "block", "blocks"),
             fn_range.size,
             fn_range.start,
             fn_range.start + fn_range.size

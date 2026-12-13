@@ -736,8 +736,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 }
                 if run.skipped_relocations > 0 {
                     warnings.push(serde_json::json!(format!(
-                        "{} unresolved relocations",
-                        run.skipped_relocations
+                        "{} unresolved",
+                        crate::plural(run.skipped_relocations, "relocation", "relocations")
                     )));
                 }
                 if let Some(note) = &run.construct_note {

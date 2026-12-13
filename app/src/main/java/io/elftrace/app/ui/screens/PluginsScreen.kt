@@ -878,6 +878,3 @@ private fun RhaiEditorDialog(
         }
     }
 }
-
-internal fun plural(count: Int, noun: String, pluralNoun: String = noun + "s"): String =
-    if (count == 1) "$count $noun" else "$count $pluralNoun"

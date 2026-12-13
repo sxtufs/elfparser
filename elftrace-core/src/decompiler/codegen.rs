@@ -213,10 +213,10 @@ impl<'a> CodeGenerator<'a> {
         out.push_str(&format!(
             "{}\n\n",
             c_comment(&format!(
-                "Address:  0x{:08x} - 0x{:08x} ({} bytes)",
+                "Address:  0x{:08x} - 0x{:08x} ({})",
                 func.start_address,
                 func.start_address + func.size,
-                func.size
+                crate::plural(func.size, "byte", "bytes")
             ))
         ));
 
@@ -1213,8 +1213,10 @@ impl<'a> CodeGenerator<'a> {
         out.push_str(&format!(
             "{}\n\n",
             c_comment(&format!(
-                "Section:     {} (0x{:08x}, {} bytes)",
-                sec_name, address, size
+                "Section:     {} (0x{:08x}, {})",
+                sec_name,
+                address,
+                crate::plural(size, "byte", "bytes")
             ))
         ));
 

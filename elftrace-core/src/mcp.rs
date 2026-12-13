@@ -2131,8 +2131,12 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
     }
     if run.skipped_relocations > 0 {
         warnings.push(format!(
-            "{} dynamic relocation(s) were left unresolved (unsupported type or outside the image); calls through them may fault",
-            run.skipped_relocations
+            "{} left unresolved (unsupported type or outside the image); calls through them may fault",
+            crate::plural(
+                run.skipped_relocations,
+                "dynamic relocation",
+                "dynamic relocations"
+            )
         ));
     }
     if let Some(note) = &run.construct_note {
@@ -2149,8 +2153,8 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
     }
     if run.imports_called.is_empty() && run.stub_imports > 0 {
         warnings.push(format!(
-            "{} import stub(s) were prepared but none were called",
-            run.stub_imports
+            "{} prepared but none were called",
+            crate::plural(run.stub_imports as u64, "import stub", "import stubs")
         ));
     }
 

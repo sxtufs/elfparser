@@ -590,8 +590,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         if (elfInfo != null) {
             val info = elfInfo!!
             val archName = archLabel(info.e_machine)
-            val depCount = if (info.libraries.size == 1) "1 dep" else "${info.libraries.size} deps"
-            val symCount = if (info.syms.size == 1) "1 sym" else "${info.syms.size} syms"
+            val depCount = plural(info.libraries.size, "dep")
+            val symCount = plural(info.syms.size, "sym")
             // One compact bar for the loaded file. Tapping it opens the layout
             // sheet that holds dependencies, segments, sections and the header
             // facts; the occasional actions sit under ⋮ so the bar costs 44 dp
@@ -658,11 +658,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         } else if (hermesSummary != null) {
             val summary = hermesSummary!!
-            val funcs = if (summary.functionCount == 1) {
-                "1 func"
-            } else {
-                "${formatCount(summary.functionCount)} funcs"
-            }
+            val funcs = plural(summary.functionCount, "func")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

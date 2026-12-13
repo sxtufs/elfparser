@@ -367,7 +367,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         }
                                         viewModel.patchHexBytes(row.address, newBytes) { ok ->
                                             if (ok) {
-                                                Toast.makeText(context, "Patched ${newBytes.size} bytes", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Patched ${plural(newBytes.size, "byte")}", Toast.LENGTH_SHORT).show()
                                                 editingRow = null
                                             } else {
                                                 Toast.makeText(context, "Patch failed", Toast.LENGTH_SHORT).show()

@@ -148,7 +148,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = fn?.let {
-                            "fn #${it.id}  ${it.paramCount} params  ${it.registers} regs  ${it.size} B"
+                            "fn #${it.id}  ${plural(it.paramCount, "param")}  ${plural(it.registers, "reg")}  ${it.size} B"
                         } ?: summary?.file.orEmpty(),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
@@ -585,14 +585,14 @@ internal fun HermesPatchEditor(
                             Text(
                                 text = "${function.name.ifBlank { "fn_${function.id}" }} is " +
                                     "${hasmBytes(disassembly.hasm) / 1024} KB across " +
-                                    "${"%,d".format(hasmLines(disassembly.hasm))} lines.",
+                                    "${plural(hasmLines(disassembly.hasm), "line")}.",
                                 color = colors.textPrimary,
                                 fontSize = 12.sp
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "Editing it as one document is disabled above " +
-                                    "${HASM_MAX_BYTES / 1024} KB or ${"%,d".format(HASM_MAX_LINES)} lines. " +
+                                    "${HASM_MAX_BYTES / 1024} KB or ${plural(HASM_MAX_LINES, "line")}. " +
                                     "Close this and tap the instruction you want to patch in Disasm.",
                                 color = colors.textSecondary,
                                 fontSize = 11.5.sp,
@@ -884,7 +884,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (total > rows.size) "${rows.size} of $total strings" else "$total strings",
+                        text = if (total > rows.size) "${rows.size} of ${plural(total, "string")}" else plural(total, "string"),
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
                         modifier = Modifier.padding(horizontal = 2.dp)
@@ -1277,11 +1277,9 @@ internal fun HermesCallRow(ref: HermesFunctionRef, onClick: () -> Unit) {
 }
 
 /** "2 callers · 1 closure", for the sheet's subtitle line. */
-internal fun callsSummary(calls: HermesFunctionCalls): String {
-    fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
-    return count(calls.callers.size, "caller", "callers") + " · " +
-        count(calls.closures.size, "closure", "closures")
-}
+internal fun callsSummary(calls: HermesFunctionCalls): String =
+    plural(calls.callers.size, "caller") + " · " +
+        plural(calls.closures.size, "closure")
 
 /**
  * One-line search field with the Files search bar's shape: 40 dp tall, no
@@ -1505,7 +1503,7 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             )
             Spacer(Modifier.width(16.dp))
             Text(
-                text = "${page?.length ?: 0} of ${page?.total ?: 0} bytes",
+                text = "${page?.length ?: 0} of ${plural(page?.total ?: 0, "byte")}",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = colors.textSecondary

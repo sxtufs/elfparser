@@ -215,7 +215,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                     if (fn.size > 0) {
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "${fn.size} bytes",
+                                            text = plural(fn.size, "byte"),
                                             color = colors.textSecondary,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 10.sp
