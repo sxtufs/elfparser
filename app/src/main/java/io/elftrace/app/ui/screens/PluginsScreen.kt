@@ -677,21 +677,25 @@ private fun PluginFindingRow(
                 )
             }
             if (finding.patch != null && finding.address != 0L) {
-                // The whole card jumps to the function, so the only action left
-                // here is the patch itself, right-aligned under Patch All.
+                // The whole card jumps to the function, so the bottom row is the
+                // patch kind as a metadata tag plus the one action, right-aligned
+                // under Patch All.
                 Spacer(Modifier.height(6.dp))
+                val patchKind = when (finding.patch.value.lowercase()) {
+                    "ret_true", "return_true", "true" -> "TRUE"
+                    "ret_false", "return_false", "false" -> "FALSE"
+                    "ret_void", "return_void", "void" -> "VOID"
+                    "nop" -> "NOP"
+                    else -> finding.patch.value.uppercase().takeIf { it.isNotBlank() }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = if (patchKind == null) Arrangement.End else Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val patchKind = when (finding.patch.value.lowercase()) {
-                        "ret_true", "return_true", "true" -> "True"
-                        "ret_false", "return_false", "false" -> "False"
-                        "ret_void", "return_void", "void" -> "Void"
-                        "nop" -> "NOP"
-                        else -> finding.patch.value.ifBlank { null }
+                    if (patchKind != null) {
+                        MetaChip(patchKind, tone = MetaTone.Muted)
                     }
-                    val patchLabel = if (patchKind == null) "Patch" else "Patch ($patchKind)"
                     Button(
                         onClick = onPatch,
                         shape = RoundedCornerShape(8.dp),
@@ -699,10 +703,10 @@ private fun PluginFindingRow(
                             containerColor = colors.primary,
                             contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
-                        Text(patchLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Patch", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

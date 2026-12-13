@@ -180,20 +180,25 @@ class PluginCardRowTest {
         compose.waitForIdle()
 
         compose.onAllNodesWithText("Inspect", useUnmergedTree = true).assertCountEquals(0)
-        compose.onNodeWithText("Patch (Void)", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("Patch (NOP)", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("Patch (False)", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("VOID", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("NOP", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("FALSE", useUnmergedTree = true).assertExists()
 
         val severityEdge = compose.onAllNodesWithText("INFO", useUnmergedTree = true)[0]
             .fetchSemanticsNode().boundsInRoot.right
-        val buttonNode = compose.onNodeWithText("Patch (Void)").fetchSemanticsNode()
+        val buttons = compose.onAllNodesWithText("Patch")
+        buttons.assertCountEquals(3)
+        val buttonNode = buttons[0].fetchSemanticsNode()
         val button = buttonNode.boundsInRoot
+        val chip = compose.onNodeWithText("VOID", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
         val px = with(compose.density) { 1.dp.toPx() }
         assertEquals("Patch button keeps the compact 32 dp height", 32f * px, button.height, 2f)
         assertTrue(
             "Patch button keeps a 44 dp touch target, got ${buttonNode.touchBoundsInRoot.height / px} dp",
             buttonNode.touchBoundsInRoot.height >= 44f * px
         )
+        assertTrue("Patch kind tag is on the left of the button", chip.right < button.left)
         // The severity label already sits on the finding's right edge, so the
         // patch button must end there too rather than after a leading label.
         assertEquals(
