@@ -124,7 +124,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 onClick = { viewModel.runAllEnabledPlugins() },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(8.dp),
-                border = if (runEnabled) null else BorderStroke(1.dp, colors.border),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
                     contentColor = onPrimary,
