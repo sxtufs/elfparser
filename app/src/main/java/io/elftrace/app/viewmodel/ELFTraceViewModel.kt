@@ -1579,6 +1579,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Register the Trace dialog starts from for the loaded image's ABI. */
+    fun traceDefaultRegister(): String = (_elfInfo.value?.emuArch ?: EmuArch.UNKNOWN).traceRegister
+
     /** Definition chain and uses of [target] in the function containing [address]. */
     fun loadTraceValue(address: Long, target: String, onResult: (TraceValueReport) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {

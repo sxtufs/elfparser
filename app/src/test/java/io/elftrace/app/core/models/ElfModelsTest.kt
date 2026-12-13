@@ -328,4 +328,14 @@ class EmuArchTest {
         assertEquals(EmuArch.ARM32, ElfInfo(e_machine = 40).emuArch)
         assertEquals(EmuArch.X86_64, ElfInfo(e_machine = 62).emuArch)
     }
+
+    @Test
+    fun `trace starts from a register the abi has`() {
+        assertEquals("x0", EmuArch.of(183).traceRegister)
+        assertEquals("r0", EmuArch.of(40).traceRegister)
+        assertEquals("rdi", EmuArch.of(62).traceRegister)
+        assertEquals("eax", EmuArch.of(3).traceRegister)
+        // No image yet: AArch64's x0, which the empty dialog tolerates.
+        assertEquals("x0", EmuArch.UNKNOWN.traceRegister)
+    }
 }

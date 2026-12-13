@@ -612,21 +612,16 @@ fn trace_forward(insns: &[Decoded], at: usize, target: &str, e_machine: u32) -> 
 
     for (index, ins) in insns.iter().enumerate().skip(at) {
         if ins.is_ret() {
-            let carried: Vec<String> = live.iter().cloned().collect();
-            if !carried.is_empty() {
-                let ret_reg = return_register(e_machine);
-                let note = if carried.iter().any(|r| r == ret_reg) {
-                    format!("returned in {ret_reg}")
-                } else if carried.iter().all(|r| r.starts_with('[')) {
-                    "still in memory at return".to_string()
-                } else {
-                    format!("live in {} at return", carried.join(", "))
-                };
+            // A return carries a value only in the ABI return register; a
+            // callee-saved register (x19, rbx) still holding it is not what
+            // the caller receives.
+            let ret_reg = return_register(e_machine);
+            if live.contains(ret_reg) {
                 steps.push(TraceStep {
                     address: ins.address,
                     role: "return".to_string(),
                     instruction: ins.text.clone(),
-                    note,
+                    note: format!("returned in {ret_reg}"),
                 });
             }
             break;
@@ -1034,20 +1029,6 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         );
     }
 
-    let canonical = match canonical_target(target, e_machine) {
-        Some(c) => c,
-        None => {
-            return TraceValueReport::failed(
-                0,
-                target,
-                format!(
-                    "'{target}' is not a register or stack slot on {}",
-                    crate::elf_parser::arch_name(e_machine)
-                ),
-            )
-        }
-    };
-
     let range = crate::decompiler::find_function_range(ctx, address);
     if range.size == 0 {
         let what = if range.name.is_empty() {
@@ -1057,7 +1038,7 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         };
         return TraceValueReport::failed(
             range.start,
-            &canonical,
+            target,
             format!("No body found for {what} at 0x{address:x}"),
         );
     }
@@ -1067,7 +1048,7 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         None => {
             return TraceValueReport::failed(
                 range.start,
-                &canonical,
+                target,
                 format!("0x{:x} is not inside a mapped segment", range.start),
             )
         }
@@ -1080,28 +1061,33 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         Ok(_) => {
             return TraceValueReport::failed(
                 range.start,
-                &canonical,
+                target,
                 "No instructions decoded for the function".to_string(),
             )
         }
-        Err(err) => return TraceValueReport::failed(range.start, &canonical, err),
+        Err(err) => return TraceValueReport::failed(range.start, target, err),
     };
 
-    let mut registers: Vec<String> = insns
-        .iter()
-        .flat_map(|i| i.writes.iter().chain(i.reads.iter()).cloned())
-        .filter(|r| {
-            !r.starts_with('[')
-                && !matches!(
-                    r.as_str(),
-                    "pc" | "lr" | "sp" | "rsp" | "rbp" | "esp" | "ebp"
-                )
-        })
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect();
-    registers.sort_by_key(|r| reg_sort_key(r));
-    registers.truncate(24);
+    let registers = function_registers(&insns);
+
+    // Validate the target only now: an unknown register still returns the
+    // function's register chips, so the UI can offer a valid one.
+    let canonical = match canonical_target(target, e_machine) {
+        Some(c) => c,
+        None => {
+            let mut report = TraceValueReport::failed(
+                range.start,
+                target,
+                format!(
+                    "'{target}' is not a register or stack slot on {}",
+                    crate::elf_parser::arch_name(e_machine)
+                ),
+            );
+            report.function_name = range.name.clone();
+            report.registers = registers;
+            return report;
+        }
+    };
 
     // The instruction the user selected: the one at `address`, or the nearest
     // one below it.
@@ -1125,6 +1111,28 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         steps,
         error: None,
     }
+}
+
+/// The function's registers in display order, without the pointers the UI does
+/// not offer as chips. An error report carries this too, so the Trace dialog can
+/// always show a tappable chip.
+fn function_registers(insns: &[Decoded]) -> Vec<String> {
+    let mut registers: Vec<String> = insns
+        .iter()
+        .flat_map(|i| i.writes.iter().chain(i.reads.iter()).cloned())
+        .filter(|r| {
+            !r.starts_with('[')
+                && !matches!(
+                    r.as_str(),
+                    "pc" | "lr" | "sp" | "rsp" | "rbp" | "esp" | "ebp"
+                )
+        })
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    registers.sort_by_key(|r| reg_sort_key(r));
+    registers.truncate(24);
+    registers
 }
 
 fn reg_sort_key(reg: &str) -> (u8, u32) {
@@ -1266,10 +1274,16 @@ mod tests {
 
     #[test]
     fn overwriting_a_register_ends_its_forward_lifetime() {
-        // mov x19, x0 ; mov x0, sp ; str x1, [sp, #8] ; ret
+        // mov x19, x0 ; mov x0, sp ; str x1, [sp, #8] ; add x2, x19, #1 ; ret
         let insns = decode_aarch64(
             0x6000,
-            &[0xAA00_03F3, 0x9100_03E0, 0xF900_07E1, 0xD65F_03C0],
+            &[
+                0xAA00_03F3, // mov x19, x0
+                0x9100_03E0, // mov x0, sp
+                0xF900_07E1, // str x1, [sp, #8]
+                0x9100_0662, // add x2, x19, #1
+                0xD65F_03C0, // ret
+            ],
         );
         let steps = trace_forward(&insns, 0, "x0", AARCH64);
 
@@ -1289,12 +1303,32 @@ mod tests {
             "sp must not be tracked under x0: {steps:?}"
         );
 
-        // Only the alias carries the value from here on.
+        // The alias still carries the value.
+        let alias_use = steps.iter().find(|s| s.address == 0x600C).expect("x19 use");
+        assert_eq!(alias_use.role, "use");
+
+        // x19 is callee-saved, so this is not what the caller receives.
+        assert!(
+            !steps.iter().any(|s| s.role == "return"),
+            "x19 is not a return value: {steps:?}"
+        );
+    }
+
+    #[test]
+    fn return_step_needs_the_abi_return_register() {
+        // mov x19, x0 ; mov x0, #0 ; ret — only the callee-saved copy is left.
+        let insns = decode_aarch64(0x6100, &[0xAA00_03F3, 0xD280_0000, 0xD65F_03C0]);
+        let steps = trace_forward(&insns, 0, "x0", AARCH64);
+        assert!(!steps.iter().any(|s| s.role == "return"), "{steps:?}");
+
+        // mov x0, x1 ; ret
+        let insns = decode_aarch64(0x6200, &[0xAA01_03E0, 0xD65F_03C0]);
+        let steps = trace_forward(&insns, 0, "x1", AARCH64);
         let ret = steps
             .iter()
             .find(|s| s.role == "return")
             .expect("return step");
-        assert_eq!(ret.note, "live in x19 at return");
+        assert_eq!(ret.note, "returned in x0");
     }
 
     #[test]
@@ -1387,6 +1421,24 @@ mod tests {
         // The stack slot follows its store back to that load.
         let (origin, _) = trace_backward(&insns, 2, "[ebp-0x4]", X86);
         assert_eq!(origin, "memory load from [esp+0x4] into eax");
+    }
+
+    #[test]
+    fn unknown_target_still_reports_the_register_chips() {
+        let path = format!(
+            "{}/test_fixtures/accuracy/libpowerampcore.so",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if !std::path::Path::new(&path).exists() {
+            // The fixture is gitignored; the accuracy suite skips the same way.
+            return;
+        }
+        let ctx = crate::elf_parser::ElfContext::open(&path).expect("open fixture");
+        let report = trace_value(&ctx, 0x2d7874, "notareg");
+        assert!(report.error.is_some(), "{report:?}");
+        assert_eq!(report.function_name, "internal_set_dspi");
+        assert_eq!(report.function_address, 0x2d7874);
+        assert!(!report.registers.is_empty(), "no chips: {report:?}");
     }
 
     #[test]
