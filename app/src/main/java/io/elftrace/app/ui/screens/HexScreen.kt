@@ -249,7 +249,6 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = colors.surface,
-                border = BorderStroke(1.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -259,7 +258,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "0x${"%08X".format(sel.address)}",
                             color = colors.primary,

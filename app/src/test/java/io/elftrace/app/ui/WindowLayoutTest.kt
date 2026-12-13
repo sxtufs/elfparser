@@ -188,7 +188,7 @@ class WindowLayoutTest {
 
     /**
      * The `Run All` button is a solid `primary` fill when a library is loaded and
-     * a muted `card` fill with a `border` outline when it is not, so its label and
+     * a flat muted `card` fill with no outline when it is not, so its label and
      * icon must stay readable on both fills in both themes. The on-primary tone is
      * the same luminance rule as `DialogPrimaryButton`.
      */
