@@ -185,4 +185,21 @@ class WindowLayoutTest {
             }
         }
     }
+
+    /**
+     * The `Run All` button is a solid `primary` fill when a library is loaded and
+     * a muted `card` fill with a `border` outline when it is not, so its label and
+     * icon must stay readable on both fills in both themes. The on-primary tone is
+     * the same luminance rule as `DialogPrimaryButton`.
+     */
+    @Test
+    fun runAllLabelStaysReadableOnItsSolidAndMutedFills() {
+        for (colors in listOf(DarkThemeColors, LightThemeColors)) {
+            val onPrimary = if (luminance(colors.primary) > 0.25) colors.bg else Color.White
+            val solid = contrast(onPrimary, colors.primary)
+            val muted = contrast(colors.textSecondary, colors.card)
+            assertTrue("Run All on the primary fill, isDark=${colors.isDark}: $solid", solid >= 4.5)
+            assertTrue("Run All on the card fill, isDark=${colors.isDark}: $muted", muted >= 4.5)
+        }
+    }
 }

@@ -1,7 +1,9 @@
 package io.elftrace.app.ui
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
@@ -650,6 +652,7 @@ class HermesDecompileSnapshotTest {
         val field = hasmEditorView(
             context = RuntimeEnvironment.getApplication(),
             textColor = android.graphics.Color.BLACK,
+            accentColor = android.graphics.Color.MAGENTA,
             paddingPx = 0,
             initial = "LoadConstUInt8 " + "x".repeat(400),
             onTextChanged = {}
@@ -667,12 +670,61 @@ class HermesDecompileSnapshotTest {
         )
     }
 
+    /**
+     * The caret, its handles and the selection band carry the app accent, so the
+     * HASM editor matches the String Table instead of the platform cursor.
+     */
+    @Test
+    fun hasm_editor_caret_and_selection_use_the_accent_colour() {
+        val accent = android.graphics.Color.MAGENTA
+        val field = hasmEditorView(
+            context = RuntimeEnvironment.getApplication(),
+            textColor = android.graphics.Color.BLACK,
+            accentColor = accent,
+            paddingPx = 0,
+            initial = "LoadConstUInt8 r0, 1",
+            onTextChanged = {}
+        )
+        assertEquals(
+            "the selection band is the accent at 25%",
+            android.graphics.Color.argb(64, 255, 0, 255),
+            field.highlightColor
+        )
+        assertTrue(
+            "the caret is drawn in the accent",
+            accent in (field.textCursorDrawable?.paintedColours() ?: emptySet())
+        )
+        listOf(field.textSelectHandle, field.textSelectHandleLeft, field.textSelectHandleRight)
+            .filterNotNull()
+            .forEach { handle ->
+                assertTrue(
+                    "every selection handle is drawn in the accent",
+                    accent in handle.paintedColours()
+                )
+            }
+    }
+
+    /** Solid colours a drawable actually paints when given a small box to fill. */
+    private fun Drawable.paintedColours(): Set<Int> {
+        val width = 24
+        val height = 32
+        setBounds(0, 0, width, height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bitmap))
+        return buildSet {
+            for (y in 0 until height) {
+                for (x in 0 until width) add(bitmap.getPixel(x, y))
+            }
+        }
+    }
+
     /** The pane owns the scroll, so a vertical drag can fling like the lists. */
     @Test
     fun hasm_editor_scrolls_through_a_platform_scroll_view() {
         val pane = hasmEditorPane(
             context = RuntimeEnvironment.getApplication(),
             textColor = android.graphics.Color.BLACK,
+            accentColor = android.graphics.Color.MAGENTA,
             paddingPx = 0,
             initial = (0 until 400).joinToString("\n") {
                 "%08x LoadConstUInt8 r${it % 8}, $it".format(it * 5)

@@ -117,14 +117,17 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             }
             // One labelled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
+            val runEnabled = bridge != null && !isRunning
+            val onPrimary = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
             Button(
-                enabled = bridge != null && !isRunning,
+                enabled = runEnabled,
                 onClick = { viewModel.runAllEnabledPlugins() },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(8.dp),
+                border = if (runEnabled) null else BorderStroke(1.dp, colors.border),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary.copy(alpha = 0.16f),
-                    contentColor = colors.primary,
+                    containerColor = colors.primary,
+                    contentColor = onPrimary,
                     disabledContainerColor = colors.card,
                     disabledContentColor = colors.textSecondary
                 ),
@@ -134,7 +137,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
-                        color = colors.primary
+                        color = colors.textSecondary
                     )
                 } else {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
