@@ -118,15 +118,16 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             // One labelled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
             val runEnabled = bridge != null && !isRunning
-            val onPrimary = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
             Button(
                 enabled = runEnabled,
                 onClick = { viewModel.runAllEnabledPlugins() },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = onPrimary,
+                    // A 14% wash of the accent over the page: it reads as the
+                    // action without a solid fill competing with the heading.
+                    containerColor = colors.primary.copy(alpha = 0.14f),
+                    contentColor = colors.primary,
                     disabledContainerColor = colors.card,
                     disabledContentColor = colors.textSecondary
                 ),
