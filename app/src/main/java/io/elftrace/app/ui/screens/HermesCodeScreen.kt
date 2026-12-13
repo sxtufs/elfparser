@@ -2,6 +2,9 @@ package io.elftrace.app.ui.screens
 
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -60,6 +63,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.WindowCompat
 import androidx.core.widget.addTextChangedListener
 import io.elftrace.app.core.models.HermesDisassembly
@@ -76,6 +81,7 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Hermes bytecode in the Code tab: the selected function's HASM, with a patch
@@ -331,6 +337,7 @@ internal fun View.dialogWindow(): Window? {
 internal fun hasmEditorView(
     context: Context,
     textColor: Int,
+    accentColor: Int,
     paddingPx: Int,
     initial: String,
     onTextChanged: (String) -> Unit
@@ -339,6 +346,7 @@ internal fun hasmEditorView(
     typeface = Typeface.MONOSPACE
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
     setTextColor(textColor)
+    tintCaretAndHandles(context, accentColor)
     gravity = Gravity.TOP or Gravity.START
     inputType = InputType.TYPE_CLASS_TEXT or
         InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -354,6 +362,34 @@ internal fun hasmEditorView(
 }
 
 /**
+ * Paint the caret, the two selection handles and the band behind a selection in
+ * [accentColor], so the editor matches the String Table and the rest of the app
+ * instead of keeping the platform's default cursor. Cursor and handles are
+ * public setters only from API 29; older releases keep the theme drawables and
+ * still get the accent selection band.
+ */
+internal fun EditText.tintCaretAndHandles(context: Context, accentColor: Int) {
+    highlightColor = ColorUtils.setAlphaComponent(accentColor, (0.25f * 255).roundToInt())
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    // mutate(): the theme's drawables are shared, and tinting one in place would
+    // repaint every other field in the process.
+    val caret = textCursorDrawable?.mutate()?.withAccentTint(accentColor)
+        ?: GradientDrawable().apply {
+            setColor(accentColor)
+            cornerRadius = context.resources.displayMetrics.density
+            setSize((2 * context.resources.displayMetrics.density).roundToInt(), -1)
+        }
+    setTextCursorDrawable(caret)
+    textSelectHandle?.let { setTextSelectHandle(it.mutate().withAccentTint(accentColor)) }
+    textSelectHandleLeft?.let { setTextSelectHandleLeft(it.mutate().withAccentTint(accentColor)) }
+    textSelectHandleRight?.let { setTextSelectHandleRight(it.mutate().withAccentTint(accentColor)) }
+}
+
+private fun Drawable.withAccentTint(accentColor: Int): Drawable = apply {
+    DrawableCompat.setTint(this, accentColor)
+}
+
+/**
  * The HASM editor as a platform [ScrollView] around [hasmEditorView].
  *
  * EditText scrolls itself by dragging its own scroller, which has no fling
@@ -365,11 +401,12 @@ internal fun hasmEditorView(
 internal fun hasmEditorPane(
     context: Context,
     textColor: Int,
+    accentColor: Int,
     paddingPx: Int,
     initial: String,
     onTextChanged: (String) -> Unit
 ): ScrollView {
-    val field = hasmEditorView(context, textColor, paddingPx, initial, onTextChanged).apply {
+    val field = hasmEditorView(context, textColor, accentColor, paddingPx, initial, onTextChanged).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
     }
@@ -610,6 +647,7 @@ internal fun HermesPatchEditor(
                                 hasmEditorPane(
                                     context = ctx,
                                     textColor = colors.textPrimary.toArgb(),
+                                    accentColor = colors.primary.toArgb(),
                                     paddingPx = editorPad,
                                     initial = hasm
                                 ) { next ->
