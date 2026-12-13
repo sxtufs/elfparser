@@ -186,9 +186,14 @@ class PluginCardRowTest {
 
         val severityEdge = compose.onAllNodesWithText("INFO", useUnmergedTree = true)[0]
             .fetchSemanticsNode().boundsInRoot.right
-        val button = compose.onNodeWithText("Patch (Void)").fetchSemanticsNode().boundsInRoot
+        val buttonNode = compose.onNodeWithText("Patch (Void)").fetchSemanticsNode()
+        val button = buttonNode.boundsInRoot
         val px = with(compose.density) { 1.dp.toPx() }
         assertEquals("Patch button keeps the compact 32 dp height", 32f * px, button.height, 2f)
+        assertTrue(
+            "Patch button keeps a 44 dp touch target, got ${buttonNode.touchBoundsInRoot.height / px} dp",
+            buttonNode.touchBoundsInRoot.height >= 44f * px
+        )
         // The severity label already sits on the finding's right edge, so the
         // patch button must end there too rather than after a leading label.
         assertEquals(
