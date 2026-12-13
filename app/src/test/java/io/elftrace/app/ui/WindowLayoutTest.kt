@@ -129,4 +129,60 @@ class WindowLayoutTest {
         assertEquals(500f - 460f * 0.5f, pan.x, 0.001f)
         assertEquals(300f - 630f * 0.5f, pan.y, 0.001f)
     }
+
+    /**
+     * Nested cards, dialog rows and fields sit on `card`, so the palette needs
+     * a real step from `surface`: #F1F5F9 under #FFFFFF by day, #282C34 over
+     * #21252B by night. The page stays between the two, exactly as dark's
+     * #181A1F sits between its surface and card. Day mode used to paint card
+     * and surface both white, so a row inside a card looked like the card.
+     */
+    @Test
+    fun cardIsOneTonalStepFromSurfaceAndThePageSitsBetweenThem() {
+        for (colors in listOf(DarkThemeColors, LightThemeColors)) {
+            val page = luminance(colors.bg)
+            val top = luminance(colors.surface)
+            val nested = luminance(colors.card)
+
+            assertNotEquals("card matches surface, isDark=${colors.isDark}", top, nested, 0.001)
+            assertNotEquals("card matches the page, isDark=${colors.isDark}", page, nested, 0.001)
+
+            val step = contrast(colors.card, colors.surface)
+            assertTrue("card/surface step, isDark=${colors.isDark}: $step", step >= 1.09)
+
+            // Day ladders down from white: card < page < surface. Night ladders
+            // up from charcoal: page < surface < card. Either way the three
+            // tones are a strict ladder, never two of them the same step.
+            val ladder = if (colors.isDark) listOf(page, top, nested) else listOf(nested, page, top)
+            assertTrue(
+                "tones are not a strict ladder, isDark=${colors.isDark}: $ladder",
+                ladder[0] < ladder[1] && ladder[1] < ladder[2]
+            )
+        }
+    }
+
+    /**
+     * Card-fill text is what the user reads inside dialogs and nested rows, so
+     * every token that lands there clears 4.5:1 against `card`, not just
+     * against white. #64748B and #16A34A passed on surface and fell to 4.3:1
+     * and 3.0:1 once they sat on the slate step.
+     */
+    @Test
+    fun textOnNestedCardsMeetsAaContrastInBothThemes() {
+        for (colors in listOf(DarkThemeColors, LightThemeColors)) {
+            val tokens = listOf(
+                "textPrimary" to colors.textPrimary,
+                "textSecondary" to colors.textSecondary,
+                "address" to colors.address,
+                "primary" to colors.primary,
+                "operands" to colors.operands,
+                "annotation" to colors.annotation,
+                "fault" to colors.fault
+            )
+            for ((name, color) in tokens) {
+                val ratio = contrast(color, colors.card)
+                assertTrue("$name on card, isDark=${colors.isDark}: $ratio", ratio >= 4.5)
+            }
+        }
+    }
 }

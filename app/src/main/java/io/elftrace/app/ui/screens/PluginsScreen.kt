@@ -148,7 +148,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
 
         if (loadErrors.isNotEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = colors.card),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, RedAccent),
                 modifier = Modifier.fillMaxWidth()
@@ -177,7 +177,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
 
         if (bridge == null) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = colors.card),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
@@ -440,7 +440,7 @@ internal fun PluginCard(
     val patchable = report?.findings?.count { it.patch != null } ?: 0
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = colors.card),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -576,7 +576,7 @@ internal fun PluginCard(
                 } else {
                     if (report.truncated) {
                         Surface(
-                            color = colors.surface,
+                            color = colors.card,
                             shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(1.dp, colors.annotation.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
@@ -618,7 +618,7 @@ private fun PluginFindingRow(
     }
 
     Surface(
-        color = colors.surface,
+        color = colors.card,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier
             .fillMaxWidth()

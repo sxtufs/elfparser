@@ -36,9 +36,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -628,7 +631,17 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     ) {
                                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                             Text("[${ref.kind}] in ${ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)}", color = colors.annotation, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Normal)
-                                            Text("0x${"%08X".format(ref.from_address)}: ${ref.instruction}", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                                            Text(
+                                                text = buildAnnotatedString {
+                                                    withStyle(SpanStyle(color = colors.address)) {
+                                                        append("0x${"%08X".format(ref.from_address)}")
+                                                    }
+                                                    append(": ${ref.instruction}")
+                                                },
+                                                color = colors.textPrimary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp
+                                            )
                                         }
                                     }
                                 }
@@ -1215,7 +1228,7 @@ private fun PropagationReviewDialog(
     AlertDialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = colors.card,
+            color = colors.surface,
             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
         ) {

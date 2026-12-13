@@ -52,17 +52,17 @@ val DarkThemeColors = ELFTraceColors(
 
 // Light palette: soft, blended surfaces.
 val LightThemeColors = ELFTraceColors(
-    bg = Color(0xFFF8F9FA),          // Off-white paper.
+    bg = Color(0xFFF4F6F8),          // Off-white paper.
     surface = Color(0xFFFFFFFF),
-    card = Color(0xFFFFFFFF),
+    card = Color(0xFFF1F5F9),        // Slate step below surface, as dark's #282C34 is below #21252B.
     elevated = Color(0xFFFFFFFF),    // White over off-white paper; shadow and border carry the lift.
     elevatedBorder = Color(0xFFCBD5E1),
     border = Color(0xFFE2E8F0),
     primary = Color(0xFF0369A1),     // Sky blue, deep enough for 11.5sp text (5.6:1 on the page).
     textPrimary = Color(0xFF1E293B), // Charcoal text.
-    textSecondary = Color(0xFF64748B),
-    address = Color(0xFF16A34A),     // Forest green.
-    hexBytes = Color(0xFF64748B),    // Muted slate grey
+    textSecondary = Color(0xFF5E6E85), // 4.7:1 on the slate card; #64748B was 4.3:1 there.
+    address = Color(0xFF15803D),     // Forest green, 4.6:1 on the slate card.
+    hexBytes = Color(0xFF5E6E85),    // Muted slate grey
     mnemonic = Color(0xFF0284C7),    // Keyword blue.
     operands = Color(0xFF1E293B),    // Charcoal operands.
     register = Color(0xFFD97706),    // Deep amber.
