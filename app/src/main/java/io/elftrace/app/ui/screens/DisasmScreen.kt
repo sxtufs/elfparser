@@ -618,7 +618,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = colors.card),
                                         shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                                         modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
