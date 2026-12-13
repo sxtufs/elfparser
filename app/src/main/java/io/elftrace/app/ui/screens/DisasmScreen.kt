@@ -636,7 +636,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                         DialogFooter {
-                            if (callers.isNotEmpty()) {
+                            // The confirmation row above already carries Patch All;
+                            // showing it here too would put two on screen at once.
+                            if (callers.isNotEmpty() && !confirmPatchAll) {
                                 DialogPrimaryButton(label = "Patch All", onClick = { confirmPatchAll = true })
                                 Spacer(Modifier.width(8.dp))
                             }
