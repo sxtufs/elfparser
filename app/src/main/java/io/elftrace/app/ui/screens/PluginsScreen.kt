@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -506,8 +507,12 @@ internal fun PluginCard(
                         }
                         if (patchable > 0) {
                             Spacer(Modifier.width(8.dp))
+                            // Same fill and on-colour rule as the Patch All button
+                            // in the XREF dialog, so one action has one colour.
+                            val patchAllContent =
+                                if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
                             Surface(
-                                color = colors.annotation,
+                                color = colors.primary,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
                                     .height(26.dp)
@@ -520,7 +525,7 @@ internal fun PluginCard(
                                 ) {
                                     Text(
                                         "Patch All",
-                                        color = colors.card,
+                                        color = patchAllContent,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp,
                                         letterSpacing = 0.2.sp,
@@ -672,29 +677,27 @@ private fun PluginFindingRow(
                 )
             }
             if (finding.patch != null && finding.address != 0L) {
+                // The whole card jumps to the function, so the only action left
+                // here is the patch itself, right-aligned under Patch All.
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onJump,
-                        shape = RoundedCornerShape(9.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Text("Inspect", fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    val patchKind = when (finding.patch.value.lowercase()) {
+                        "ret_true", "return_true", "true" -> "True"
+                        "ret_false", "return_false", "false" -> "False"
+                        "ret_void", "return_void", "void" -> "Void"
+                        "nop" -> "NOP"
+                        else -> finding.patch.value.ifBlank { null }
                     }
-                    val patchLabel = when (finding.patch.value.lowercase()) {
-                        "ret_true", "return_true", "true" -> "Patch: True"
-                        "ret_false", "return_false", "false" -> "Patch: False"
-                        "ret_void", "return_void", "void" -> "Patch: Void"
-                        "nop" -> "Patch: NOP"
-                        else -> "Patch (${finding.patch.value})"
-                    }
+                    val patchLabel = if (patchKind == null) "Patch" else "Patch ($patchKind)"
                     Button(
                         onClick = onPatch,
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.primary,
-                            contentColor = Color.White
+                            contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                         modifier = Modifier.height(32.dp)

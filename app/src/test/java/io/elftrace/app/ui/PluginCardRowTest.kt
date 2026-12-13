@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -126,5 +128,74 @@ class PluginCardRowTest {
         println("rules=$rules patchAll=$patchAll")
         assertEquals("Patch All sits on the chips row", rules.top, patchAll.top, 4f)
         assertTrue("Patch All is right of the chips", patchAll.left > rules.right)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun findingRowShowsOneRightAlignedPatchButton() {
+        val findings = listOf(
+            PluginFinding(
+                rule_name = "void-return",
+                address = 0x2a1b0,
+                patch = PluginPatch(mode = "ret", value = "ret_void", offset = 0x2a1b0)
+            ),
+            PluginFinding(
+                rule_name = "nop-call",
+                address = 0x2a1c4,
+                patch = PluginPatch(mode = "bytes", value = "nop", offset = 0x2a1c4)
+            ),
+            PluginFinding(
+                rule_name = "false-return",
+                address = 0x2a1d8,
+                patch = PluginPatch(mode = "ret", value = "ret_false", offset = 0x2a1d8)
+            )
+        )
+        val plugin = LoadedPlugin(
+            manifest = PluginManifest(id = "test.patches", name = "Patches", rules = listOf(PluginRule())),
+            rawJson = "{}",
+            lastReport = PluginReport(
+                plugin_id = "test.patches",
+                plugin_name = "Patches",
+                total_findings = findings.size,
+                findings = findings
+            )
+        )
+        compose.setContent {
+            ELFTraceTheme {
+                Surface(color = DarkThemeColors.bg) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        PluginCard(
+                            plugin = plugin,
+                            isExpanded = true,
+                            onToggleExpand = {},
+                            onRemove = {},
+                            onJumpToAddress = { _, _, _ -> },
+                            onApplyPatch = {},
+                            onPatchAll = {}
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("Inspect", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText("Patch (Void)", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Patch (NOP)", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Patch (False)", useUnmergedTree = true).assertExists()
+
+        val severityEdge = compose.onAllNodesWithText("INFO", useUnmergedTree = true)[0]
+            .fetchSemanticsNode().boundsInRoot.right
+        val button = compose.onNodeWithText("Patch (Void)").fetchSemanticsNode().boundsInRoot
+        val px = with(compose.density) { 1.dp.toPx() }
+        assertEquals("Patch button keeps the compact 32 dp height", 32f * px, button.height, 2f)
+        // The severity label already sits on the finding's right edge, so the
+        // patch button must end there too rather than after a leading label.
+        assertEquals(
+            "Patch button is right-aligned with the finding's right edge",
+            severityEdge,
+            button.right,
+            2f
+        )
     }
 }
