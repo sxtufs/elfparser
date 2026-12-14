@@ -522,7 +522,6 @@ fun SheetActionTile(
         enabled = enabled,
         shape = RoundedCornerShape(9.dp),
         color = colors.card,
-        border = BorderStroke(1.dp, colors.border),
         modifier = modifier.height(height)
     ) {
         if (inline) {
