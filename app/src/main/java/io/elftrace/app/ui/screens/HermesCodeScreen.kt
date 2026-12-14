@@ -14,6 +14,8 @@ import android.view.Window
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -1167,7 +1169,8 @@ internal fun HermesFunctionCallsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
-                .heightIn(min = minOf(380.dp, dialogCap), max = dialogCap)
+                .heightIn(max = dialogCap)
+                .animateContentSize(animationSpec = tween(180))
         ) {
             Column(
                 modifier = Modifier
@@ -1184,27 +1187,17 @@ internal fun HermesFunctionCallsDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "fn #${target.id} · ${callsSummary(target)}",
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
-                    if (scanning && !empty) {
-                        Spacer(Modifier.width(6.dp))
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(10.dp),
-                            strokeWidth = 1.5.dp,
-                            color = colors.primary
-                        )
-                    }
-                }
+                Text(
+                    "fn #${target.id} · ${callsSummary(target)}",
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
                 Spacer(Modifier.height(8.dp))
 
                 when {
                     scanning && empty -> Box(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1229,7 +1222,7 @@ internal fun HermesFunctionCallsDialog(
                     )
 
                     empty -> Box(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1259,7 +1252,7 @@ internal fun HermesFunctionCallsDialog(
                     val refs = if (selectedTab == 0) target.callers else target.closures
                     if (refs.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1274,7 +1267,7 @@ internal fun HermesFunctionCallsDialog(
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                             flingBehavior = rememberMomentumFlingBehavior(),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
