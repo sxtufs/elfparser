@@ -14,8 +14,6 @@ import android.view.Window
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -1170,7 +1168,6 @@ internal fun HermesFunctionCallsDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
                 .heightIn(max = dialogCap)
-                .animateContentSize(animationSpec = tween(180))
         ) {
             Column(
                 modifier = Modifier
@@ -1197,7 +1194,7 @@ internal fun HermesFunctionCallsDialog(
 
                 when {
                     scanning && empty -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1222,7 +1219,7 @@ internal fun HermesFunctionCallsDialog(
                     )
 
                     empty -> Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1252,7 +1249,7 @@ internal fun HermesFunctionCallsDialog(
                     val refs = if (selectedTab == 0) target.callers else target.closures
                     if (refs.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1267,7 +1264,7 @@ internal fun HermesFunctionCallsDialog(
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                             flingBehavior = rememberMomentumFlingBehavior(),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {

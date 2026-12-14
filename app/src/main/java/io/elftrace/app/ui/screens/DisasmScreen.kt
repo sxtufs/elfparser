@@ -1,8 +1,6 @@
 package io.elftrace.app.ui.screens
 
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -690,7 +688,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp)
                         .heightIn(max = dialogCap)
-                        .animateContentSize(animationSpec = tween(180))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(
@@ -718,14 +715,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         if (selectedTab == 0) {
                             if (callHierarchy.callers.isEmpty()) {
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("No incoming callers found in binary.", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -774,14 +771,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         } else {
                             if (callHierarchy.callees.isEmpty()) {
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("No outgoing function calls from this routine.", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -881,7 +878,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp)
                         .heightIn(max = dialogCap)
-                        .animateContentSize(animationSpec = tween(180))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -933,7 +929,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         val hasTrace = traceError != null || traceReport.origin.isNotBlank()
                         if (traceLoading && !hasTrace) {
                             Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -965,85 +961,94 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 )
                             }
                         } else {
+                            // Fixed viewport: the origin card and the steps live in
+                            // the same 240 dp body for every register, so a chip
+                            // switch never resizes the sheet.
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(colors.card, RoundedCornerShape(8.dp))
-                                    .padding(10.dp)
+                                    .heightIn(min = dialogBodyMinHeight)
                             ) {
-                                Eyebrow("ORIGIN")
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = traceReport.origin,
-                                    color = colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp
-                                )
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-
-                            if (traceReport.steps.isEmpty()) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(colors.card, RoundedCornerShape(8.dp))
+                                        .padding(10.dp)
                                 ) {
+                                    Eyebrow("ORIGIN")
+                                    Spacer(Modifier.height(3.dp))
                                     Text(
-                                        "The value is written here and used nowhere else.",
-                                        color = colors.textSecondary,
-                                        fontSize = 12.sp
+                                        text = traceReport.origin,
+                                        color = colors.textPrimary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
                                     )
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    flingBehavior = rememberMomentumFlingBehavior(),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    items(traceReport.steps) { step ->
-                                        FlatRow(
-                                            onClick = {
-                                                viewModel.selectFunction(
-                                                    step.address,
-                                                    "sub_${"%08X".format(step.address)}"
-                                                )
-                                                showTraceDialog = false
-                                            },
-                                            onClickLabel = "Jump to 0x${"%08X".format(step.address)}"
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    MetaChip(
-                                                        traceRoleLabel(step.role),
-                                                        tone = traceRoleTone(step.role)
+
+                                Spacer(Modifier.height(10.dp))
+
+                                if (traceReport.steps.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "The value is written here and used nowhere else.",
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        flingBehavior = rememberMomentumFlingBehavior(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        items(traceReport.steps) { step ->
+                                            FlatRow(
+                                                onClick = {
+                                                    viewModel.selectFunction(
+                                                        step.address,
+                                                        "sub_${"%08X".format(step.address)}"
                                                     )
-                                                    Spacer(Modifier.width(8.dp))
+                                                    showTraceDialog = false
+                                                },
+                                                onClickLabel = "Jump to 0x${"%08X".format(step.address)}"
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        MetaChip(
+                                                            traceRoleLabel(step.role),
+                                                            tone = traceRoleTone(step.role)
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = "0x${"%08X".format(step.address)}",
+                                                            color = colors.address,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(2.dp))
                                                     Text(
-                                                        text = "0x${"%08X".format(step.address)}",
-                                                        color = colors.address,
+                                                        text = step.instruction,
+                                                        color = colors.textPrimary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = step.note,
+                                                        color = colors.textSecondary,
                                                         fontFamily = FontFamily.Monospace,
                                                         fontSize = 10.sp,
-                                                        maxLines = 1
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    text = step.instruction,
-                                                    color = colors.textPrimary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = step.note,
-                                                    color = colors.textSecondary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 10.sp,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
                                             }
                                         }
                                     }
