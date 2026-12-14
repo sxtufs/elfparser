@@ -2,7 +2,6 @@ package io.elftrace.app.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +22,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -286,7 +286,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     showHierarchyDialog = true
                 }
             }
-            ActionPill("Trace", Icons.Default.CallSplit, Modifier.weight(1f)) {
+            ActionPill("Trace", Icons.Default.Timeline, Modifier.weight(1f)) {
                 val seed = firstRegisterOperand(selectedInsn) ?: traceDefaultRegister
                 showTraceDialog = true
                 runTrace(seed)
@@ -1345,7 +1345,7 @@ internal fun InstructionPatchBar(
                     .weight(1f)
                     .height(38.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+                    .background(colors.card, RoundedCornerShape(9.dp))
                     .clickable(role = Role.Button) { onPatch(type, label) }
                     .testTag("patch-$label"),
                 contentAlignment = Alignment.Center
