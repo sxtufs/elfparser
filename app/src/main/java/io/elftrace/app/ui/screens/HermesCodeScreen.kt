@@ -1159,7 +1159,6 @@ internal fun HermesFunctionCallsDialog(
     val empty = target.callers.isEmpty() && target.closures.isEmpty()
 
     AlertDialog(onDismissRequest = onDismiss) {
-        val dialogCap = dialogMaxHeight()
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = colors.surface,
@@ -1167,7 +1166,7 @@ internal fun HermesFunctionCallsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
-                .heightIn(max = dialogCap)
+                .heightIn(max = dialogMaxHeight())
         ) {
             Column(
                 modifier = Modifier
@@ -1193,23 +1192,21 @@ internal fun HermesFunctionCallsDialog(
                 Spacer(Modifier.height(8.dp))
 
                 when {
-                    scanning && empty -> Box(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
-                        contentAlignment = Alignment.Center
+                    scanning -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.primary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "Scanning closure bytecode",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Scanning closure bytecode",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
                     }
 
                     target.error != null -> Text(
@@ -1218,21 +1215,14 @@ internal fun HermesFunctionCallsDialog(
                         fontSize = 12.sp
                     )
 
-                    empty -> Box(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "No function creates a closure here, and this body creates none.",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
+                    else -> if (empty) Text(
+                        "No function creates a closure here, and this body creates none.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
                 }
 
-                // A rescan keeps the last lists on screen; they only hide when
-                // there is nothing to show yet.
-                if (target.error == null && !empty) {
+                if (!scanning && target.error == null && !empty) {
                     var selectedTab by remember(target.id) {
                         mutableStateOf(if (target.callers.isNotEmpty()) 0 else 1)
                     }
@@ -1249,7 +1239,7 @@ internal fun HermesFunctionCallsDialog(
                     val refs = if (selectedTab == 0) target.callers else target.closures
                     if (refs.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1264,7 +1254,7 @@ internal fun HermesFunctionCallsDialog(
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = dialogBodyMinHeight),
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                             flingBehavior = rememberMomentumFlingBehavior(),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {

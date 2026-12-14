@@ -179,23 +179,15 @@ fun AnnotationText(
 /**
  * Height one dialog card may occupy: a compact share of the window (68 %,
  * never more than 520 dp). Every dialog that can grow with its content caps
- * its surface with this and scrolls its list inside, so a sheet never pushes
- * its title or action row off-screen.
+ * its surface with this and lets the list scroll inside it
+ * (`Modifier.weight(1f, fill = false)`), so a sheet never pushes its title or
+ * action row off-screen and short content still shrink-wraps.
  */
 @Composable
 fun dialogMaxHeight(fraction: Float = 0.68f, max: Dp = 520.dp): Dp {
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     return dialogMaxHeight(screenHeight, fraction, max)
 }
-
-/**
- * Height of a dialog's body region. It is the same for every state, so
- * switching a chip or a tab never resizes the sheet: lists scroll inside it
- * and an empty state centres its line, instead of the frame collapsing to a
- * one-line card and growing again. `animateContentSize` is not used for this
- * because it clips the pinned footer while the surface resizes.
- */
-val dialogBodyMinHeight: Dp = 240.dp
 
 /** Same cap measured against the space a dialog actually has (insets, keyboard). */
 fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.68f, max: Dp = 520.dp): Dp =
