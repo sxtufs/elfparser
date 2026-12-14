@@ -1538,15 +1538,15 @@ private fun ActionPill(
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
-    OutlinedButton(
+    Button(
         onClick = onClick,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(8.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            colors.primary.copy(alpha = 0.35f)
+        colors = ButtonDefaults.buttonColors(
+            // Borderless surface chip, like the Hex and Plugins action bars.
+            containerColor = colors.surface,
+            contentColor = colors.primary
         ),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
