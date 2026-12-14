@@ -152,7 +152,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
     var showTraceDialog by remember { mutableStateOf(false) }
     var traceReport by remember { mutableStateOf(TraceValueReport()) }
-    var traceLoading by remember { mutableStateOf(false) }
     // The seed register follows the loaded image's ABI: x0 has no meaning on
     // ARM32 or x86, so a hardcoded one failed before the dialog could open.
     val traceDefaultRegister = remember(elfInfo?.e_machine) { viewModel.traceDefaultRegister() }
@@ -164,10 +163,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
     fun runTrace(target: String) {
         traceTarget = target
-        traceLoading = true
+        // The previous report stays on screen until the next one lands: the
+        // query takes milliseconds, so a spinner would only blink once.
         viewModel.loadTraceValue(currentAddr, target) { report ->
             traceReport = report
-            traceLoading = false
         }
     }
 
@@ -866,28 +865,24 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = "Trace Value",
-                                    color = colors.primary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    lineHeight = 20.sp
-                                )
-                                Text(
-                                    text = traceReport.function_name.ifBlank {
-                                        "0x${"%08X".format(traceReport.function_address)}"
-                                    },
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            MetaChip(traceTarget.uppercase(), tone = MetaTone.Action)
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Trace Value",
+                                color = colors.primary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 20.sp
+                            )
+                            Text(
+                                text = traceReport.function_name.ifBlank {
+                                    "0x${"%08X".format(traceReport.function_address)}"
+                                },
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         if (traceReport.registers.isNotEmpty()) {
@@ -910,24 +905,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         Spacer(Modifier.height(10.dp))
 
                         val traceError = traceReport.error
-                        if (traceLoading) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.primary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = "Walking the definition chain…",
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        } else if (traceError != null) {
+                        if (traceError != null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
