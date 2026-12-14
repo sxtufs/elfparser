@@ -1,6 +1,8 @@
 package io.elftrace.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -286,7 +288,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     showHierarchyDialog = true
                 }
             }
-            ActionPill("Trace", Icons.Default.Timeline, Modifier.weight(1f)) {
+            ActionPill("Trace", Icons.Default.Timeline, Modifier.weight(1f), enabled = elfInfo != null) {
                 val seed = firstRegisterOperand(selectedInsn) ?: traceDefaultRegister
                 showTraceDialog = true
                 runTrace(seed)
@@ -687,7 +689,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp)
-                        .heightIn(min = minOf(380.dp, dialogCap), max = dialogCap)
+                        .heightIn(max = dialogCap)
+                        .animateContentSize(animationSpec = tween(180))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(
@@ -714,12 +717,15 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
                         if (selectedTab == 0) {
                             if (callHierarchy.callers.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text("No incoming callers found in binary.", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -767,12 +773,15 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             }
                         } else {
                             if (callHierarchy.callees.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text("No outgoing function calls from this routine.", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -871,7 +880,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp)
-                        .heightIn(min = minOf(380.dp, dialogCap), max = dialogCap)
+                        .heightIn(max = dialogCap)
+                        .animateContentSize(animationSpec = tween(180))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -894,15 +904,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            // The register is already marked by the selected chip
-                            // below, so the header keeps only a quiet busy spinner.
-                            if (traceLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.primary
-                                )
-                            }
+                            // Queries finish in milliseconds, so no spinner here:
+                            // a one-frame blink only adds noise.
                         }
 
                         if (traceReport.registers.isNotEmpty()) {
@@ -930,7 +933,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         val hasTrace = traceError != null || traceReport.origin.isNotBlank()
                         if (traceLoading && !hasTrace) {
                             Box(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -983,7 +986,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
                             if (traceReport.steps.isEmpty()) {
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -994,7 +997,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 }
                             } else {
                                 LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     flingBehavior = rememberMomentumFlingBehavior(),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -1555,15 +1558,21 @@ private fun ActionPill(
     label: String,
     icon: ImageVector,
     modifier: Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     Button(
         onClick = onClick,
+        enabled = enabled,
         colors = ButtonDefaults.buttonColors(
             // Borderless surface chip, like the Hex and Plugins action bars.
             containerColor = colors.surface,
-            contentColor = colors.primary
+            contentColor = colors.primary,
+            // A disabled pill keeps the fill and just dims to secondary text,
+            // so the row keeps one flat surface band.
+            disabledContainerColor = colors.surface,
+            disabledContentColor = colors.textSecondary
         ),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
         shape = RoundedCornerShape(10.dp),
