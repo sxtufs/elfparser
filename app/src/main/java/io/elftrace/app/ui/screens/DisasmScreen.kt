@@ -473,7 +473,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             showPropagateDialog = true
                             selectedInsn = null
                         },
-                        SheetAction("Frida", Icons.Default.Bolt, colors.annotation) {
+                        SheetAction("Frida", Icons.Default.Bolt, colors.primary) {
                             fridaCode = generateFridaHook(
                                 moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
                                 funcName = symbolName,
