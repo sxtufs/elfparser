@@ -845,7 +845,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * first Calls tap on a big bundle waits; the sheet shows a spinner meanwhile.
      */
     fun loadHermesCalls(functionId: Int) {
-        _hermesCalls.value = HermesFunctionCalls(id = functionId)
+        // Keep the sheet that already belongs to this function: a rescan then
+        // refreshes the lists in place instead of blanking them first.
+        if (_hermesCalls.value?.id != functionId) {
+            _hermesCalls.value = HermesFunctionCalls(id = functionId)
+        }
         _hermesCallsBusy.value = true
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge
