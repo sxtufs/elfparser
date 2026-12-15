@@ -3324,7 +3324,7 @@ fn apply_dynamic_relocations(
                     let index = (r_info >> 32) as usize;
                     let entry = tables
                         .symtab
-                        .checked_add(index.checked_mul(tables.syment).unwrap_or(usize::MAX))
+                        .checked_add(index.saturating_mul(tables.syment))
                         .filter(|entry| *entry < raw.len());
                     let st_value = entry
                         .and_then(|entry| at64(entry.saturating_add(8)))
@@ -3332,7 +3332,7 @@ fn apply_dynamic_relocations(
                     if st_value != 0 {
                         bias.wrapping_add(st_value)
                     } else {
-                        let name_off = entry.and_then(|entry| at32(entry)).unwrap_or(0) as usize;
+                        let name_off = entry.and_then(&at32).unwrap_or(0) as usize;
                         let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
                             .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
                         let sym_type = entry
@@ -3387,7 +3387,7 @@ fn dynamic_symbol_values(raw: &[u8]) -> Vec<(String, u64)> {
     for i in 1..tables.count {
         let entry = tables
             .symtab
-            .checked_add(i.checked_mul(tables.syment).unwrap_or(usize::MAX))
+            .checked_add(i.saturating_mul(tables.syment))
             .filter(|entry| *entry < raw.len());
         let Some(entry) = entry else {
             break;
