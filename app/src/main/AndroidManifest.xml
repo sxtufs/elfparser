@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 
+    <!-- The MCP home folder: one shared-storage folder the AI may read and
+         write, granted through Settings > All files access. The engine denies
+         every path outside it. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <!-- In-app MCP server: opens a socket, keeps it alive with a foreground
          service and posts the "MCP server on" notification. -->
     <uses-permission android:name="android.permission.INTERNET" />

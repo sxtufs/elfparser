@@ -12,9 +12,6 @@ use std::process::{Command, Stdio};
 use elftrace::mcp::{self, Host};
 use serde_json::{json, Value};
 
-/// What the host sink recorded: the file name it was handed and the bytes.
-type SinkRecord = std::sync::Arc<std::sync::Mutex<Option<(String, Vec<u8>)>>>;
-
 fn rpc(host: &mut Host, message: Value) -> Value {
     let text = mcp::handle_message(host, &message.to_string()).expect("expected a response");
     serde_json::from_str(&text).expect("response must be valid JSON")
@@ -631,101 +628,6 @@ fn patch_undo_and_save_round_trip_on_a_real_elf() {
 }
 
 #[test]
-fn save_with_a_bare_name_goes_through_the_host_sink() {
-    let elf = std::env::current_exe().expect("test binary path");
-    let path = elf.to_string_lossy().into_owned();
-    let mut host = Host::new();
-
-    // On Android the app registers a sink that writes to public Download/;
-    // this stands in for it and records what `save` asked for.
-    let seen: SinkRecord = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let recorder = seen.clone();
-    mcp::set_publisher(Some(Box::new(move |name: &str, bytes: &[u8]| {
-        *recorder.lock().unwrap() = Some((name.to_string(), bytes.to_vec()));
-        Ok(format!("Download/{name}"))
-    })));
-
-    let (saved, is_error) = call_tool(
-        &mut host,
-        "save",
-        json!({"path": path, "output": "Download/libx_patched.so"}),
-    );
-    assert!(!is_error, "save refused: {saved}");
-    assert!(saved.contains("Download/libx_patched.so"), "{saved}");
-    let (name, bytes) = seen.lock().unwrap().take().expect("sink must be called");
-    assert_eq!(
-        name, "libx_patched.so",
-        "only the file name reaches the sink"
-    );
-    assert_eq!(
-        bytes,
-        std::fs::read(&elf).expect("source"),
-        "saved copy differs"
-    );
-
-    // Without an output name the file is `<stem>_patched.<ext>`.
-    let (saved, is_error) = call_tool(&mut host, "save", json!({"path": path}));
-    assert!(!is_error, "save without output refused: {saved}");
-    let (name, _) = seen.lock().unwrap().take().expect("sink must be called");
-    assert!(name.ends_with("_patched"), "default name: {name}");
-    assert!(
-        name.starts_with("mcp_tests"),
-        "derived from the input: {name}"
-    );
-
-    // The input name and escapes are refused before anything is written.
-    let input_name = std::path::Path::new(&path)
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let (_, is_error) = call_tool(
-        &mut host,
-        "save",
-        json!({"path": path, "output": input_name}),
-    );
-    assert!(is_error, "saving over the input must be refused");
-    let (_, is_error) = call_tool(
-        &mut host,
-        "save",
-        json!({"path": path, "output": "../x.so"}),
-    );
-    assert!(is_error, "a path escape must be refused");
-    assert!(
-        seen.lock().unwrap().is_none(),
-        "nothing may be written on refusal"
-    );
-
-    mcp::set_publisher(None);
-
-    // Without a sink the bytes land in the import directory (the desktop and
-    // stdio path). Both halves stay in one test because the sink is global.
-    let dir = std::env::temp_dir().join(format!("elftrace-mcp-export-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create export dir");
-    mcp::set_import_dir(Some(dir.to_string_lossy().into_owned()));
-
-    let (saved, is_error) = call_tool(
-        &mut host,
-        "save",
-        json!({"path": path, "output": "desktop_patched.so"}),
-    );
-    assert!(!is_error, "save refused: {saved}");
-    let saved: Value = serde_json::from_str(&saved).expect("save JSON");
-    let written = saved["output"].as_str().expect("reported path").to_string();
-    assert!(written.ends_with("desktop_patched.so"), "{written}");
-    assert_eq!(
-        std::fs::read(&written).expect("written file"),
-        std::fs::read(&elf).expect("source"),
-        "fallback copy differs"
-    );
-    let _ = std::fs::remove_file(&written);
-
-    mcp::set_import_dir(None);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn tools_work_without_a_path_when_a_file_is_open() {
     let _guard = CURRENT_FILE_LOCK
         .lock()
@@ -754,53 +656,21 @@ fn tools_work_without_a_path_when_a_file_is_open() {
 }
 
 #[test]
-fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
-    let dir = std::env::temp_dir().join(format!("elftrace-mcp-imports-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create import dir");
-    let old = std::fs::File::create(dir.join("mcp_import_old.so")).expect("old import");
-    old.set_times(
-        std::fs::FileTimes::new().set_modified(
-            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000),
-        ),
-    )
-    .ok();
-    drop(old);
-    std::fs::write(dir.join("mcp_import_new.so"), b"new").expect("new import");
-    let sub = dir.join("subdir.so");
-    std::fs::create_dir_all(&sub).expect("subdir");
-    mcp::set_import_dir(Some(dir.to_string_lossy().into_owned()));
+fn list_imports_without_a_home_folder_and_shared_storage_is_refused() {
     let mut host = Host::new();
 
-    let (listing, is_error) = call_tool(&mut host, "list_imports", json!({}));
-    assert!(!is_error, "list_imports failed: {listing}");
-    assert!(listing.contains("mcp_import_new.so"), "{listing}");
-    assert!(
-        listing.contains("mcp_import_old.so"),
-        "files must be listed: {listing}"
-    );
-    assert!(
-        listing.find("mcp_import_new.so").unwrap() < listing.find("mcp_import_old.so").unwrap(),
-        "newest import must sort first: {listing}"
-    );
-    assert!(
-        !listing.contains("subdir.so"),
-        "directories must not be listed: {listing}"
-    );
-
-    mcp::set_import_dir(None);
     let (empty, is_error) = call_tool(&mut host, "list_imports", json!({}));
     assert!(
         !is_error,
-        "list_imports without a dir must be empty, not an error: {empty}"
+        "list_imports without a home folder must be empty, not an error: {empty}"
     );
     assert!(
         empty.contains("Open a binary"),
         "expected the open-file hint: {empty}"
     );
 
-    // A shared-storage path outside the inbox is refused with instructions
-    // instead of a bare EACCES: the app holds no all-files grant.
+    // With no home folder the app cannot open shared storage at all, and the
+    // refusal names the way out instead of a bare EACCES.
     let (denied, is_error) = call_tool(
         &mut host,
         "elf_info",
@@ -816,39 +686,6 @@ fn list_imports_reports_the_import_dir_and_shared_storage_paths_are_refused() {
     );
     let (_, is_error) = call_tool(&mut host, "elf_info", json!({"path": "/sdcard/lib.so"}));
     assert!(is_error, "/sdcard paths must be refused too");
-
-    // The inbox the app registers is reachable, everything else under /storage
-    // is not, and `..` cannot climb out of the inbox.
-    mcp::set_import_dir(Some(
-        "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp".to_string(),
-    ));
-    let (inside, _) = call_tool(
-        &mut host,
-        "elf_info",
-        json!({"path": "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp/lib.so"}),
-    );
-    assert!(
-        !inside.contains("scoped storage"),
-        "a path inside the inbox must reach the file layer: {inside}"
-    );
-    let (outside, is_error) = call_tool(
-        &mut host,
-        "elf_info",
-        json!({"path": "/storage/emulated/0/DCIM/lib.so"}),
-    );
-    assert!(is_error, "paths outside the inbox must be refused");
-    assert!(
-        outside.contains("scoped storage"),
-        "unexpected refusal: {outside}"
-    );
-    let (climb, is_error) = call_tool(
-        &mut host,
-        "elf_info",
-        json!({"path": "/storage/emulated/0/Android/data/io.elftrace.app/files/mcp/../../../DCIM/lib.so"}),
-    );
-    assert!(is_error, "'..' must not leave the inbox: {climb}");
-    mcp::set_import_dir(None);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

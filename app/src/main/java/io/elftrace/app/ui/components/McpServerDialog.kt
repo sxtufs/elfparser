@@ -1,10 +1,14 @@
 package io.elftrace.app.ui.components
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,12 +47,14 @@ import kotlinx.coroutines.launch
 
 /**
  * MCP server toggle: switch and client URLs, plus a settings panel that holds
- * the port, the access token and the token switch.
+ * the port, the access token, the token switch and the home folder.
  *
  * Copied from MT Manager's shape — a switch you flip in the app, an address to
  * paste into the client, and a secret the client may be required to send. The
  * server binds `0.0.0.0`; the token switch is off by default and the Settings
  * panel turns it on for clients that can send headers, and changes the port.
+ * The home folder is the one tree the AI may read and write: the engine denies
+ * every path outside it, and shared storage needs the all-files grant.
  */
 @Composable
 fun McpServerDialog(
@@ -66,12 +72,17 @@ fun McpServerDialog(
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
     var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
     var portError by remember { mutableStateOf(false) }
+    var homeText by remember { mutableStateOf(McpServer.homeFolder(context)) }
+    var homeError by remember { mutableStateOf(false) }
+    var allFilesGranted by remember { mutableStateOf(McpServer.hasAllFilesAccess(context)) }
 
     fun refresh() {
         url = McpServer.clientUrl(context)
         token = McpServer.token(context)
         portText = McpServer.port(context).toString()
         tokenRequired = McpServer.tokenRequired(context)
+        homeText = McpServer.homeFolder(context)
+        allFilesGranted = McpServer.hasAllFilesAccess(context)
     }
 
     /**
@@ -104,14 +115,24 @@ fun McpServerDialog(
 
     fun applySettings() {
         val port = portText.trim().toIntOrNull()
+        val home = McpServer.normalizeHomeFolder(homeText)
+        var invalid = false
         if (port == null || !McpServer.isValidPort(port)) {
             portError = true
-            return
+            invalid = true
         }
+        if (!McpServer.isValidHomeFolder(home)) {
+            homeError = true
+            invalid = true
+        }
+        if (invalid) return
         val restart = running &&
-            (port != McpServer.port(context) || tokenRequired != McpServer.tokenRequired(context))
-        McpServer.setPort(context, port)
+            (port != McpServer.port(context) ||
+                tokenRequired != McpServer.tokenRequired(context) ||
+                home != McpServer.homeFolder(context))
+        McpServer.setPort(context, port!!)
         McpServer.setTokenRequired(context, tokenRequired)
+        McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
             // start_server stops the previous listener and rebinds on the new
@@ -130,6 +151,35 @@ fun McpServerDialog(
             if (restart) "Saved — server restarted" else "Settings saved",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    val allFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { allFilesGranted = McpServer.hasAllFilesAccess(context) }
+
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { allFilesGranted = McpServer.hasAllFilesAccess(context) }
+
+    /**
+     * Shared storage needs the all-files grant before the AI can open the home
+     * folder. Android 11+ has no runtime dialog for it: the system screen for
+     * this app is the only way to grant it.
+     */
+    fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appScreen = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                allFilesLauncher.launch(appScreen)
+            } catch (_: ActivityNotFoundException) {
+                allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
     }
 
     val notificationPermission = rememberLauncherForActivityResult(
@@ -174,7 +224,7 @@ fun McpServerDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (showSettings) "Port and access control for the MCP server."
+                    if (showSettings) "Port, home folder and access control for the MCP server."
                     else "Let an AI agent call ELFTrace tools through the Model Context Protocol.",
                     color = colors.textSecondary, fontSize = 12.sp, lineHeight = 16.sp
                 )
@@ -186,11 +236,19 @@ fun McpServerDialog(
                         portError = portError,
                         token = token,
                         tokenRequired = tokenRequired,
+                        homeText = homeText,
+                        homeError = homeError,
+                        allFilesGranted = allFilesGranted,
                         onPortChange = { input ->
                             portText = input.filter(Char::isDigit).take(5)
                             portError = false
                         },
-                        onTokenRequiredChange = { tokenRequired = it }
+                        onTokenRequiredChange = { tokenRequired = it },
+                        onHomeChange = { input ->
+                            homeText = input
+                            homeError = false
+                        },
+                        onRequestAllFiles = { requestAllFilesAccess() }
                     )
                 } else {
                     ServerBody(
@@ -267,8 +325,13 @@ private fun SettingsBody(
     portError: Boolean,
     token: String,
     tokenRequired: Boolean,
+    homeText: String,
+    homeError: Boolean,
+    allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
-    onTokenRequiredChange: (Boolean) -> Unit
+    onTokenRequiredChange: (Boolean) -> Unit,
+    onHomeChange: (String) -> Unit,
+    onRequestAllFiles: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -330,6 +393,51 @@ private fun SettingsBody(
                 Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
             }
         )
+    }
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("Home folder")
+    Spacer(Modifier.height(4.dp))
+    OutlinedTextField(
+        value = homeText,
+        onValueChange = onHomeChange,
+        singleLine = true,
+        isError = homeError,
+        textStyle = LocalTextStyle.current.copy(
+            fontFamily = FontFamily.Monospace, fontSize = 12.sp
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = colors.border,
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary,
+            cursorColor = colors.primary
+        )
+    )
+    Text(
+        if (homeError) "Enter an absolute path without '..', e.g. ${McpServer.DEFAULT_HOME_FOLDER}"
+        else "The AI can read and write here. Everything outside this folder is denied.",
+        color = if (homeError) RedAccent else colors.textSecondary,
+        fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
+    )
+    if (!allFilesGranted) {
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Shared storage needs All files access before the AI can open this folder.",
+                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "GRANT", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier
+                    .clickable(onClick = onRequestAllFiles)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
     }
 }
 

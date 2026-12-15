@@ -40,7 +40,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun stopMcp0(): Boolean
         @JvmStatic private external fun mcpStatus0(): String
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
-        @JvmStatic private external fun setMcpImportDir0(path: String?)
+        @JvmStatic private external fun setMcpHomeDir0(path: String?)
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
 
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
@@ -64,10 +64,11 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun setCurrentFile(path: String?, name: String? = null) = setCurrentFile0(path, name)
 
         /**
-         * The inbox `list_imports` lists: a folder on shared app storage the
-         * user can copy binaries into without root.
+         * The one folder the AI may read and write. The engine resolves every
+         * relative path against it and denies anything outside it, so this is
+         * the whole of the agent's filesystem access.
          */
-        fun setMcpImportDir(path: String?) = setMcpImportDir0(path)
+        fun setMcpHomeDir(path: String?) = setMcpHomeDir0(path)
 
         /**
          * Points the native decompiler backend at the app's own directories: the

@@ -1,5 +1,11 @@
 # Migration notes: MCP server from desktop binaries to the in-app toggle
 
+> **Superseded:** the export sink described below (`publish_file`, `set_publisher`,
+> `McpExport`, `Download/ELFTrace/`) and the app-private inbox are gone. The AI now
+> has one home folder, set in the MCP Settings panel, and every path outside it is
+> denied; see `docs/mcp-tools.md`. The rest of this note still describes how the
+> server was brought into the app.
+
 ## What moved
 
 The MCP server started as a desktop-only feature: a `elftrace-mcp` binary

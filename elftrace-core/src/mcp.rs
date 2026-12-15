@@ -381,7 +381,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "list_imports",
-            "description": "The open binary as 'open' ({name, path, size}) plus any files in the app's inbox folder 'dir', listed newest first as {name, path, size, modified_unix}. Pass a returned path to any tool.",
+            "description": "The open binary as 'open' ({name, path, size}) plus the files in the MCP home folder 'dir' (the one folder the AI may read and write), listed newest first as {name, path, size, modified_unix}. Pass a returned path to any tool.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -592,10 +592,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "save",
-            "description": "Write the current, patched image to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ELFTrace/ folder (the same place the app's own export goes): a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name, so output never disappears into app-private storage. A desktop build writes an absolute path as given. Omit output for '<name>_patched.so'.",
+            "description": "Write the current, patched image to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder, the only folder the AI may write: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.so'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "output": string_prop("Optional file name saved to Download/ELFTrace/ (e.g. 'libfoo_patched.so'); a full path is reduced to its file name in the app")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honoured only inside the home folder")
             }), &["path"])
         },
         {
@@ -692,7 +692,7 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the .apk/.xapk/.zip"),
                 "entry": string_prop("Exact member name, e.g. lib/arm64-v8a/libfoo.so"),
                 "abi": string_prop("ABI folder to take the first library from (arm64-v8a, armeabi-v7a, x86_64, x86)"),
-                "out": string_prop("Where to write the result; on Android, a bare name lands in the inbox")
+                "out": string_prop("Where to write the result; inside the app a bare name lands in the MCP home folder")
             }), &["path"])
         },
         {
@@ -862,10 +862,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_save",
-            "description": "Write the current, patched bundle to a new file. Never overwrites the input. In the app every file lands in the phone's public Download/ELFTrace/ folder: a bare name or 'Download/<name>' picks the name there, and an absolute path keeps only its file name. A desktop build writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
-                "output": string_prop("Optional file name saved to Download/ELFTrace/ (e.g. 'index.android_patched.bundle'); a full path is reduced to its file name in the app")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honoured only inside the home folder")
             }), &[])
         }
     ]);
@@ -952,53 +952,109 @@ fn optional_string(args: &Value, key: &str) -> Option<String> {
 /// lets an agent work on "the binary on screen" without knowing where it lives.
 fn file_arg(args: &Value) -> Result<String, String> {
     if let Some(path) = optional_string(args, "path").filter(|path| !path.trim().is_empty()) {
-        if is_shared_storage_path(&path) && !in_inbox(&path) {
-            return Err(format!(
-                "Android scoped storage denies this app every path under /storage ({}). \
-                 Open the file in ELFTrace (Files > Open) so it becomes the current file, \
-                 copy it into the inbox reported by list_imports and pass that path, or call \
-                 the tool without 'path'.",
-                path
-            ));
-        }
-        return Ok(path);
+        return resolve_path(&path, "path");
     }
-    current_file().ok_or_else(|| {
+    let path = current_file().ok_or_else(|| {
         "no 'path' given and ELFTrace has no file open; open a binary in the app or pass 'path'"
             .to_string()
-    })
+    })?;
+    resolve_path(&path, "path")
 }
 
-/// A folder argument, subject to the same shared-storage guard as `file_arg`.
+/// A folder argument, confined to the home folder the same way as `file_arg`.
 fn dir_arg(args: &Value, key: &str) -> Result<String, String> {
     let path = string_arg(args, key)?;
-    if path.trim().is_empty() {
-        return Err(format!("'{key}' is empty"));
-    }
-    if is_shared_storage_path(&path) && !in_inbox(&path) {
-        return Err(format!(
-            "Android scoped storage denies this app every path under /storage ({}). \
-             Copy the samples into the inbox reported by list_imports and pass that folder.",
-            path
-        ));
-    }
-    Ok(path)
+    resolve_path(&path, key)
 }
 
-/// Shared-storage locations. The app holds no all-files grant, so Android
-/// refuses every one of them except its own tree; the inbox `list_imports`
-/// reports is the only part of /storage the server may touch.
+/// Resolve a client-supplied path against the MCP home folder, the one
+/// directory the AI may read and write. A relative path is taken below it, an
+/// absolute one must already sit inside it, and anything else is denied, so a
+/// model cannot reach outside the folder the user chose.
+fn resolve_path(raw: &str, key: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(format!("'{key}' is empty"));
+    }
+    // The file the user opened is reachable by the user's own choice, even when
+    // it lives outside the home folder: a SAF pick is copied into app storage,
+    // which is not shared storage the AI can browse.
+    if current_file().as_deref() == Some(raw) {
+        return Ok(raw.to_string());
+    }
+    let Some(home) = home_dir() else {
+        // No home folder registered (desktop binary, tests): nothing to
+        // confine to, so only the shared-storage paths Android cannot open are
+        // refused here.
+        if is_shared_storage_path(raw) {
+            return Err(format!(
+                "Android denies this app every path under /storage ({raw}) unless it lies \
+                 inside the MCP home folder. Open the file in ELFTrace (Files > Open) so it \
+                 becomes the current file, pass a path inside the home folder, or set one in \
+                 the MCP server settings."
+            ));
+        }
+        return Ok(raw.to_string());
+    };
+    let home = home.trim_end_matches('/').to_string();
+    let joined = if raw.starts_with('/') {
+        raw.to_string()
+    } else {
+        format!("{home}/{raw}")
+    };
+    if !path_within(&joined, &home) || !physically_within(&joined, &home) {
+        return Err(format!(
+            "'{raw}' is outside the MCP home folder ({home}). The AI can only read and write \
+             inside that folder; move the file into it, or ask the user to change the home \
+             folder in the MCP server settings."
+        ));
+    }
+    if let Err(error) = std::fs::metadata(&joined) {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            return Err(permission_denied(&joined));
+        }
+    }
+    Ok(joined)
+}
+
+/// Follow symlinks so a link inside the home folder cannot point the tools at
+/// something outside it. An existing target is resolved whole; a target that
+/// does not exist yet (a save) is judged by its parent, so a symlinked
+/// directory cannot carry the write out either.
+fn physically_within(path: &str, home: &str) -> bool {
+    let Ok(home) = std::fs::canonicalize(home) else {
+        return true;
+    };
+    if let Ok(path) = std::fs::canonicalize(path) {
+        return path.starts_with(&home);
+    }
+    match std::path::Path::new(path).parent() {
+        Some(parent) => match std::fs::canonicalize(parent) {
+            Ok(parent) => parent.starts_with(&home),
+            // The parent does not exist yet either: it will be created inside
+            // the home folder, which the lexical check already confirmed.
+            Err(_) => true,
+        },
+        None => false,
+    }
+}
+
+/// The message a permission failure earns: the one grant that fixes it.
+fn permission_denied(path: &str) -> String {
+    format!(
+        "Android denies ELFTrace access to {path}: grant All files access to ELFTrace in the \
+         MCP server settings, then retry."
+    )
+}
+
+/// Shared-storage locations. Without a home folder Android refuses every one of
+/// them; with one, only the home folder itself is reachable.
 fn is_shared_storage_path(path: &str) -> bool {
     let lowered = path.to_ascii_lowercase();
     lowered.starts_with("/storage/emulated")
         || lowered.starts_with("/sdcard")
         || lowered.starts_with("/mnt/media")
         || lowered.starts_with("/mnt/sdcard")
-}
-
-/// True when `path` lies inside the inbox the app registered.
-fn in_inbox(path: &str) -> bool {
-    import_dir().is_some_and(|dir| path_within(path, &dir))
 }
 
 fn optional_bool(args: &Value, key: &str, default: bool) -> bool {
@@ -1189,7 +1245,7 @@ fn tool_current_file(_host: &mut Host, _args: &Value) -> Result<String, String> 
 }
 
 fn tool_list_imports(_host: &mut Host, _args: &Value) -> Result<String, String> {
-    let dir = import_dir();
+    let dir = home_dir();
     let open_path = current_file();
     let mut files = Vec::new();
 
@@ -1241,7 +1297,10 @@ fn tool_list_imports(_host: &mut Host, _args: &Value) -> Result<String, String> 
     }
     files.sort_by_key(|file| std::cmp::Reverse(file["modified_unix"].as_u64().unwrap_or(0)));
     let hint = if files.is_empty() {
-        Some(IMPORT_HINT)
+        Some(match dir.as_deref() {
+            Some(dir) if std::fs::read_dir(dir).is_err() => permission_denied(dir),
+            _ => IMPORT_HINT.to_string(),
+        })
     } else {
         None
     };
@@ -1250,7 +1309,8 @@ fn tool_list_imports(_host: &mut Host, _args: &Value) -> Result<String, String> 
 
 const IMPORT_HINT: &str =
     "Nothing available yet. Open a binary in ELFTrace (Files > Open) and it becomes the current file. \
-     Files copied into the inbox folder shown by `dir` are also listed.";
+     Files in the MCP home folder shown by `dir` are listed too; everything outside that folder is \
+     denied, so set it in the MCP server settings if it is empty.";
 
 fn tool_binary_facts(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
@@ -1697,8 +1757,10 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
 }
 
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared
-/// by `save` and `hbc_save` so both follow the same Download/ELFTrace/ rule on Android and
-/// the same absolute-path rule on desktop, and neither can overwrite the input.
+/// by `save` and `hbc_save` so both follow the same rule: inside the app the
+/// file lands in the MCP home folder and a full path is honoured only there; a
+/// desktop build with no home folder writes the path as given. Neither can
+/// overwrite the input.
 fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String> {
     let output = output.trim();
     let input_name = std::path::Path::new(path)
@@ -1706,39 +1768,19 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
         .map(|name| name.to_string_lossy().into_owned());
 
     if is_absolute_output(output) {
-        // On Android an absolute write cannot work: shared storage is denied
-        // and a path in the app's own data dir is unreadable from the client
-        // without root. So a full path keeps only its file name and lands in
-        // public Download/ELFTrace/, the one place both sides can reach. A desktop build
-        // (and the tests) still writes the path as given.
-        if cfg!(target_os = "android") {
-            let name = absolute_output_name(output)?;
-            if input_name.as_deref() == Some(name.as_str()) {
-                return Err(format!(
-                    "refusing to overwrite the input file; pass a different name than '{name}'"
-                ));
-            }
-            let saved = publish_file(&name, bytes)?;
-            return Ok(json!({
-                "output": saved,
-                "name": name,
-                "bytes": bytes.len(),
-                "where": "Download/ELFTrace/",
-                "requested": output,
-            })
-            .to_string());
-        }
-        let same = match (std::fs::canonicalize(path), std::fs::canonicalize(output)) {
+        let target = resolve_path(output, "output")?;
+        let same = match (std::fs::canonicalize(path), std::fs::canonicalize(&target)) {
             (Ok(a), Ok(b)) => a == b,
-            _ => path == output,
+            _ => path == target,
         };
         if same {
             return Err(
                 "refusing to overwrite the input file; choose another output path".to_string(),
             );
         }
-        std::fs::write(output, bytes).map_err(|e| format!("cannot write {output}: {e}"))?;
-        return Ok(json!({"output": output, "bytes": bytes.len()}).to_string());
+        std::fs::write(&target, bytes)
+            .map_err(|e| write_failure(std::path::Path::new(&target), &e))?;
+        return Ok(json!({"output": target, "bytes": bytes.len()}).to_string());
     }
 
     let name = if output.is_empty() {
@@ -1751,12 +1793,16 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
             "refusing to overwrite the input file; pass a different name than '{name}'"
         ));
     }
-    let saved = publish_file(&name, bytes)?;
+    let saved = write_output(&name, &name, bytes)?;
+    let where_saved = std::path::Path::new(&saved)
+        .parent()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
     Ok(json!({
         "output": saved,
         "name": name,
         "bytes": bytes.len(),
-        "where": "Download/ELFTrace/"
+        "where": where_saved,
     })
     .to_string())
 }
@@ -2863,15 +2909,8 @@ fn tool_apk_extract(_host: &mut Host, args: &Value) -> Result<String, String> {
     let out_name = optional_string(args, "out")
         .map(|out| out.trim().to_string())
         .filter(|out| !out.is_empty())
-        .unwrap_or(base);
-    let written = if cfg!(target_os = "android") {
-        publish_file(&export_name(&out_name)?, &data)?
-    } else {
-        let target = std::path::PathBuf::from(&out_name);
-        std::fs::write(&target, &data)
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        target.to_string_lossy().into_owned()
-    };
+        .unwrap_or_else(|| base.clone());
+    let written = write_output(&out_name, &base, &data)?;
     Ok(json!({
         "output": written,
         "entry": entry.name,
@@ -3103,20 +3142,12 @@ fn tool_build_signatures(host: &mut Host, args: &Value) -> Result<String, String
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "signatures".to_string());
-    // A desktop path is written as given; on Android the file goes to the
-    // inbox, which is the one folder both the app and the client can reach.
+    // The same write rule as every other tool: inside the home folder on the
+    // app, the path as given on a desktop build with no home folder.
     let out_name = optional_string(args, "out")
         .map(|out| out.trim().to_string())
-        .filter(|out| !out.is_empty())
-        .unwrap_or_else(|| format!("{stem}.sig.json"));
-    let written = if cfg!(target_os = "android") {
-        publish_file(&export_name(&out_name)?, json.as_bytes())?
-    } else {
-        let target = std::path::PathBuf::from(&out_name);
-        std::fs::write(&target, json.as_bytes())
-            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        target.to_string_lossy().into_owned()
-    };
+        .unwrap_or_default();
+    let written = write_output(&out_name, &format!("{stem}.sig.json"), json.as_bytes())?;
     Ok(json!({
         "output": written,
         "source": file.source,
@@ -3410,10 +3441,9 @@ fn name_for_open(path: &str, open: Option<&str>, name: Option<&str>) -> Option<S
         .map(str::to_string)
 }
 
-/// Directory where the user's "Import a file" picks land. It is also the one
-/// part of shared storage the server may touch, because it sits inside the
-/// app's own external files dir and needs no grant.
-static IMPORT_DIR: Mutex<Option<String>> = Mutex::new(None);
+/// The one folder the AI may read and write: the home folder the user picks in
+/// the MCP server settings. Everything outside it is denied.
+static HOME_DIR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Whether `path` is `dir` or lies below it, compared lexically so `..` cannot
 /// climb out and no filesystem access is needed.
@@ -3436,82 +3466,57 @@ fn path_within(path: &str, dir: &str) -> bool {
     !dir.is_empty() && path.len() > dir.len() && path.starts_with(&dir)
 }
 
-/// Record (or clear, with `None`) the import directory.
-pub fn set_import_dir(dir: Option<String>) {
-    let mut current = match IMPORT_DIR.lock() {
+/// Record (or clear, with `None`) the home folder.
+pub fn set_home_dir(dir: Option<String>) {
+    let mut current = match HOME_DIR.lock() {
         Ok(current) => current,
         Err(poisoned) => poisoned.into_inner(),
     };
     *current = dir.filter(|dir| !dir.trim().is_empty());
 }
 
-/// The import directory, if the app registered one.
-pub fn import_dir() -> Option<String> {
-    match IMPORT_DIR.lock() {
+/// The home folder, if the app registered one.
+pub fn home_dir() -> Option<String> {
+    match HOME_DIR.lock() {
         Ok(current) => current.clone(),
         Err(poisoned) => poisoned.into_inner().clone(),
     }
 }
 
-/// Hands a finished export to the host so it lands somewhere the user can open.
-type Publisher = Box<dyn Fn(&str, &[u8]) -> Result<String, String> + Send + Sync>;
-
-static PUBLISHER: Mutex<Option<Publisher>> = Mutex::new(None);
-
-/// Install (or clear, with `None`) the export sink. The Android app registers
-/// one in `JNI_OnLoad`; it writes through MediaStore into public `Download/ELFTrace/`,
-/// which the engine itself cannot reach because shared storage is not readable
-/// from the app's sandbox.
-pub fn set_publisher(publisher: Option<Publisher>) {
-    let mut current = match PUBLISHER.lock() {
-        Ok(current) => current,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    *current = publisher;
-}
-
-/// Save `bytes` under `name` where the user can find them and return the path
-/// to report back. Without a publisher (desktop binary, tests) the file goes to
-/// the import directory, or the temp directory when the app registered none.
-pub fn publish_file(name: &str, bytes: &[u8]) -> Result<String, String> {
-    {
-        let current = match PUBLISHER.lock() {
-            Ok(current) => current,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some(publisher) = current.as_ref() {
-            return publisher(name, bytes);
+/// Write a tool's output file and return the path. Inside the app every write
+/// lands in the MCP home folder, the only tree the AI may write: a bare name
+/// goes to its root and a full path must already lie inside it. A desktop build
+/// with no home folder writes the path as given.
+fn write_output(raw: &str, default_name: &str, bytes: &[u8]) -> Result<String, String> {
+    let raw = raw.trim();
+    let name = if raw.is_empty() { default_name } else { raw };
+    let target = if home_dir().is_some() {
+        let path = resolve_path(name, "output")?;
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
-    }
-    let dir = match import_dir() {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => std::env::temp_dir(),
+        std::path::PathBuf::from(path)
+    } else {
+        std::path::PathBuf::from(name)
     };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let target = dir.join(name);
-    std::fs::write(&target, bytes)
-        .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    std::fs::write(&target, bytes).map_err(|e| write_failure(&target, &e))?;
     Ok(target.to_string_lossy().into_owned())
 }
 
-/// The file name inside `output`. `Download/x.so`, `Downloads/x.so` and the
-/// shared-storage path all name the same public place, so only the base name
-/// survives; anything else means the whole string is the name.
-fn export_name(output: &str) -> Result<String, String> {
-    let mut name = output.trim().replace('\\', "/");
-    for prefix in [
-        "/storage/emulated/0/Download/",
-        "/sdcard/Download/",
-        "Download/",
-        "Downloads/",
-        "download/",
-        "downloads/",
-    ] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            name = rest.to_string();
-            break;
-        }
+/// A failed write: a permission denial names the one grant that fixes it.
+fn write_failure(target: &std::path::Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return permission_denied(&target.to_string_lossy());
     }
+    format!("cannot write {}: {error}", target.display())
+}
+
+/// The file name inside `output`. Saves land in the home folder, so only a bare
+/// name is accepted here; a full path is resolved and checked against the home
+/// folder by the caller.
+fn export_name(output: &str) -> Result<String, String> {
+    let name = output.trim().replace('\\', "/");
     let valid = !name.is_empty()
         && !name.contains('/')
         && !name.contains('\0')
@@ -3520,7 +3525,7 @@ fn export_name(output: &str) -> Result<String, String> {
     if !valid {
         return Err(format!(
             "'{output}' is not a file name. Pass a name such as 'libfoo_patched.so' \
-             (it is saved to Download/ELFTrace/), or an absolute directory path."
+             (it is saved into the MCP home folder), or an absolute path inside the home folder."
         ));
     }
     Ok(name)
@@ -3528,17 +3533,6 @@ fn export_name(output: &str) -> Result<String, String> {
 
 /// `<stem>_patched.<ext>` for the file being saved, used when the client does
 /// not pick a name.
-/// Reduce an absolute output path to the bare, checked file name used in public
-/// Download/ELFTrace/ on Android. Windows separators are accepted so a model that builds
-/// a path on one platform still lands somewhere reachable on the other.
-fn absolute_output_name(output: &str) -> Result<String, String> {
-    let base = output
-        .rsplit(['/', '\\'])
-        .next()
-        .ok_or_else(|| format!("'{output}' has no file name"))?;
-    export_name(base)
-}
-
 fn default_output_name(path: &str) -> String {
     let file = std::path::Path::new(path)
         .file_name()
@@ -3550,8 +3544,8 @@ fn default_output_name(path: &str) -> String {
     }
 }
 
-/// A path the caller wrote out in full. Only a desktop build can honour one:
-/// on Android the app has no write access to shared storage.
+/// A path the caller wrote out in full. It is honoured only inside the home
+/// folder, which is the one tree the AI may write.
 fn is_absolute_output(output: &str) -> bool {
     output.starts_with('/')
         || output.starts_with("~/")
@@ -4015,21 +4009,12 @@ mod tests {
     }
 
     #[test]
-    fn save_output_names_strip_the_download_prefix() {
-        for output in [
-            "libx.so",
-            "Download/libx.so",
-            "Downloads/libx.so",
-            "download/libx.so",
-            "/sdcard/Download/libx.so",
-            "/storage/emulated/0/Download/libx.so",
-        ] {
-            assert_eq!(export_name(output).unwrap(), "libx.so", "{output}");
-        }
+    fn save_output_names_are_bare_file_names() {
+        assert_eq!(export_name("libx.so").unwrap(), "libx.so");
         assert!(export_name("").is_err());
         assert!(export_name("   ").is_err());
         assert!(export_name("../libx.so").is_err());
-        assert!(export_name("Download/sub/libx.so").is_err());
+        assert!(export_name("Download/libx.so").is_err());
         assert!(export_name(".").is_err());
     }
 
@@ -4100,18 +4085,47 @@ mod tests {
     }
 
     #[test]
-    fn absolute_outputs_keep_only_their_file_name() {
+    fn the_home_folder_confines_paths_and_relative_names_resolve_inside_it() {
+        let home = std::env::temp_dir().join("elftrace-home-unit");
+        std::fs::create_dir_all(&home).expect("home");
+        let home = home.to_string_lossy().into_owned();
+        set_home_dir(Some(home.clone()));
+
         assert_eq!(
-            absolute_output_name("/data/user/0/io.elftrace.app/cache/libx_patched.so").unwrap(),
-            "libx_patched.so"
+            resolve_path("libx.so", "path").unwrap(),
+            format!("{home}/libx.so")
         );
         assert_eq!(
-            absolute_output_name("/storage/emulated/0/Download/libx.so").unwrap(),
-            "libx.so"
+            resolve_path(&format!("{home}/sub/libx.so"), "path").unwrap(),
+            format!("{home}/sub/libx.so")
         );
-        assert_eq!(absolute_output_name(r"C:\tmp\libx.so").unwrap(), "libx.so");
-        assert!(absolute_output_name("/").is_err());
-        assert!(absolute_output_name("/tmp/..").is_err());
+        for outside in [
+            "/storage/emulated/0/Download/libx.so",
+            "/data/local/tmp/libx.so",
+            "../libx.so",
+            "sub/../../libx.so",
+        ] {
+            let error = resolve_path(outside, "path").expect_err(outside);
+            assert!(
+                error.contains("outside the MCP home folder"),
+                "{outside}: {error}"
+            );
+        }
+        assert!(resolve_path("  ", "path").is_err());
+
+        set_home_dir(None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_bare_output_name_is_the_only_shape_export_name_accepts() {
+        assert_eq!(export_name("libx.so").unwrap(), "libx.so");
+        assert!(export_name("").is_err());
+        assert!(export_name("   ").is_err());
+        assert!(export_name("../libx.so").is_err());
+        assert!(export_name("Download/libx.so").is_err());
+        assert!(export_name("/sdcard/Download/libx.so").is_err());
+        assert!(export_name(".").is_err());
     }
 
     #[test]
