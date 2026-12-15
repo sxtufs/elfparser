@@ -21,7 +21,7 @@ android {
         // over the previous one. Debug-key signing above is intentional for now
         // (sideload-only distribution); a real release key can slot in later.
         versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "1.0.0"
+        versionName = "2.0.0"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
