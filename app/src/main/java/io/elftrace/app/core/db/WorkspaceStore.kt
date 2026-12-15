@@ -65,12 +65,21 @@ data class JournalRecord(
     override fun hashCode(): Int = id.toInt()
 }
 
+/**
+ * How many opened binaries the workspace remembers. One number for the whole
+ * app: the screen shows this many chips, the database trims to it (the query
+ * below spells it out, Room cannot take a constant), and `InputCache` keeps
+ * this many files on disk so every chip can reopen.
+ */
+const val RECENT_LIMIT = 5
+
 @Dao
 interface WorkspaceDao {
     @Upsert
     suspend fun upsertSession(session: SessionRecord)
 
-    @Query("DELETE FROM sessions WHERE fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 10)")
+    // RECENT_LIMIT, written out because Room needs the literal.
+    @Query("DELETE FROM sessions WHERE fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 5)")
     suspend fun trimSessions()
 
     @Query("DELETE FROM renames WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
@@ -92,7 +101,7 @@ interface WorkspaceDao {
     suspend fun savePosition(fileKey: String, address: Long, name: String)
 
     @Query("SELECT * FROM sessions ORDER BY lastOpened DESC LIMIT :limit")
-    suspend fun recentSessions(limit: Int = 5): List<SessionRecord>
+    suspend fun recentSessions(limit: Int = RECENT_LIMIT): List<SessionRecord>
 
     @Query("DELETE FROM sessions WHERE fileKey = :fileKey")
     suspend fun forgetSession(fileKey: String)

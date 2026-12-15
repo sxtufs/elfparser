@@ -1,6 +1,7 @@
 package io.elftrace.app.core
 
 import android.content.Context
+import io.elftrace.app.core.db.RECENT_LIMIT
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -16,7 +17,7 @@ import java.security.MessageDigest
  */
 object InputCache {
     /** How many opened files stay on disk; the RECENT row shows this many. */
-    const val KEPT = 5
+    const val KEPT = RECENT_LIMIT
 
     private const val FOLDER = "inputs"
     private const val BUFFER = 64 * 1024
