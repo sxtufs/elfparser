@@ -68,18 +68,42 @@ internal fun terseNote(note: String): String {
  * The notes still worth a line: the engine repeats a result row verbatim (its
  * JNI refusal, a stop note) and repeats its own sentences, so a note whose
  * first sentence is already on screen — or already in the list — is dropped.
+ *
+ * A "not serviced" line is also dropped when [calledSymbols] already shows that
+ * call in the trace: the row above says the same thing with the return value
+ * next to it.
  */
-internal fun novelNotes(notes: List<String>, alreadyShown: List<String> = emptyList()): List<String> {
+internal fun novelNotes(
+    notes: List<String>,
+    alreadyShown: List<String> = emptyList(),
+    calledSymbols: Set<String> = emptySet()
+): List<String> {
     val shown = alreadyShown.map { flatText(it) }.toMutableList()
     val kept = mutableListOf<String>()
     for (note in notes) {
         val terse = terseNote(note)
         val seen = flatText(terse)
         if (seen.isEmpty() || shown.any { it == seen }) continue
+        if (calledSymbols.any { symbol -> seen == "$symbol is not serviced; it returns 0" }) continue
         shown += seen
         kept += terse
     }
     return kept
+}
+
+/**
+ * Splits a note into its leading symbol and the rest, so the panel can set the
+ * symbol in the primary colour: `signal` + `is not serviced; it returns 0.`
+ * Anything that does not start with a bare symbol comes back as `"" to note`.
+ */
+internal fun noteSubject(note: String): Pair<String, String> {
+    val flat = note.replace(Regex("\\s+"), " ").trim()
+    val token = flat.substringBefore(' ')
+    if (token.isEmpty() || token.length > 40) return "" to flat
+    // C symbols are lowercase or underscore-prefixed; "The" is not a subject.
+    if (!(token[0].isLowerCase() || token[0] == '_')) return "" to flat
+    if (!token.all { it.isLetterOrDigit() || it in "_.:$" }) return "" to flat
+    return token to flat.removePrefix(token).trim()
 }
 
 private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
