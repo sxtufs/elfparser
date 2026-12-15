@@ -112,6 +112,38 @@ class EmulationTextTest {
     }
 
     @Test
+    fun aNotServicedNoteIsDroppedWhenTheTraceShowsThatCall() {
+        val signal = "signal is not serviced; it returns 0."
+        val prctl = "prctl is not serviced; it returns 0."
+        assertEquals(
+            emptyList<String>(),
+            novelNotes(listOf(signal, prctl), calledSymbols = setOf("signal", "prctl"))
+        )
+        assertEquals(
+            listOf(signal),
+            novelNotes(listOf(signal), calledSymbols = setOf("prctl"))
+        )
+        assertEquals(listOf(signal), novelNotes(listOf(signal)))
+    }
+
+    @Test
+    fun aNoteSplitsIntoItsLeadingSymbol() {
+        assertEquals(
+            "signal" to "is not serviced; it returns 0.",
+            noteSubject("signal is not serviced; it returns 0.")
+        )
+        assertEquals(
+            "dlopen" to "-> 1 (synthetic handle).",
+            noteSubject("dlopen -> 1 (synthetic handle).")
+        )
+        assertEquals(
+            "__system_property_get" to "is not serviced; it returns 0.",
+            noteSubject("__system_property_get is not serviced; it returns 0.")
+        )
+        assertEquals("" to "The guest called __android_log_assert.", noteSubject("The guest called __android_log_assert."))
+    }
+
+    @Test
     fun matchCountsUseTheRightPlural() {
         assertEquals("1 MATCH", plural(1, "match", "matches").uppercase())
         assertEquals("2 MATCHES", plural(2, "match", "matches").uppercase())

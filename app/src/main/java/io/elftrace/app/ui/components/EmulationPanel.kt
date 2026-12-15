@@ -15,9 +15,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
@@ -31,6 +35,9 @@ import io.elftrace.app.ui.theme.LocalELFTraceColors
 
 /** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
 private const val TRACE_PREVIEW_ROWS = 8
+
+/** Notes shown before `Show all`; past four the list reads as a wall of grey. */
+private const val NOTES_PREVIEW_ROWS = 4
 
 /**
  * Emulation form plus result card, shared by the disassembly sheet's
@@ -484,23 +491,57 @@ private fun EmuResultBody(
                 )
             }
         }
-        val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused))
+        val called = current.trace
+            .filter { it.kind == "call" }
+            .mapNotNull { it.symbol }
+            .toSet()
+        val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused), called)
         if (notes.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = colors.border)
             Spacer(Modifier.height(8.dp))
             PanelLabel("NOTES", colors)
-            notes.forEach { note ->
+            var notesExpanded by remember(current.function) { mutableStateOf(false) }
+            val shownNotes = if (notesExpanded) notes else notes.take(NOTES_PREVIEW_ROWS)
+            shownNotes.forEach { note -> EmuNoteRow(note, colors) }
+            if (notes.size > NOTES_PREVIEW_ROWS) {
                 Text(
-                    text = note,
-                    color = colors.textSecondary,
+                    text = if (notesExpanded) "Show Less" else "Show All ${notes.size}",
+                    color = colors.primary,
                     fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    modifier = Modifier.padding(top = 5.dp)
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .clickable { notesExpanded = !notesExpanded }
                 )
             }
         }
     }
+}
+
+/** One engine note: its leading symbol in the text colour, the rest muted. */
+@Composable
+private fun EmuNoteRow(note: String, colors: ELFTraceColors) {
+    val (subject, rest) = noteSubject(note)
+    val body = if (subject.isEmpty()) {
+        AnnotatedString(note)
+    } else {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.Medium)) {
+                append(subject)
+            }
+            if (rest.isNotEmpty()) {
+                append(' ')
+                append(rest)
+            }
+        }
+    }
+    Text(
+        text = body,
+        color = colors.textSecondary,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        modifier = Modifier.padding(top = 5.dp)
+    )
 }
 
 /** `Close | Run again`: pinned to the dialog's bottom edge, outside the scroll. */
