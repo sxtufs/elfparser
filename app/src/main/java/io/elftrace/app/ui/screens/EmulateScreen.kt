@@ -50,7 +50,10 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
     val info by viewModel.elfInfo.collectAsState()
-    var filter by rememberSaveable { mutableStateOf("") }
+    // Keyed on the open binary, like the Strings queries: a filter typed for one
+    // file must not follow you into the next one.
+    val fileName by viewModel.currentFileName.collectAsState()
+    var filter by rememberSaveable(fileName) { mutableStateOf("") }
     var selected by remember { mutableStateOf<SymsDTO?>(null) }
     var recovering by remember { mutableStateOf(false) }
 
