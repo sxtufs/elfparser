@@ -87,7 +87,12 @@ import. `function_info` reports `source` as `symbol`, `eh_frame` or `scan` so th
 caller knows how much the size can be trusted. `find_pattern` scans at most
 16 MiB per call and stops at `max` matches, setting `truncated` when it does.
 `list_patches` reads the same undo stack `undo` pops, which is what `save` would
-write.
+write. Each row carries the bytes that patch wrote (`patched`) alongside its
+`original`, read from the entry itself, so two patches of one address keep
+separate timelines; a write of identical bytes records no row at all. Symbols
+at `0x0` are undefined imports: `list_symbols` marks them `"defined": false`,
+and `disassemble`, `decompile`, `emulate_function` and `trace_value` refuse
+them instead of reading the ELF headers as code.
 
 ## Write
 
@@ -98,7 +103,7 @@ write.
 | `save` | `path`?, `output`? | Writes the patched copy into the home folder (a bare name, a full path already inside the folder, or no name for `<real name>_patched.<ext>`). Anything outside the home folder is refused, and a desktop build with no home folder writes an absolute path as given. Refuses to overwrite the input |
 
 | `hbc_patch_function` | `path`?, `id`, `hasm` | Replaces one function body with edited HASM in the session only. The whole body is re-assembled and the bundle re-parsed before the patch is accepted, so bad text changes nothing |
-| `hbc_patch_string` | `path`?, `id`, `text` | Rewrites one string-table entry in the session only; the rewritten buffer is re-parsed before it is accepted |
+| `hbc_patch_string` | `path`?, `id`, `text` | Rewrites one string-table entry in the session only; the rewritten buffer is re-parsed before it is accepted. Shared string storage may be rebuilt unpacked — a one-time size growth (about +2% on a packed RN bundle) that does not compound |
 | `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same home-folder rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
 
 `patch` and `undo` change memory only. The client sees the result through later

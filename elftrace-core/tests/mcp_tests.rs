@@ -1349,7 +1349,10 @@ fn tool_names_cover_every_advertised_tool() {
                        "clientInfo": {"name": "test", "version": "0"}},
         }),
     );
-    let response = rpc(&mut host, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let response = rpc(
+        &mut host,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
     let advertised: Vec<&str> = response["result"]["tools"]
         .as_array()
         .expect("tools array")
@@ -1363,4 +1366,125 @@ fn tool_names_cover_every_advertised_tool() {
             "tools/list serves {name} which --help does not advertise"
         );
     }
+}
+
+#[test]
+fn undefined_imports_are_flagged_and_refuse_disassembly() {
+    let elf = std::env::current_exe().expect("test binary path");
+    let path = elf.to_string_lossy().into_owned();
+    let mut host = Host::new();
+
+    let (listed, is_error) = call_tool(&mut host, "list_symbols", json!({"path": path}));
+    assert!(!is_error, "list_symbols failed: {listed}");
+    let listed: Value = serde_json::from_str(&listed).expect("list_symbols JSON");
+    let symbols = listed["symbols"].as_array().expect("symbols array");
+    let undefined = symbols
+        .iter()
+        .find(|sym| sym["defined"] == json!(false) && sym["address"] == json!("0x0"))
+        .expect("a dynamically linked ELF has undefined imports")
+        .clone();
+    assert!(
+        undefined["name"].as_str().is_some_and(|n| !n.is_empty()),
+        "an undefined import still carries its name: {undefined}"
+    );
+    let name = undefined["name"].as_str().unwrap().to_string();
+
+    // Picking one must be refused with the explanation, not disassembled at 0x0.
+    let (dis, is_error) = call_tool(
+        &mut host,
+        "disassemble",
+        json!({"path": path, "address": "0x0"}),
+    );
+    assert!(is_error, "disassemble at 0x0 must fail: {dis}");
+    assert!(
+        dis.contains(&name) || dis.contains("undefined import"),
+        "the refusal should name the import or say why: {dis}"
+    );
+
+    let (dec, is_error) = call_tool(
+        &mut host,
+        "decompile",
+        json!({"path": path, "address": "0x0"}),
+    );
+    assert!(is_error, "decompile at 0x0 must fail: {dec}");
+}
+
+#[test]
+fn list_patches_shows_each_patch_own_timeline_and_skips_noops() {
+    let elf = std::env::current_exe().expect("test binary path");
+    let path = elf.to_string_lossy().into_owned();
+    let mut host = Host::new();
+
+    let (info, _) = call_tool(&mut host, "elf_info", json!({"path": path}));
+    let info: Value = serde_json::from_str(&info).expect("elf_info JSON");
+    let entry = info["entry"].as_str().expect("entry point");
+    let entry = u64::from_str_radix(entry.trim_start_matches("0x"), 16).expect("entry hex");
+
+    let (_, is_error) = call_tool(
+        &mut host,
+        "patch",
+        json!({"path": path, "address": entry, "bytes": "1e ff 2f d1"}),
+    );
+    assert!(!is_error, "first patch refused");
+
+    // Second patch, same address, different bytes: its row must show the
+    // first patch's bytes as its "original", not whatever sits in the buffer.
+    let (_, is_error) = call_tool(
+        &mut host,
+        "patch",
+        json!({"path": path, "address": entry, "bytes": "c0 03 5f d6"}),
+    );
+    assert!(!is_error, "second patch refused");
+
+    // A no-op write of the current bytes must record nothing.
+    let (_, is_error) = call_tool(
+        &mut host,
+        "patch",
+        json!({"path": path, "address": entry, "bytes": "c0 03 5f d6"}),
+    );
+    assert!(!is_error, "no-op patch refused");
+
+    let (listing, is_error) = call_tool(&mut host, "list_patches", json!({"path": path}));
+    assert!(!is_error, "list_patches failed: {listing}");
+    let listing: Value = serde_json::from_str(&listing).expect("list_patches JSON");
+    assert_eq!(
+        listing["count"], 2,
+        "the no-op must not add a row: {listing}"
+    );
+    let rows = listing["patches"].as_array().expect("patches array");
+    // Rows are numbered newest-first: patch 1 is the top of the undo stack.
+    let newest = rows.iter().find(|r| r["patch"] == 1).expect("patch 1 row");
+    let oldest = rows.iter().find(|r| r["patch"] == 2).expect("patch 2 row");
+    assert_eq!(
+        oldest["patched"].as_str().unwrap_or_default(),
+        "1e ff 2f d1",
+        "the older patch keeps its own patched bytes"
+    );
+    assert_eq!(
+        newest["original"].as_str().unwrap_or_default(),
+        "1e ff 2f d1",
+        "the newer patch reads its original from its own entry, not the buffer"
+    );
+    assert_eq!(
+        newest["patched"].as_str().unwrap_or_default(),
+        "c0 03 5f d6",
+        "the newer patch keeps its own patched bytes even though the buffer matches"
+    );
+}
+
+#[test]
+fn trace_value_errors_are_call_errors_not_soft_results() {
+    let elf = std::env::current_exe().expect("test binary path");
+    let path = elf.to_string_lossy().into_owned();
+    let mut host = Host::new();
+
+    let (_, is_error) = call_tool(
+        &mut host,
+        "trace_value",
+        json!({"path": path, "address": "0x0", "target": "x0"}),
+    );
+    assert!(
+        is_error,
+        "trace_value on a refused address must report isError like the other tools"
+    );
 }
