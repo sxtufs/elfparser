@@ -127,6 +127,19 @@ class EmulationTextTest {
     }
 
     @Test
+    fun aProseNoteNeverEmphasisesItsFirstWord() {
+        // "the guest called ..." looked like a symbol after the 2.0 restyle.
+        assertEquals(
+            "" to "the guest called __android_log_assert.",
+            noteSubject("the guest called __android_log_assert.")
+        )
+        assertEquals(
+            "" to "The guest called __android_log_assert.",
+            noteSubject("The guest called __android_log_assert.")
+        )
+    }
+
+    @Test
     fun aNoteSplitsIntoItsLeadingSymbol() {
         assertEquals(
             "signal" to "is not serviced; it returns 0.",

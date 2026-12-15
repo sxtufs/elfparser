@@ -94,17 +94,28 @@ internal fun novelNotes(
 /**
  * Splits a note into its leading symbol and the rest, so the panel can set the
  * symbol in the primary colour: `signal` + `is not serviced; it returns 0.`
- * Anything that does not start with a bare symbol comes back as `"" to note`.
+ * Anything that does not start with a bare symbol comes back as `"" to note` —
+ * `the guest called …` must not emphasise "the", so prose starters are
+ * refused before the symbol-shape check.
  */
 internal fun noteSubject(note: String): Pair<String, String> {
     val flat = note.replace(Regex("\\s+"), " ").trim()
     val token = flat.substringBefore(' ')
     if (token.isEmpty() || token.length > 40) return "" to flat
-    // C symbols are lowercase or underscore-prefixed; "The" is not a subject.
+    if (token.lowercase() in SENTENCE_STARTERS) return "" to flat
     if (!(token[0].isLowerCase() || token[0] == '_')) return "" to flat
     if (!token.all { it.isLetterOrDigit() || it in "_.:$" }) return "" to flat
     return token to flat.removePrefix(token).trim()
 }
+
+// Words the engine's prose notes start with. None of these can be the subject
+// of a note the panel cares about: a note that leads with a symbol names the
+// symbol, one that leads with prose starts with one of these.
+private val SENTENCE_STARTERS = setOf(
+    "the", "a", "an", "this", "these", "it", "its", "there",
+    "no", "not", "on", "in", "and", "but", "so",
+    "stopped", "returned", "guest", "process", "running"
+)
 
 private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
 
