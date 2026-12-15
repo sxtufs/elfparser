@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -99,73 +100,88 @@ class MainActivity : ComponentActivity() {
                         color = colors.bg
                     ) {
                         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            when (currentScreen) {
-                                Screen.Files -> HomeScreen(viewModel)
+                            // Each screen keeps its own saved state, so leaving
+                            // Files or Analysis to look at a function and coming
+                            // back lands on the same search text and scroll
+                            // position instead of a fresh screen.
+                            val screenStates = rememberSaveableStateHolder()
+                            val screenKey = when (currentScreen) {
+                                Screen.Files -> "files"
+                                Screen.Code -> "code"
+                                Screen.Analysis -> "analysis"
+                                Screen.Plugins -> "plugins"
+                            }
+                            screenStates.SaveableStateProvider(screenKey) {
+                                when (currentScreen) {
+                                    Screen.Files -> HomeScreen(viewModel)
 
-                                Screen.Code -> {
-                                    // A bundle has no control-flow graph, so the
-                                    // Flowchart tab is not offered while one is open.
-                                    val codeTabs = if (hermesActive) {
-                                        listOf("Disasm", "Decompile", "Hex")
-                                    } else {
-                                        listOf("Disasm", "Decompile", "Flowchart", "Hex")
-                                    }
-                                    // Index 2 means Hex in bundle mode and Flowchart
-                                    // otherwise; the view model keeps the 0..3 ids.
-                                    val selectedTab = if (hermesActive && codeTab == 3) 2 else codeTab
-                                    LaunchedEffect(hermesActive) {
-                                        if (hermesActive && codeTab == 2) viewModel.codeSubTab.value = 0
-                                    }
-
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        ELFTraceTopTabBar(
-                                            selectedTabIndex = selectedTab,
-                                            tabs = codeTabs,
-                                            onTabSelected = { index ->
-                                                viewModel.codeSubTab.value =
-                                                    if (hermesActive && index == 2) 3 else index
-                                            }
-                                        )
-
-                                        when {
-                                            selectedTab == 0 && hermesActive -> HermesDisasmScreen(viewModel)
-                                            selectedTab == 0 -> DisasmScreen(viewModel)
-                                            selectedTab == 1 -> DecompileScreen(viewModel)
-                                            hermesActive && selectedTab == 2 -> HermesHexScreen(viewModel)
-                                            selectedTab == 2 -> FlowchartScreen(viewModel)
-                                            else -> HexScreen(viewModel)
-                                        }
-                                    }
-                                }
-
-                                Screen.Analysis -> {
-                                    // A bundle is not an address-mapped image, so
-                                    // there is nothing to emulate: Strings stays
-                                    // and Emulate is not offered.
-                                    val analysisTabs =
-                                        if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate")
-                                    LaunchedEffect(hermesActive) {
-                                        if (hermesActive) viewModel.analysisSubTab.value = 0
-                                    }
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        ELFTraceTopTabBar(
-                                            selectedTabIndex = if (hermesActive) 0 else analysisTab,
-                                            tabs = analysisTabs,
-                                            onTabSelected = { viewModel.analysisSubTab.value = it }
-                                        )
-
-                                        if (hermesActive) {
-                                            StringsScreen(viewModel)
+                                    Screen.Code -> {
+                                        // A bundle has no control-flow graph, so the
+                                        // Flowchart tab is not offered while one is open.
+                                        val codeTabs = if (hermesActive) {
+                                            listOf("Disasm", "Decompile", "Hex")
                                         } else {
-                                            when (analysisTab) {
-                                                0 -> StringsScreen(viewModel)
-                                                else -> EmulateScreen(viewModel)
+                                            listOf("Disasm", "Decompile", "Flowchart", "Hex")
+                                        }
+                                        // Index 2 means Hex in bundle mode and Flowchart
+                                        // otherwise; the view model keeps the 0..3 ids.
+                                        val selectedTab = if (hermesActive && codeTab == 3) 2 else codeTab
+                                        LaunchedEffect(hermesActive) {
+                                            if (hermesActive && codeTab == 2) viewModel.codeSubTab.value = 0
+                                        }
+
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            ELFTraceTopTabBar(
+                                                selectedTabIndex = selectedTab,
+                                                tabs = codeTabs,
+                                                onTabSelected = { index ->
+                                                    viewModel.codeSubTab.value =
+                                                        if (hermesActive && index == 2) 3 else index
+                                                }
+                                            )
+
+                                            screenStates.SaveableStateProvider("code$selectedTab") {
+                                                when {
+                                                    selectedTab == 0 && hermesActive -> HermesDisasmScreen(viewModel)
+                                                    selectedTab == 0 -> DisasmScreen(viewModel)
+                                                    selectedTab == 1 -> DecompileScreen(viewModel)
+                                                    hermesActive && selectedTab == 2 -> HermesHexScreen(viewModel)
+                                                    selectedTab == 2 -> FlowchartScreen(viewModel)
+                                                    else -> HexScreen(viewModel)
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                Screen.Plugins -> PluginsScreen(viewModel)
+                                    Screen.Analysis -> {
+                                        // A bundle is not an address-mapped image, so
+                                        // there is nothing to emulate: Strings stays
+                                        // and Emulate is not offered.
+                                        val analysisTabs =
+                                            if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate")
+                                        LaunchedEffect(hermesActive) {
+                                            if (hermesActive) viewModel.analysisSubTab.value = 0
+                                        }
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            ELFTraceTopTabBar(
+                                                selectedTabIndex = if (hermesActive) 0 else analysisTab,
+                                                tabs = analysisTabs,
+                                                onTabSelected = { viewModel.analysisSubTab.value = it }
+                                            )
+
+                                            val pane = if (hermesActive) 0 else analysisTab
+                                            screenStates.SaveableStateProvider("analysis$pane") {
+                                                if (pane == 0) {
+                                                    StringsScreen(viewModel)
+                                                } else {
+                                                    EmulateScreen(viewModel)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Screen.Plugins -> PluginsScreen(viewModel)
+                                }
                             }
                         }
                     }

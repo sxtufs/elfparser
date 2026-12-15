@@ -421,17 +421,26 @@ private fun EmuResultBody(
             EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
         }
         current.jni?.let { jni ->
+            var first = true
             if (jni.served.isEmpty()) {
                 EmuResultRow("JNI ${jni.table}", "nothing served", colors)
+                first = false
             } else {
                 // One call per line: a wrapped run of ` · ` joins cannot be
-                // scanned, and the ×N count belongs to the name it follows.
+                // scanned. The label prints once, and the rest of the group
+                // leaves the same gutter empty.
                 jni.served.forEach { call ->
-                    EmuResultRow("JNI ${jni.table}", "${call.name} ×${call.calls}", colors)
+                    EmuResultRow(
+                        "JNI ${jni.table}",
+                        "${call.name} ×${call.calls}",
+                        colors,
+                        showLabel = first
+                    )
+                    first = false
                 }
             }
             val vmNote = if (jni.live_vm) "live JVM" else "stub table"
-            EmuResultRow("JNI ${jni.table}", vmNote, colors)
+            EmuResultRow("JNI ${jni.table}", vmNote, colors, showLabel = first)
             jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
         }
         current.return_string?.let {
@@ -441,15 +450,30 @@ private fun EmuResultBody(
             EmuResultRow("Strings", current.strings.joinToString(" · ") { "\"$it\"" }, colors)
         }
         if (current.imports_called.isNotEmpty()) {
-            current.imports_called.forEach { call ->
-                EmuResultRow("Imports", "${call.name} ×${call.calls}", colors)
+            current.imports_called.forEachIndexed { index, call ->
+                EmuResultRow(
+                    "Imports",
+                    "${call.name} ×${call.calls}",
+                    colors,
+                    showLabel = index == 0
+                )
             }
         }
         if (current.writes.isNotEmpty()) {
-            current.writes.forEach { write ->
-                EmuResultRow("Writes", "0x${"%08X".format(write.address)} +${write.size}", colors)
+            current.writes.forEachIndexed { index, write ->
+                EmuResultRow(
+                    "Writes",
+                    "0x${"%08X".format(write.address)} +${write.size}",
+                    colors,
+                    showLabel = index == 0
+                )
             }
-            EmuResultRow("Writes", "total ${plural(current.write_bytes, "byte")}", colors)
+            EmuResultRow(
+                "Writes",
+                "total ${plural(current.write_bytes, "byte")}",
+                colors,
+                showLabel = false
+            )
         }
         if (current.trace.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -521,9 +545,12 @@ private fun EmuResultBody(
 /** One engine note: its leading symbol in the text colour, the rest muted. */
 @Composable
 private fun EmuNoteRow(note: String, colors: ELFTraceColors) {
-    val (subject, rest) = noteSubject(note)
+    // The notes are list items, not sentences: a full stop at the end of each
+    // one reads as punctuation noise down the column.
+    val trimmed = note.trim().removeSuffix(".")
+    val (subject, rest) = noteSubject(trimmed)
     val body = if (subject.isEmpty()) {
-        AnnotatedString(note)
+        AnnotatedString(trimmed)
     } else {
         buildAnnotatedString {
             withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.Medium)) {
@@ -701,12 +728,18 @@ private fun EmuTraceRow(
 }
 
 @Composable
-private fun EmuResultRow(label: String, value: String, colors: ELFTraceColors) {
+private fun EmuResultRow(
+    label: String,
+    value: String,
+    colors: ELFTraceColors,
+    showLabel: Boolean = true
+) {
     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(
-            // The label repeats on every line of a multi-line section (JNI VM,
-            // Imports, Writes); it reads as a quiet gutter, not as shouting.
-            label.uppercase(),
+            // A multi-line group (JNI VM, Imports, Writes) prints its label once
+            // and leaves the gutter empty on the rest, so the block reads as one
+            // list rather than a repeated column of shouting.
+            if (showLabel) label.uppercase() else "",
             color = colors.textSecondary.copy(alpha = 0.6f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
