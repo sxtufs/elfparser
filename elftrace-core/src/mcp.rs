@@ -3354,9 +3354,9 @@ static RUNNING: Mutex<Option<RunningServer>> = Mutex::new(None);
 /// the app put it.
 static CURRENT_FILE: Mutex<Option<String>> = Mutex::new(None);
 
-/// The name the user sees for the open file. The app copies every pick to the
-/// same cache path (`input_target.so`), so the path alone would tell an agent
-/// nothing about which binary it is looking at.
+/// The name the user sees for the open file. The cache copy is named by its
+/// content hash, which tells a person or an agent nothing about which binary
+/// it is.
 static CURRENT_NAME: Mutex<Option<String>> = Mutex::new(None);
 
 /// Whether the open file is an ELF or a Hermes bundle, decided once when it

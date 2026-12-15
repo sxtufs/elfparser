@@ -413,10 +413,10 @@ pub struct ElfContext {
     /// caches its loaded image per revision, so patched bytes are never read
     /// from a stale snapshot.
     revision: u64,
-    /// Content fingerprint of the image at open time. The file picker copies
-    /// every ELF to one fixed cache path (`input_target.so`), so `path` alone
-    /// cannot tell two libraries apart and the bridge would keep serving the
-    /// previously opened one.
+    /// Content fingerprint of the image at open time. The picker's copy is
+    /// content-addressed, but a file opened straight from the home folder can
+    /// be rewritten between opens, so the bridge keys its image on the bytes
+    /// rather than on the path.
     image_id: u64,
 }
 
