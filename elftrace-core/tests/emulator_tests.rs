@@ -1733,7 +1733,10 @@ fn executable_ranges_end_where_code_ends() {
     assert_ne!(listed, "none", "fixture has executable sections");
     let last = listed.rsplit(", ").next().expect("at least one range");
     let end = u64::from_str_radix(
-        last.split('-').nth(1).expect("range is start-end").trim_start_matches("0x"),
+        last.split('-')
+            .nth(1)
+            .expect("range is start-end")
+            .trim_start_matches("0x"),
         16,
     )
     .expect("range end parses as hex");

@@ -853,7 +853,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_patch_string",
-            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save. A replacement of a different length rebuilds the string tables unpacked, so the saved bundle can grow by a few hundred KB.",
+            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save. The upstream writer packs string storage so entries can share bytes; a patch that changes shared bytes rebuilds the storage unpacked, a one-time growth (about +2% on a packed React Native bundle) that does not compound across patches.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("String id from hbc_strings"),
@@ -1609,14 +1609,15 @@ fn tool_list_patches(host: &mut Host, args: &Value) -> Result<String, String> {
 
     let mut patches = Vec::new();
     // Undo is LIFO, so the most recent patch is the one `undo` reverts next.
-    for (index, (address, original)) in undo.iter().rev().enumerate() {
-        let patched = read_vaddr(ctx, *address, original.len());
+    // `original`/`patched` come from the entry itself, so each row keeps its
+    // own timeline even when a later patch overwrote the same address.
+    for (index, entry) in undo.iter().rev().enumerate() {
         patches.push(json!({
             "patch": index + 1,
-            "address": hex(*address),
-            "original": bytes_hex(original),
-            "patched": patched.as_deref().map(bytes_hex),
-            "length": original.len(),
+            "address": hex(entry.address),
+            "original": bytes_hex(&entry.original),
+            "patched": bytes_hex(&entry.patched),
+            "length": entry.original.len(),
         }));
     }
 
@@ -2166,6 +2167,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             })?,
         (None, None) => unreachable!("checked above"),
     };
+    reject_undefined_import(&ctx, address)?;
 
     let run = emulator::emulate_function(&ctx.raw[..], address, &options)?;
     let mut warnings: Vec<String> = Vec::new();
@@ -2404,6 +2406,9 @@ fn tool_list_symbols(host: &mut Host, args: &Value) -> Result<String, String> {
             "thumb": sym.thumb,
             "jni_class": sym.jni_class,
             "jni_method": sym.jni_method,
+            // Undefined import: its address is filled in by the dynamic
+            // linker at load time, so 0x0 is a placeholder, not code.
+            "defined": sym.value != 0,
         }));
     }
     Ok(json!({
@@ -2485,12 +2490,33 @@ fn disassemble_at(
     )
 }
 
+/// A symbol at address 0 is an undefined import: the dynamic linker resolves
+/// its address at load time, so the binary holds no code at 0x0 to disassemble
+/// or emulate. 0x0 without a symbol points at the ELF headers, which is just
+/// as wrong; both refuse with the same explanation.
+fn reject_undefined_import(ctx: &ElfContext, address: u64) -> Result<(), String> {
+    if address != 0 {
+        return Ok(());
+    }
+    match ctx.syms_map.get(&0) {
+        Some(sym) => Err(format!(
+            "'{}' is an undefined import at 0x0; the dynamic linker fills its address at load time, so this binary has no code of its own to disassemble or emulate (call the PLT stub instead, see list_imports/resolve_plt)",
+            sym.sym
+        )),
+        None => Err(
+            "0x0 is not code (the ELF headers live there); undefined imports report 0x0 because their address is filled in by the dynamic linker at load time"
+                .to_string(),
+        ),
+    }
+}
+
 fn tool_disassemble(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let address = address_arg(args, "address")?;
     let size = optional_u64(args, "size", 128)?;
     let thumb = optional_bool(args, "thumb", false);
     let ctx = host.context(&path)?;
+    reject_undefined_import(ctx, address)?;
     let code = disassemble_at(ctx, address, size, thumb)?;
     let instructions: Vec<Value> = code
         .data
@@ -2518,6 +2544,7 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
     let address = address_arg(args, "address")?;
     let style = optional_string(args, "style").unwrap_or_else(|| "structured".to_string());
     let ctx = host.context(&path)?;
+    reject_undefined_import(ctx, address)?;
     let text = match style.as_str() {
         "structured" | "c" => crate::decompiler::decompile_to_c_structured(ctx, address),
         "linear" => crate::decompiler::decompile_to_c(ctx, address),
@@ -2618,9 +2645,10 @@ fn tool_trace_value(host: &mut Host, args: &Value) -> Result<String, String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| "missing string argument 'target'".to_string())?;
     let ctx = host.context(&path)?;
+    reject_undefined_import(ctx, address)?;
     let report = crate::dataflow::trace_value(ctx, address, target);
     if let Some(error) = report.error.as_ref() {
-        return Ok(json!({ "error": error, "target": report.target }).to_string());
+        return Err(error.clone());
     }
     let steps: Vec<Value> = report
         .steps

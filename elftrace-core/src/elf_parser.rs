@@ -83,6 +83,16 @@ impl DerefMut for RawImage {
     }
 }
 
+/// One reversible in-place write: what the bytes were, what they became.
+/// `patched` keeps each row's own timeline, so `list_patches` shows the bytes
+/// that write produced rather than whatever sits in the buffer now.
+#[derive(Clone)]
+pub struct UndoEntry {
+    pub address: u64,
+    pub original: Vec<u8>,
+    pub patched: Vec<u8>,
+}
+
 struct DynamicTables<'a> {
     dynamic: &'a [u8],
     dynstr: &'a [u8],
@@ -400,10 +410,10 @@ pub struct ElfContext {
     /// Sorted (start, end, name) symbol bounds for O(log n) enclosing-symbol
     /// lookups. Built lazily on first use; invalidated together with info_cache.
     symbol_index: std::sync::RwLock<Option<Vec<(u64, u64, String)>>>,
-    /// LIFO undo log: (address, original bytes) pushed before every in-place
-    /// patch. `undo_last` restores them. Shared by every patch path
-    /// (quick, assemble, plugin, propagation, hex) so a single Undo covers all.
-    undo_stack: Vec<(u64, Vec<u8>)>,
+    /// LIFO undo log pushed before every in-place patch. `undo_last` restores
+    /// the original bytes. Shared by every patch path (quick, assemble,
+    /// plugin, propagation, hex) so a single Undo covers all.
+    undo_stack: Vec<UndoEntry>,
     /// Imported symbol name per GOT slot (relocation `r_offset`), with the PLT
     /// stub that jumps through it when the stub was decoded. Filled while the
     /// relocation tables are parsed, so a slot address can be named later
@@ -1615,9 +1625,10 @@ impl ElfContext {
         Ok(SData { data: items })
     }
 
-    /// Snapshot of the undo log, oldest first: `(address, original bytes)`.
-    /// Used by `list_patches` to report what the next `save` would write.
-    pub fn undo_entries(&self) -> Vec<(u64, Vec<u8>)> {
+    /// Snapshot of the undo log, oldest first. Used by `list_patches` to
+    /// report what the next `save` would write, with each row's own before
+    /// and after bytes so two patches of one address keep separate timelines.
+    pub fn undo_entries(&self) -> Vec<UndoEntry> {
         self.undo_stack.clone()
     }
 
@@ -1675,17 +1686,32 @@ impl ElfContext {
         }
 
         // Record undo before mutating, so this path is reversible too.
-        self.undo_stack
-            .push((address, self.raw[offset..offset + patch.len()].to_vec()));
+        // A write of identical bytes is a no-op: nothing to undo, no row.
+        let original = self.raw[offset..offset + patch.len()].to_vec();
+        if original != patch {
+            self.undo_stack.push(UndoEntry {
+                address,
+                original,
+                patched: patch.to_vec(),
+            });
+        }
         self.raw[offset..offset + patch.len()].copy_from_slice(patch);
         Ok(())
     }
 
     /// Record an undo entry for an in-place write that bypasses `patch_bytes`
     /// (quick/assemble/plugin/propagation write `raw` directly after their own
-    /// validation). Call this immediately before such a write.
-    pub fn push_undo(&mut self, address: u64, original: Vec<u8>) {
-        self.undo_stack.push((address, original));
+    /// validation). Call this immediately before such a write. Identical bytes
+    /// are a no-op and record nothing.
+    pub fn push_undo(&mut self, address: u64, original: Vec<u8>, patched: Vec<u8>) {
+        if original == patched {
+            return;
+        }
+        self.undo_stack.push(UndoEntry {
+            address,
+            original,
+            patched,
+        });
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -1707,8 +1733,10 @@ impl ElfContext {
     /// Revert the most recent patch. Returns Some(address) on success, None if
     /// the stack is empty or the address no longer maps.
     pub fn undo_last(&mut self) -> Option<u64> {
-        let (address, original) = self.undo_stack.pop()?;
+        let entry = self.undo_stack.pop()?;
         self.revision = self.revision.wrapping_add(1);
+        let address = entry.address;
+        let original = entry.original;
         let offset = self.vaddr_to_offset(address)? as usize;
         if offset + original.len() > self.raw.len() {
             return None;
