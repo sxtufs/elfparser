@@ -50,6 +50,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
@@ -139,11 +140,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         uri?.let { selectedUri ->
             coroutineScope.launch(Dispatchers.IO) {
                 val fileName = queryFileName(context, selectedUri)
-                val tempFile = File(context.cacheDir, fileName)
                 try {
-                    openRequiredStream(context, selectedUri).use { input ->
-                        FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-                    }
+                    val tempFile = openRequiredStream(context, selectedUri)
+                        .use { input -> InputCache.store(context, input, fileName) }
                     withContext(Dispatchers.Main) {
                         viewModel.resolveIl2CppMetadata(tempFile.absolutePath) { count ->
                             val msg = when {
@@ -193,11 +192,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                 if (isHermesName) {
                     // .hbc / index.android.bundle: copy into the cache and open.
-                    val tempFile = File(context.cacheDir, "input_bundle")
                     try {
-                        openRequiredStream(context, selectedUri).use { input ->
-                            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-                        }
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
                         withContext(Dispatchers.Main) {
                             isScanningApk = false
                             viewModel.setApkSource(null)
@@ -211,11 +208,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                 } else if (isElf) {
                     // .so: copy into the cache.
-                    val tempFile = File(context.cacheDir, "input_target.so")
                     try {
-                        openRequiredStream(context, selectedUri).use { input ->
-                            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-                        }
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
                         withContext(Dispatchers.Main) {
                             isScanningApk = false
                             // A standalone library is no longer the APK's code.
@@ -282,11 +277,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     }
                 } else {
                     // Anything else: load it directly.
-                    val tempFile = File(context.cacheDir, "input_target")
                     try {
-                        openRequiredStream(context, selectedUri).use { input ->
-                            FileOutputStream(tempFile).use { output -> input.copyTo(output) }
-                        }
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
                         withContext(Dispatchers.Main) {
                             isScanningApk = false
                             viewModel.loadElf(tempFile.absolutePath, fileName)

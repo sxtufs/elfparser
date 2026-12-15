@@ -702,7 +702,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 part.delete()
             }
         }
+        out.setLastModified(System.currentTimeMillis())
+        pruneApkCache(out)
         return listOf(out.absolutePath)
+    }
+
+    /**
+     * A cached package is the whole APK, so only the newest few are kept: the
+     * one just opened plus two others. Nothing else prunes this folder.
+     */
+    private fun pruneApkCache(current: File) {
+        appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("apk_") && file.name.endsWith(".apk")
+        }
+            ?.filter { it != current }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(2)
+            ?.forEach { it.delete() }
     }
 
     /** True when the provider reports a size that the cached copy no longer has. */

@@ -17,8 +17,9 @@ import java.security.MessageDigest
 
 /**
  * A binary the user has opened. The primary key is a content hash, not the
- * path: the file picker copies every ELF to `cacheDir/input_target.so`, so a
- * path key would mix the notes of every binary the user ever opened.
+ * path: one binary can sit at several paths (the picker's cache copy, a file in
+ * the home folder, a saved patched copy), so a path key would split its notes
+ * across rows.
  */
 @Entity(tableName = "sessions")
 data class SessionRecord(
