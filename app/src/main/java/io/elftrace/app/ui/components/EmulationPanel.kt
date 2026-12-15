@@ -421,13 +421,17 @@ private fun EmuResultBody(
             EmuResultRow("Object", "0x${"%08X".format(it)} (built by its constructor)", colors)
         }
         current.jni?.let { jni ->
-            val served = jni.served.joinToString(" · ") { "${it.name} ×${it.calls}" }
-            EmuResultRow(
-                "JNI ${jni.table}",
-                (if (served.isEmpty()) "nothing served" else "served $served") +
-                    (if (jni.live_vm) " (live JVM)" else " (stub table)"),
-                colors
-            )
+            if (jni.served.isEmpty()) {
+                EmuResultRow("JNI ${jni.table}", "nothing served", colors)
+            } else {
+                // One call per line: a wrapped run of ` · ` joins cannot be
+                // scanned, and the ×N count belongs to the name it follows.
+                jni.served.forEach { call ->
+                    EmuResultRow("JNI ${jni.table}", "${call.name} ×${call.calls}", colors)
+                }
+            }
+            val vmNote = if (jni.live_vm) "live JVM" else "stub table"
+            EmuResultRow("JNI ${jni.table}", vmNote, colors)
             jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
         }
         current.return_string?.let {
@@ -437,19 +441,15 @@ private fun EmuResultBody(
             EmuResultRow("Strings", current.strings.joinToString(" · ") { "\"$it\"" }, colors)
         }
         if (current.imports_called.isNotEmpty()) {
-            EmuResultRow(
-                "Imports",
-                current.imports_called.joinToString(" · ") { "${it.name} ×${it.calls}" },
-                colors
-            )
+            current.imports_called.forEach { call ->
+                EmuResultRow("Imports", "${call.name} ×${call.calls}", colors)
+            }
         }
         if (current.writes.isNotEmpty()) {
-            EmuResultRow(
-                "Writes",
-                current.writes.joinToString(" · ") { "0x${"%08X".format(it.address)} +${it.size}" } +
-                    " (${plural(current.write_bytes, "byte")})",
-                colors
-            )
+            current.writes.forEach { write ->
+                EmuResultRow("Writes", "0x${"%08X".format(write.address)} +${write.size}", colors)
+            }
+            EmuResultRow("Writes", "total ${plural(current.write_bytes, "byte")}", colors)
         }
         if (current.trace.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -704,8 +704,10 @@ private fun EmuTraceRow(
 private fun EmuResultRow(label: String, value: String, colors: ELFTraceColors) {
     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(
+            // The label repeats on every line of a multi-line section (JNI VM,
+            // Imports, Writes); it reads as a quiet gutter, not as shouting.
             label.uppercase(),
-            color = colors.textSecondary,
+            color = colors.textSecondary.copy(alpha = 0.6f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
