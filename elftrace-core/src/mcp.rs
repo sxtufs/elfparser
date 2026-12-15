@@ -2167,7 +2167,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
             })?,
         (None, None) => unreachable!("checked above"),
     };
-    reject_undefined_import(&ctx, address)?;
+    reject_undefined_import(ctx, address)?;
 
     let run = emulator::emulate_function(&ctx.raw[..], address, &options)?;
     let mut warnings: Vec<String> = Vec::new();
