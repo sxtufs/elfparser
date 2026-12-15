@@ -44,17 +44,20 @@ fn main() {
 
 fn print_help() {
     println!(
-        "elftrace-mcp {} - read-only static analysis for native binaries over MCP
+        "elftrace-mcp {} - static analysis, emulation and patching for ELF files
+and Hermes bundles over MCP
 
 USAGE:
     elftrace-mcp                 serve MCP on stdin/stdout (what desktop clients spawn)
     elftrace-mcp --http [ADDR]   serve Streamable HTTP at http://ADDR/mcp
                                  (ADDR defaults to {DEFAULT_HTTP_ADDR})
 
-Tools: elf_info, list_symbols, disassemble, decompile, xrefs, call_hierarchy,
-       security_scan, entropy, strings, discover_functions, list_plugins,
-       run_plugin, read_bytes.
-Nothing is written to the analysed file.",
-        env!("CARGO_PKG_VERSION")
+Tools ({}): {}
+Write tools ({}): `patch`/`undo` change the in-memory image, `save`/`hbc_save`
+persist it to a new file; everything else is read-only.",
+        env!("CARGO_PKG_VERSION"),
+        mcp::TOOL_NAMES.len(),
+        mcp::TOOL_NAMES.join(", "),
+        mcp::WRITE_TOOLS.join(", ")
     );
 }
