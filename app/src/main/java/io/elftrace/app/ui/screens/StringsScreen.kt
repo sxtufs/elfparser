@@ -44,10 +44,13 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
         return
     }
     val stringsList by viewModel.stringsList.collectAsState()
-    var search by rememberSaveable { mutableStateOf("") }
+    // Keyed on the open binary: the query survives a tab switch but not a new
+    // file, where a leftover filter would hide strings you never searched for.
+    val fileName by viewModel.currentFileName.collectAsState()
+    var search by rememberSaveable(fileName) { mutableStateOf("") }
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
-    var refFilter by rememberSaveable { mutableStateOf("all") }
+    var refFilter by rememberSaveable(fileName) { mutableStateOf("all") }
     val stringXrefs by viewModel.stringXrefs.collectAsState()
     val xrefFor = remember(stringXrefs) {
         stringXrefs.associate { it.strAddr to it.codeAddr }
@@ -299,7 +302,8 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
     val total by viewModel.hermesStringTotal.collectAsState()
     val xrefTarget by viewModel.hermesXrefString.collectAsState()
     val loading by viewModel.hermesStringsLoading.collectAsState()
-    var query by rememberSaveable { mutableStateOf("") }
+    val fileName by viewModel.currentFileName.collectAsState()
+    var query by rememberSaveable(fileName) { mutableStateOf("") }
     // The debounce below leaves a short window where no request is in flight yet
     // and the list is still empty; treat that as loading too, so the pane never
     // flashes "no strings" before the table arrives.
