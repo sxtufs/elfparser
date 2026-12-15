@@ -397,6 +397,20 @@ private fun SettingsBody(
     Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")
     Spacer(Modifier.height(4.dp))
+    // The grant sits in the field's trailing slot, the way COPY sits inside the
+    // token box: the field is what needs the permission, and the action no
+    // longer dangles under a wrapped sentence.
+    val grantAction: (@Composable () -> Unit)? = if (allFilesGranted) null else {
+        {
+            Text(
+                "GRANT", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier
+                    .clickable(onClick = onRequestAllFiles)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+    }
     OutlinedTextField(
         value = homeText,
         onValueChange = onHomeChange,
@@ -405,6 +419,7 @@ private fun SettingsBody(
         textStyle = LocalTextStyle.current.copy(
             fontFamily = FontFamily.Monospace, fontSize = 12.sp
         ),
+        trailingIcon = grantAction,
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp),
@@ -423,21 +438,11 @@ private fun SettingsBody(
         fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
     )
     if (!allFilesGranted) {
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Shared storage needs All files access before the AI can open this folder.",
-                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                "GRANT", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp,
-                modifier = Modifier
-                    .clickable(onClick = onRequestAllFiles)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-        }
+        Text(
+            "Shared storage needs All files access to open this folder.",
+            color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
 
@@ -521,7 +526,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
             modifier = Modifier.weight(1f)
         )
         Text(
-            "COPY", color = CyanAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            "COPY", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable(onClick = onCopied)
