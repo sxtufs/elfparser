@@ -55,6 +55,9 @@ const JNI_EVERSION: u64 = (-3i64) as u64;
 /// One 16-byte slot per imported symbol: `ret` plus padding.
 const STUB_STRIDE: u64 = 16;
 const STUB_SLOTS: u64 = 1024;
+/// A PT_LOAD may not span more than this in emulation: everything past it is
+/// a hostile p_vaddr/p_memsz that would wrap the mapping arithmetic.
+const MAX_EMULATED_SPAN: u64 = 1 << 30;
 /// `ret` (ARM64) in little-endian bytes.
 const RET_ARM64: [u8; 4] = [0xc0, 0x03, 0x5f, 0xd6];
 /// `brk #0`; never executed, the run stops when PC reaches it.
@@ -2199,17 +2202,24 @@ fn jni_table_for_name(name: &str) -> Option<JniTable> {
 fn dynamic_symbol_name(raw: &[u8], address: u64) -> Option<String> {
     let tables = parse_dynamic_tables(raw)?;
     let is64 = *raw.get(4)? == 2;
-    let at32 =
-        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..)?.get(..4)?.try_into().ok()?))
+    };
     for i in 1..tables.count {
-        let entry = tables.symtab + i * tables.syment;
+        let entry = tables
+            .symtab
+            .checked_add(i.checked_mul(tables.syment)?)
+            .filter(|entry| *entry < raw.len())?;
+        let Some(rest) = raw.get(entry..) else {
+            continue;
+        };
         let value = if is64 {
-            u64::from_le_bytes(raw.get(entry + 8..entry + 16)?.try_into().ok()?)
+            u64::from_le_bytes(rest.get(8..16)?.try_into().ok()?)
         } else {
-            u64::from(at32(entry + 4)?)
+            u64::from(at32(entry.saturating_add(4))?)
         };
         if value == address || (!is64 && value & !1 == address) {
-            if let Some(name) = c_str_at(raw, tables.strtab + at32(entry)? as usize) {
+            if let Some(name) = c_str_at(raw, tables.strtab.saturating_add(at32(entry)? as usize)) {
                 if !name.is_empty() {
                     return Some(name);
                 }
@@ -3144,12 +3154,15 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     if *raw.get(5)? != 1 {
         return None;
     }
-    let at16 =
-        |o: usize| -> Option<u16> { Some(u16::from_le_bytes(raw.get(o..o + 2)?.try_into().ok()?)) };
-    let at32 =
-        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
-    let at64 =
-        |o: usize| -> Option<u64> { Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?)) };
+    let at16 = |o: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(raw.get(o..)?.get(..2)?.try_into().ok()?))
+    };
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..)?.get(..4)?.try_into().ok()?))
+    };
+    let at64 = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(raw.get(o..)?.get(..8)?.try_into().ok()?))
+    };
     let word = |o: usize| -> Option<u64> {
         if is64 {
             at64(o)
@@ -3163,11 +3176,11 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     let mut loads = Vec::new();
     let mut dynamic = None;
     for i in 0..phnum {
-        let p = phoff + i * phentsize;
+        let p = phoff.checked_add(i.checked_mul(phentsize)?)?;
         let ty = at32(p)?;
-        let off = word(p + 8)?;
-        let vaddr = word(p + 16)?;
-        let filesz = word(p + 32)?;
+        let off = word(p.saturating_add(8))?;
+        let vaddr = word(p.saturating_add(16))?;
+        let filesz = word(p.saturating_add(32))?;
         match ty {
             1 => loads.push((vaddr, off, filesz)),
             2 => dynamic = Some((off, filesz)),
@@ -3178,8 +3191,14 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     let va_to_off = |va: u64| -> Option<usize> {
         loads
             .iter()
-            .find(|(start, _, len)| va >= *start && va < start + len)
-            .map(|(start, off, _)| (va - start + off) as usize)
+            .find(|(start, _, len)| {
+                start
+                    .checked_add(*len)
+                    .is_some_and(|end| va >= *start && va < end)
+            })
+            .and_then(|(start, off, _)| (va - start).checked_add(*off))
+            .map(|off| off as usize)
+            .filter(|off| *off < raw.len())
     };
     let entsize = if is64 { 16 } else { 8 };
     let mut symtab = None;
@@ -3190,8 +3209,13 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     let mut relasz = None;
     let mut jmprel = None;
     let mut pltrelsz = None;
+    let dyn_end = (dyn_off as usize).checked_add(dyn_sz as usize);
     let mut o = dyn_off as usize;
-    while o + entsize <= dyn_off as usize + dyn_sz as usize {
+    while o
+        .checked_add(entsize)
+        .zip(dyn_end)
+        .is_some_and(|(next, end)| next <= end)
+    {
         let tag = word(o)?;
         let val = word(o + entsize / 2)?;
         match tag {
@@ -3213,7 +3237,7 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
         return None;
     }
     let count = match hash.and_then(va_to_off) {
-        Some(h) => at32(h + 4)? as usize,
+        Some(h) => at32(h.saturating_add(4))?.min(200_000) as usize,
         None => (strtab.saturating_sub(symtab) / syment).min(200_000),
     };
     let mut rela_entries = Vec::new();
@@ -3264,14 +3288,19 @@ fn apply_dynamic_relocations(
     if !(arm64 || x64) {
         return Ok(0);
     }
-    let at32 =
-        |o: usize| -> Option<u32> { Some(u32::from_le_bytes(raw.get(o..o + 4)?.try_into().ok()?)) };
-    let at64 =
-        |o: usize| -> Option<u64> { Some(u64::from_le_bytes(raw.get(o..o + 8)?.try_into().ok()?)) };
+    let at32 = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(raw.get(o..)?.get(..4)?.try_into().ok()?))
+    };
+    let at64 = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(raw.get(o..)?.get(..8)?.try_into().ok()?))
+    };
     let mut skipped = 0u64;
     for (off, size) in &tables.rela {
+        let Some(end) = off.checked_add(*size) else {
+            continue;
+        };
         let mut o = *off;
-        while o + 24 <= off + size {
+        while o.checked_add(24).is_some_and(|next| next <= end) {
             let (Some(r_offset), Some(r_info), Some(addend)) = (at64(o), at64(o + 8), at64(o + 16))
             else {
                 break;
@@ -3293,15 +3322,23 @@ fn apply_dynamic_relocations(
                 (true, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
                 | (false, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT) => {
                     let index = (r_info >> 32) as usize;
-                    let entry = tables.symtab + index * tables.syment;
-                    let st_value = at64(entry + 8).unwrap_or(0);
+                    let entry = tables
+                        .symtab
+                        .checked_add(index.checked_mul(tables.syment).unwrap_or(usize::MAX))
+                        .filter(|entry| *entry < raw.len());
+                    let st_value = entry
+                        .and_then(|entry| at64(entry.saturating_add(8)))
+                        .unwrap_or(0);
                     if st_value != 0 {
                         bias.wrapping_add(st_value)
                     } else {
-                        let name_off = at32(entry).unwrap_or(0) as usize;
-                        let name = c_str_at(raw, tables.strtab + name_off)
+                        let name_off = entry.and_then(|entry| at32(entry)).unwrap_or(0) as usize;
+                        let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
                             .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
-                        let sym_type = at32(entry + 4).unwrap_or(0) as u8 & 0xf;
+                        let sym_type = entry
+                            .and_then(|entry| at32(entry.saturating_add(4)))
+                            .unwrap_or(0) as u8
+                            & 0xf;
                         let object_import =
                             sym_type == 1 || (sym_type != 2 && is_data_import(&name));
                         if object_import {
@@ -3348,21 +3385,27 @@ fn dynamic_symbol_values(raw: &[u8]) -> Vec<(String, u64)> {
     let is64 = *raw.get(4).unwrap_or(&1) == 2;
     let mut out = Vec::new();
     for i in 1..tables.count {
-        let entry = tables.symtab + i * tables.syment;
+        let entry = tables
+            .symtab
+            .checked_add(i.checked_mul(tables.syment).unwrap_or(usize::MAX))
+            .filter(|entry| *entry < raw.len());
+        let Some(entry) = entry else {
+            break;
+        };
         let Some(name_off) = raw
-            .get(entry..entry + 4)
+            .get(entry..entry.saturating_add(4))
             .and_then(|b| b.try_into().ok())
             .map(u32::from_le_bytes)
         else {
             break;
         };
         let value = if is64 {
-            raw.get(entry + 8..entry + 16)
+            raw.get(entry.saturating_add(8)..entry.saturating_add(16))
                 .and_then(|b| b.try_into().ok())
                 .map(u64::from_le_bytes)
                 .unwrap_or(0)
         } else {
-            raw.get(entry + 4..entry + 8)
+            raw.get(entry.saturating_add(4)..entry.saturating_add(8))
                 .and_then(|b| b.try_into().ok())
                 .map(u32::from_le_bytes)
                 .map(u64::from)
@@ -3371,7 +3414,7 @@ fn dynamic_symbol_values(raw: &[u8]) -> Vec<(String, u64)> {
         if value == 0 {
             continue;
         }
-        if let Some(name) = c_str_at(raw, tables.strtab + name_off as usize) {
+        if let Some(name) = c_str_at(raw, tables.strtab.saturating_add(name_off as usize)) {
             if !name.is_empty() {
                 out.push((name, value));
             }
@@ -3796,6 +3839,19 @@ pub fn emulate_function(
     };
 
     let (segs, is_dynamic, kind) = elf_segments(raw)?;
+    // A hostile p_vaddr/p_memsz (near u64::MAX) makes the mapping arithmetic
+    // below wrap; cap every segment span well inside the address space first.
+    for seg in &segs {
+        let span = seg
+            .vaddr
+            .saturating_add(seg.memsz.max(seg.data.len() as u64));
+        if span > MAX_EMULATED_SPAN {
+            return Err(format!(
+                "PT_LOAD at {:#x} spans {:#x} bytes, above the {:#x} emulation cap",
+                seg.vaddr, span, MAX_EMULATED_SPAN
+            ));
+        }
+    }
     let obj = object::File::parse(raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
     let exec_ranges = executable_ranges(&obj, &segs);
     // ARM32 uses bit 0 of a code pointer to select Thumb; the other bits are
@@ -5070,6 +5126,110 @@ mod sectionless_tests {
             Some("JNI_OnLoad")
         );
         assert!(matches!(jni_entry_table(&raw, address), Some(JniTable::Vm)));
+    }
+
+    /// A PT_DYNAMIC whose p_offset sits past EOF must read as "no tables",
+    /// not overflow `o + entsize` / `dyn_off + dyn_sz` (debug panic).
+    #[test]
+    fn dynamic_walk_survives_an_out_of_range_offset() {
+        let mut raw = vec![0u8; 0x140];
+        raw[0..4].copy_from_slice(b"\x7fELF");
+        raw[4] = 2;
+        raw[5] = 1;
+        raw[16..18].copy_from_slice(&3u16.to_le_bytes());
+        raw[18..20].copy_from_slice(&183u16.to_le_bytes());
+        raw[32..40].copy_from_slice(&64u64.to_le_bytes());
+        raw[54..56].copy_from_slice(&56u16.to_le_bytes());
+        raw[56..58].copy_from_slice(&2u16.to_le_bytes());
+        let ph = |i: usize| 64 + i * 56;
+        // PT_LOAD: vaddr 0x1000, offset 0x100, filesz 0x40.
+        raw[ph(0)..ph(0) + 4].copy_from_slice(&1u32.to_le_bytes());
+        raw[ph(0) + 8..ph(0) + 16].copy_from_slice(&0x100u64.to_le_bytes());
+        raw[ph(0) + 16..ph(0) + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+        raw[ph(0) + 32..ph(0) + 40].copy_from_slice(&0x40u64.to_le_bytes());
+        raw[ph(0) + 40..ph(0) + 48].copy_from_slice(&0x40u64.to_le_bytes());
+        // PT_DYNAMIC: p_offset = 0xFFFFFFFFFFFFFFF0, p_filesz = 0x20.
+        raw[ph(1)..ph(1) + 4].copy_from_slice(&2u32.to_le_bytes());
+        raw[ph(1) + 8..ph(1) + 16].copy_from_slice(&0xFFFFFFFFFFFFFFF0u64.to_le_bytes());
+        raw[ph(1) + 16..ph(1) + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+        raw[ph(1) + 32..ph(1) + 40].copy_from_slice(&0x20u64.to_le_bytes());
+
+        assert_eq!(dynamic_symbol_name(&raw, 0x1000), None);
+        assert!(dynamic_symbol_values(&raw).is_empty());
+    }
+
+    /// A DT_SYMTAB at the top of the address space, inside a PT_LOAD whose
+    /// vaddr + filesz overflows u64, must not overflow `start + len` in
+    /// va_to_off.
+    #[test]
+    fn dtsymtab_past_the_address_space_reads_as_no_symbols() {
+        let mut raw = vec![0u8; 0x140];
+        raw[0..4].copy_from_slice(b"\x7fELF");
+        raw[4] = 2;
+        raw[5] = 1;
+        raw[16..18].copy_from_slice(&3u16.to_le_bytes());
+        raw[18..20].copy_from_slice(&183u16.to_le_bytes());
+        raw[32..40].copy_from_slice(&64u64.to_le_bytes());
+        raw[54..56].copy_from_slice(&56u16.to_le_bytes());
+        raw[56..58].copy_from_slice(&3u16.to_le_bytes());
+        let ph = |i: usize| 64 + i * 56;
+        // PT_LOAD #0: hostile — vaddr 0xFFFFFFFFFFFFFFF0, filesz 0x20.
+        raw[ph(0)..ph(0) + 4].copy_from_slice(&1u32.to_le_bytes());
+        raw[ph(0) + 16..ph(0) + 24].copy_from_slice(&0xFFFFFFFFFFFFFFF0u64.to_le_bytes());
+        raw[ph(0) + 32..ph(0) + 40].copy_from_slice(&0x20u64.to_le_bytes());
+        raw[ph(0) + 40..ph(0) + 48].copy_from_slice(&0x20u64.to_le_bytes());
+        // PT_LOAD #1: maps the dynamic array (file offset 0x100, vaddr 0x1000).
+        raw[ph(1)..ph(1) + 4].copy_from_slice(&1u32.to_le_bytes());
+        raw[ph(1) + 8..ph(1) + 16].copy_from_slice(&0x100u64.to_le_bytes());
+        raw[ph(1) + 16..ph(1) + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+        raw[ph(1) + 32..ph(1) + 40].copy_from_slice(&0x40u64.to_le_bytes());
+        raw[ph(1) + 40..ph(1) + 48].copy_from_slice(&0x40u64.to_le_bytes());
+        // PT_DYNAMIC at file offset 0x100: DT_SYMTAB = 0xFFFFFFFFFFFFFFF8,
+        // DT_STRTAB = 0x1000, DT_NULL.
+        raw[ph(2)..ph(2) + 4].copy_from_slice(&2u32.to_le_bytes());
+        raw[ph(2) + 8..ph(2) + 16].copy_from_slice(&0x100u64.to_le_bytes());
+        raw[ph(2) + 16..ph(2) + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+        raw[ph(2) + 32..ph(2) + 40].copy_from_slice(&0x30u64.to_le_bytes());
+        raw[0x100..0x108].copy_from_slice(&6u64.to_le_bytes());
+        raw[0x108..0x110].copy_from_slice(&0xFFFFFFFFFFFFFFF8u64.to_le_bytes());
+        raw[0x110..0x118].copy_from_slice(&5u64.to_le_bytes());
+        raw[0x118..0x120].copy_from_slice(&0x1000u64.to_le_bytes());
+
+        assert_eq!(dynamic_symbol_name(&raw, 0x1000), None);
+        assert!(dynamic_symbol_values(&raw).is_empty());
+    }
+
+    /// emulate_function must refuse a PT_LOAD whose vaddr + memsz wraps the
+    /// address space instead of wrapping the mapping arithmetic itself.
+    #[test]
+    fn emulate_function_refuses_a_wrapping_pt_load() {
+        let mut raw = vec![0u8; 0x1000];
+        raw[0..4].copy_from_slice(b"\x7fELF");
+        raw[4] = 2;
+        raw[5] = 1;
+        raw[6] = 1;
+        raw[16..18].copy_from_slice(&2u16.to_le_bytes());
+        raw[18..20].copy_from_slice(&62u16.to_le_bytes());
+        raw[20..24].copy_from_slice(&1u32.to_le_bytes());
+        raw[24..32].copy_from_slice(&0x400000u64.to_le_bytes());
+        raw[32..40].copy_from_slice(&64u64.to_le_bytes());
+        raw[54..56].copy_from_slice(&56u16.to_le_bytes());
+        raw[56..58].copy_from_slice(&1u16.to_le_bytes());
+        // One PT_LOAD: R+X, offset 0x80, vaddr 0x400000, memsz past the
+        // address space.
+        raw[64..68].copy_from_slice(&1u32.to_le_bytes());
+        raw[68..72].copy_from_slice(&5u32.to_le_bytes());
+        raw[72..80].copy_from_slice(&0x80u64.to_le_bytes());
+        raw[80..88].copy_from_slice(&0x400000u64.to_le_bytes());
+        raw[96..104].copy_from_slice(&0x400u64.to_le_bytes());
+        raw[104..112].copy_from_slice(&0xFFFFFFFFFFFFFFF0u64.to_le_bytes());
+
+        let error = super::emulate_function(&raw, 0x400000, &EmulationOptions::default())
+            .expect_err("a wrapping PT_LOAD must be refused, not emulated");
+        assert!(
+            error.contains("above the") || error.contains("cap"),
+            "expected the span cap error, got: {error}"
+        );
     }
 }
 
