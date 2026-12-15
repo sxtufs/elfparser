@@ -7,19 +7,22 @@ optional `path` argument: with no `path`, the tool works on the file the app has
 open (reported by `current_file`). The ELF is parsed once per path and cached,
 so repeated calls on the same file are cheap.
 
-Android note: the app holds no storage grant, so Android refuses it every path
-under `/storage` except its own tree; those paths are refused with instructions
-rather than a bare EACCES. The private inbox is reachable: `list_imports`
-reports that file under the name the user sees (the app stores every pick as
-`input_target.so`, so the path alone says nothing) and lists the folder `dir`
-it is using — `Android/data/io.elftrace.app/files/mcp` — and a `path` inside
-that folder is accepted, `..` included. Opening the binary in the app
-(Files > Open) also works: it becomes the current file, so tools can be
-called with no `path`. `save` always writes to public `Download/ELFTrace/`, never to
-app-private storage.
+Android note: the AI has read and write access to exactly one folder, the
+**home folder** set in the dialog's Settings panel (default
+`/storage/emulated/0/ELFTrace`). Every `path` is resolved against it: a relative
+path is taken below it, an absolute path must already sit inside it, and anything
+else is denied with a message naming the folder, `..` included. Reads and writes
+both follow that rule, so `save` and every other output land in the home folder.
+The one exception is the file the user opened: a pick from the system file picker
+is copied into app storage, and that file stays readable as the current file
+(`Files > Open`, then call a tool with no `path`). Shared storage needs the
+all-files grant, which the Settings panel offers as **Grant**; without it every
+path under `/storage` fails with a message asking for the grant rather than a
+bare EACCES.
 
 `tools/list` marks write tools with `"readOnlyHint": false`; everything else is
-read-only. Nothing is written to disk unless you call `save`.
+read-only. Nothing is written to disk unless you call a tool that produces a
+file (`save`, `hbc_save`, `apk_extract`, `build_signatures`).
 
 Auth: off by default, so requests need no header — and any device on the network
 can then call `patch` and `save`. With the token switch on, every request needs
@@ -30,7 +33,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `current_file` | — | The open file as `{name, path, kind, open}`; `name` is the file name the user sees and `kind` is `elf` or `hermes` (read from the HBC magic), so the caller knows which tool set applies |
-| `list_imports` | — | `open` (the open binary under its real name), the inbox folder `dir` on shared app storage, and its files newest first |
+| `list_imports` | — | `open` (the open binary under its real name) and the home folder `dir` with its files newest first |
 | `elf_info` | `path`? | Header, machine, soname, `DT_NEEDED`, segments, sections, symbol count |
 | `list_symbols` | `path`?, `filter`, `limit` | Function symbols with addresses |
 | `disassemble` | `path`?, `address`, `count`, `symbol` | Instructions with symbol and string resolution |
@@ -58,7 +61,7 @@ can then call `patch` and `save`. With the token switch on, every request needs
 | `build_signatures` | `reference`, `out`?, `limit`? | Fingerprints every named function of a binary that still has symbols (stock libc, bionic, libssl, libc++_shared) into a signature file. Link-dependent immediates are masked, so two builds of the same source match |
 | `identify_functions` | `path`?, `signatures`, `apply`?, `limit`? | Matches a signature file against the `sub_*` functions of a stripped target: `considered`, `matched`, `renamed`, `matches:[{address, from, to}]`. With `apply`, the names go into the symbol table |
 | `apk_list` | `path`, `kind`? | Members of an APK/XAPK/zip: native libraries under `lib/<abi>/`, `classes*.dex`, the ABI folders found (`arm64-v8a` first) |
-| `apk_extract` | `path`, `entry` or `abi`, `out`? | Writes one member out (a `.so` by exact name, by ABI, or the best native library; or a `classes.dex`) and returns where it landed |
+| `apk_extract` | `path`, `entry` or `abi`, `out`? | Writes one member out (a `.so` by exact name, by ABI, or the best native library; or a `classes.dex`) into the home folder and returns where it landed |
 | `apk_info` | `path`, `libraries`? | The APK as a package: manifest identity and SDK range, launcher, permissions, components, application flags (with `label`/`icon` resolved through `resources.arsc` when the manifest references them, plus the raw `label_ref`/`icon_ref` ids), `surface` (app-level reachability notes such as debuggable/allowBackup/cleartext) and `component_count` (full component detail is in `apk_components`), native libraries per ABI, `classes*.dex` with class/method/string counts, signing schemes (`v1`/`v2`/`v3`), the signer certificate SHA-256, and whether the signature still matches the file contents (`verified`, `verdict` = `verified`/`modified`/`bad-signature`/`v1-unverified`/`unsupported`, `verification_error`). v1 checks every entry against `MANIFEST.MF`, the manifest against the `.SF` file, and the `.SF` against the PKCS#7 signature |
 | `apk_native_links` | `path`, `filter`?, `missing_only`?, `limit`? | Java `native` methods declared in the DEXes linked to their implementations: per method the ABI, library, address and `via` (`export` / `register_natives`), `missing_in` (ABI folders without an implementation), near-miss `candidates` with a different signature, and `undeclared_exports` — `Java_*` exports and `RegisterNatives` entries no DEX declares |
 | `apk_resources` | `path`, `filter`?, `type`?, `id`?, `limit`? | The APK's `resources.arsc` by name: named resources with the resolved default value (tagged `kind`/`value`), per-type counts, `filter` a case-insensitive substring of `type/entry`, `type` one resource type, `id` one id (`0x7f010000` or decimal) |
@@ -92,11 +95,11 @@ write.
 | --- | --- | --- |
 | `patch` | `path`?, `address` + `kind` (`nop`, `true`, `false`, `void`) or `bytes` (hex) | Writes into the loaded image, records an undo entry |
 | `undo` | `count` (default 1) | Restores the most recent patches, returns the addresses |
-| `save` | `path`?, `output`? | Writes the patched copy to public `Download/ELFTrace/` in the app (a bare name, `Download/<name>`, or no name for `<real name>_patched.<ext>`). An absolute path in the app keeps only its file name there, so it cannot land in app-private storage; a desktop build writes it as given. Refuses to overwrite the input |
+| `save` | `path`?, `output`? | Writes the patched copy into the home folder (a bare name, a full path already inside the folder, or no name for `<real name>_patched.<ext>`). Anything outside the home folder is refused, and a desktop build with no home folder writes an absolute path as given. Refuses to overwrite the input |
 
 | `hbc_patch_function` | `path`?, `id`, `hasm` | Replaces one function body with edited HASM in the session only. The whole body is re-assembled and the bundle re-parsed before the patch is accepted, so bad text changes nothing |
 | `hbc_patch_string` | `path`?, `id`, `text` | Rewrites one string-table entry in the session only; the rewritten buffer is re-parsed before it is accepted |
-| `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same Download/ELFTrace/ rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
+| `hbc_save` | `path`?, `output`? | Writes the patched bundle to a new file under the same home-folder rules as `save` (default `<real name>_patched.hbc`); refuses to overwrite the input |
 
 `patch` and `undo` change memory only. The client sees the result through later
 `disassemble`/`read_bytes` calls; `save` is the only step that touches the disk.

@@ -1,6 +1,10 @@
 package io.elftrace.app.core
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
@@ -24,10 +28,14 @@ object McpServer {
     const val MIN_PORT = 1024
     const val MAX_PORT = 65535
 
+    /** Where the AI reads and writes until the user picks another folder. */
+    const val DEFAULT_HOME_FOLDER = "/storage/emulated/0/ELFTrace"
+
     private const val PREFS = "mcp_server"
     private const val KEY_TOKEN = "token"
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN_REQUIRED = "token_required"
+    private const val KEY_HOME_FOLDER = "home_folder"
 
     fun token(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -69,6 +77,53 @@ object McpServer {
     }
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
+
+    /**
+     * The folder the AI may read and write. Everything outside it is denied by
+     * the engine, so this is the one place the user has to grant.
+     */
+    fun homeFolder(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_HOME_FOLDER, null)
+            ?.let(::normalizeHomeFolder)
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_HOME_FOLDER
+
+    fun setHomeFolder(context: Context, folder: String) {
+        val path = normalizeHomeFolder(folder)
+        require(isValidHomeFolder(path)) { "home folder must be an absolute path without '..'" }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_HOME_FOLDER, path).apply()
+    }
+
+    /** `~` is the phone's shared storage root; trailing slashes are dropped. */
+    fun normalizeHomeFolder(folder: String): String {
+        val expanded = when {
+            folder == "~" -> "/storage/emulated/0"
+            folder.startsWith("~/") -> "/storage/emulated/0/" + folder.substring(2)
+            else -> folder
+        }
+        return expanded.trim().trimEnd('/')
+    }
+
+    fun isValidHomeFolder(folder: String): Boolean =
+        folder.startsWith("/") &&
+            folder.length > 1 &&
+            !folder.split('/').contains("..")
+
+    /**
+     * Android 11+ gates shared storage behind the all-files grant, which has no
+     * runtime dialog: the settings row opens the system screen for it.
+     */
+    fun hasAllFilesAccess(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Robolectric's Environment stub throws here instead of answering,
+            // and a dialog must never crash over a permission probe.
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
 
     /** The token to hand the native server: empty means "no auth". */
     fun activeToken(context: Context): String =

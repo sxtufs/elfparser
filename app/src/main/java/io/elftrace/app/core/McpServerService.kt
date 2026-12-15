@@ -91,13 +91,11 @@ class McpServerService : Service() {
             return START_NOT_STICKY
         }
         val token = McpServer.activeToken(this)
-        // The inbox under /storage/emulated/0/Android/data/<pkg>/files/mcp is the
-        // one place the app can read without a storage grant, so it is where the
-        // server takes binaries from; list_imports reports the path.
-        val inbox = File(getExternalFilesDir(null) ?: filesDir, "mcp")
-        inbox.mkdirs()
-        JNIBridge.setMcpImportDir(inbox.absolutePath)
-        McpExport.init(this)
+        // The home folder is the one tree the AI may read and write; the engine
+        // denies everything outside it, so nothing is registered besides this.
+        val home = McpServer.homeFolder(this)
+        File(home).mkdirs()
+        JNIBridge.setMcpHomeDir(home)
         val result = JNIBridge.startMcp("0.0.0.0:$port", token)
         val url = try {
             JSONObject(result).optString("url", "")
