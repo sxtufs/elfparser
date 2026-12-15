@@ -215,8 +215,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val origName = currentFileName.value.ifEmpty { "libtarget.so" }.removeSuffix(".so")
             val patchedFileName = "${origName}_patched.so"
 
-            // Always export to the real public Download/ELFTrace/ folder — no
-            // app-scoped fallback and no runtime permission; see BinaryExport.
+            // Always export to the real public Download/ folder — no app-scoped
+            // fallback and no runtime permission; see BinaryExport.
             val outcome: SaveOutcome = try {
                 SaveOutcome.Public(BinaryExport.toDownloads(context, patchedFileName, bytes))
             } catch (_: Exception) {
