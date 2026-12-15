@@ -107,3 +107,44 @@ fn elf_context_maps_and_keeps_patches_in_memory() {
 
     std::fs::remove_file(&path).unwrap();
 }
+
+/// Pins `revision()`: every real change to the in-memory image — including
+/// `patch_bytes` (the MCP `patch_file` bytes path), not just `push_undo` —
+/// must bump it, because `ghidra::ensure_loaded` caches the decompiler image
+/// on `path#revision#image_id`. A patch that leaves the revision alone makes
+/// the next decompile return pre-patch output.
+#[test]
+fn patch_bytes_and_undo_bump_the_revision() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("elftrace_rev_{}.so", std::process::id()));
+    std::fs::write(&path, fixture_elf()).unwrap();
+    let path_str = path.to_string_lossy().into_owned();
+
+    let mut ctx = ElfContext::open(&path_str).unwrap();
+    let before = ctx.revision();
+
+    ctx.patch_bytes(TEXT_ADDR, &[0x1f, 0x20, 0x03, 0xd5])
+        .unwrap();
+    assert_ne!(
+        ctx.revision(),
+        before,
+        "patch_bytes changed the image without bumping the revision: the Ghidra cache would serve pre-patch decompilation"
+    );
+
+    assert_eq!(ctx.undo_last(), Some(TEXT_ADDR));
+    assert_ne!(
+        ctx.revision(),
+        before,
+        "undo restored the image without bumping the revision"
+    );
+
+    // A no-op write (same bytes) records no undo entry and changes nothing,
+    // so it must not bump the revision either.
+    let after_undo = ctx.revision();
+    let unchanged = ctx.raw[TEXT_OFF..TEXT_OFF + 4].to_vec();
+    ctx.patch_bytes(TEXT_ADDR, &unchanged).unwrap();
+    assert_eq!(ctx.revision(), after_undo);
+    assert_eq!(ctx.undo_len(), 0);
+
+    std::fs::remove_file(&path).unwrap();
+}

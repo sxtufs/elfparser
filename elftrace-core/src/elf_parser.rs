@@ -1694,6 +1694,7 @@ impl ElfContext {
                 original,
                 patched: patch.to_vec(),
             });
+            self.revision = self.revision.wrapping_add(1);
         }
         self.raw[offset..offset + patch.len()].copy_from_slice(patch);
         Ok(())
