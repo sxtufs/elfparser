@@ -308,7 +308,7 @@ fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-const TOOL_NAMES: &[&str] = &[
+pub const TOOL_NAMES: &[&str] = &[
     "current_file",
     "list_imports",
     "elf_info",
@@ -363,7 +363,7 @@ const TOOL_NAMES: &[&str] = &[
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-const WRITE_TOOLS: [&str; 6] = [
+pub const WRITE_TOOLS: [&str; 6] = [
     "patch",
     "undo",
     "save",

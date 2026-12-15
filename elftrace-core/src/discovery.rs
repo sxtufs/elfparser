@@ -92,20 +92,45 @@ impl DiscoveryReport {
 fn exec_regions<'a>(obj: &'a object::File<'a>) -> Vec<(u64, &'a [u8])> {
     use object::{Object, ObjectSection, ObjectSegment};
 
-    let mut regions: Vec<(u64, &[u8])> = Vec::new();
-    for seg in obj.segments() {
-        if let object::SegmentFlags::Elf { p_flags, .. } = seg.flags() {
-            if (p_flags.0 & 1) != 0 {
-                if let Ok(data) = seg.data() {
-                    if !data.is_empty() {
-                        regions.push((seg.address(), data));
+    const SHF_EXECINSTR: u64 = 0x4;
+
+    // Sections: only those holding machine instructions. An R E program
+    // segment can also cover `.rela`, `.rodata` and `.eh_frame`, which hold no
+    // functions, so a raw segment walk reports non-code addresses.
+    let mut regions: Vec<(u64, &[u8])> = obj
+        .sections()
+        .filter(|sec| {
+            sec.address() != 0
+                && matches!(
+                    sec.flags(),
+                    object::SectionFlags::Elf { sh_flags, .. }
+                        if sh_flags.0 & SHF_EXECINSTR != 0
+                )
+        })
+        .filter_map(|sec| {
+            sec.data()
+                .ok()
+                .filter(|data| !data.is_empty())
+                .map(|data| (sec.address(), data))
+        })
+        .collect();
+    // Packed binaries sometimes have unusable section headers; fall back to
+    // the executable program segments.
+    if regions.is_empty() {
+        for seg in obj.segments() {
+            if let object::SegmentFlags::Elf { p_flags, .. } = seg.flags() {
+                if (p_flags.0 & 1) != 0 {
+                    if let Ok(data) = seg.data() {
+                        if !data.is_empty() {
+                            regions.push((seg.address(), data));
+                        }
                     }
                 }
             }
         }
     }
-    // Packed binaries sometimes have unusable program headers; fall back to the
-    // classic code sections.
+    // And when neither section flags nor program headers describe code, fall
+    // back to the classic code sections.
     if regions.is_empty() {
         for sec in obj.sections() {
             let name = sec.name().unwrap_or("");
@@ -850,5 +875,41 @@ impl ElfContext {
         }
         self.invalidate_symbol_caches();
         report
+    }
+}
+
+#[cfg(test)]
+mod exec_regions_tests {
+    use super::*;
+
+    #[test]
+    fn exec_regions_are_the_exec_sections_when_sections_exist() {
+        use object::{Object, ObjectSection};
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/emu_sample.so");
+        let raw = std::fs::read(path).expect("fixture is committed");
+        let obj = object::File::parse(&*raw).expect("fixture parses");
+        const SHF_EXECINSTR: u64 = 0x4;
+        let expected: Vec<(u64, u64)> = obj
+            .sections()
+            .filter(|sec| {
+                sec.address() != 0
+                    && matches!(
+                        sec.flags(),
+                        object::SectionFlags::Elf { sh_flags, .. }
+                            if sh_flags.0 & SHF_EXECINSTR != 0
+                    )
+            })
+            .map(|sec| (sec.address(), sec.address() + sec.size()))
+            .collect();
+        assert!(!expected.is_empty(), "fixture has executable sections");
+
+        let spans: Vec<(u64, u64)> = exec_regions(&obj)
+            .into_iter()
+            .map(|(addr, data)| (addr, addr + data.len() as u64))
+            .collect();
+        // The whole R E segment (which here also covers inter-section padding)
+        // must not come back as one region: discovery would report functions
+        // outside the code sections.
+        assert_eq!(spans, expected);
     }
 }

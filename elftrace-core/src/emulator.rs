@@ -3707,18 +3707,19 @@ fn strings_in(emu: &Unicorn<'_, ()>, ranges: &[(u64, u64)]) -> Vec<String> {
     found
 }
 
+/// Merge `(start, end)` ranges (end exclusive), absorbing overlapping and
+/// adjacent ones.
 fn merge_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
     let mut merged: Vec<(u64, u64)> = Vec::new();
-    for (addr, len) in ranges {
-        let end = addr.saturating_add(len);
+    for (start, end) in ranges {
         match merged.last_mut() {
-            Some((_, last_end)) if addr <= *last_end => {
+            Some((_, last_end)) if start <= *last_end => {
                 if end > *last_end {
                     *last_end = end;
                 }
             }
-            _ => merged.push((addr, end)),
+            _ => merged.push((start, end)),
         }
     }
     merged
@@ -4872,8 +4873,13 @@ pub fn emulate_function(
         }
     };
 
-    let merged = merge_ranges(st_writes);
-    let mut strings = strings_in(&emu, &merged);
+    let write_spans = st_writes
+        .iter()
+        .map(|(addr, len)| (*addr, addr.saturating_add(*len)))
+        .collect::<Vec<_>>();
+    let merged = merge_ranges(write_spans);
+    let write_ranges: Vec<(u64, u64)> = merged.iter().map(|(s, e)| (*s, e - s)).collect();
+    let mut strings = strings_in(&emu, &write_ranges);
     let return_string = c_string_at(&emu, arg_registers[0]);
     if let Some(text) = &return_string {
         if !strings.contains(text) {
@@ -5064,5 +5070,29 @@ mod sectionless_tests {
             Some("JNI_OnLoad")
         );
         assert!(matches!(jni_entry_table(&raw, address), Some(JniTable::Vm)));
+    }
+}
+
+#[cfg(test)]
+mod merge_ranges_tests {
+    use super::*;
+
+    #[test]
+    fn merge_ranges_takes_start_end_pairs_not_lengths() {
+        // A contained range is absorbed, not re-based by its start.
+        assert_eq!(
+            merge_ranges(vec![(0x1000, 0x2000), (0x1000, 0x1100)]),
+            vec![(0x1000, 0x2000)]
+        );
+        // Overlap extends the tail; disjoint ranges stay separate.
+        assert_eq!(
+            merge_ranges(vec![(0x100, 0x200), (0x150, 0x400), (0x900, 0xa00)]),
+            vec![(0x100, 0x400), (0x900, 0xa00)]
+        );
+        // Adjacent ranges merge into one.
+        assert_eq!(
+            merge_ranges(vec![(0x100, 0x200), (0x200, 0x300)]),
+            vec![(0x100, 0x300)]
+        );
     }
 }

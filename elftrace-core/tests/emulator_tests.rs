@@ -1710,3 +1710,35 @@ fn an_integer_return_is_not_read_as_a_string_handle() {
     .expect("stack args run");
     assert_eq!(run.return_jstring, None, "{:#x}", run.return_value);
 }
+
+#[test]
+fn executable_ranges_end_where_code_ends() {
+    let ctx = fixture_context();
+    let info = ctx.get_info().expect("fixture has section info");
+    let expected = info
+        .sections
+        .iter()
+        .filter(|s| s.flags.ends_with('X') && s.vaddr != 0)
+        .map(|s| s.vaddr + s.size)
+        .max()
+        .expect("fixture has executable sections");
+
+    let error = emulate_function(&ctx.raw[..], 0, &EmulationOptions::default()).unwrap_err();
+    let listed = error
+        .split("(executable ranges: ")
+        .nth(1)
+        .expect("rejection names the executable ranges")
+        .trim_end_matches(')')
+        .to_string();
+    assert_ne!(listed, "none", "fixture has executable sections");
+    let last = listed.rsplit(", ").next().expect("at least one range");
+    let end = u64::from_str_radix(
+        last.split('-').nth(1).expect("range is start-end").trim_start_matches("0x"),
+        16,
+    )
+    .expect("range end parses as hex");
+    assert_eq!(
+        end, expected,
+        "the listed executable range must end at the last executable section, not at start+end"
+    );
+}

@@ -1321,3 +1321,46 @@ fn emulate_function_reads_back_any_guest_address() {
     assert!(is_error, "ambiguous read-back was accepted: {text}");
     assert!(text.contains("not both"), "{text}");
 }
+
+#[test]
+fn help_names_the_write_tools() {
+    let output = Command::new(env!("CARGO_BIN_EXE_elftrace-mcp"))
+        .arg("--help")
+        .output()
+        .expect("run elftrace-mcp --help");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    for name in ["patch", "save", "hbc_save"] {
+        assert!(text.contains(name), "--help must mention {name}: {text}");
+    }
+    assert!(
+        !text.contains("read-only static analysis"),
+        "--help must not claim the server is read-only: {text}"
+    );
+}
+
+#[test]
+fn tool_names_cover_every_advertised_tool() {
+    let mut host = Host::new();
+    rpc(
+        &mut host,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "0"}},
+        }),
+    );
+    let response = rpc(&mut host, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let advertised: Vec<&str> = response["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .map(|t| t["name"].as_str().expect("tool name"))
+        .collect();
+    assert_eq!(advertised.len(), mcp::TOOL_NAMES.len());
+    for name in &advertised {
+        assert!(
+            mcp::TOOL_NAMES.contains(name),
+            "tools/list serves {name} which --help does not advertise"
+        );
+    }
+}
