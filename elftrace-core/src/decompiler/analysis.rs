@@ -63,7 +63,7 @@ impl DecompilerPipeline {
             .map(|i| i.e_machine)
             .map_err(|e| format!("Failed to read ELF header: {}", e))?;
 
-        // 1. Decode instructions
+        // Decode instructions.
         let insns = disassemble(code_slice, address, size, e_machine, thumb)
             .map_err(|e| format!("Disassembly error: {}", e))?
             .data;
@@ -72,7 +72,7 @@ impl DecompilerPipeline {
             return Err(format!("No instructions decoded at 0x{:08x}", address));
         }
 
-        // 2. Identify basic block leaders
+        // Identify basic block leaders.
         let mut block_starts = HashSet::new();
         block_starts.insert(insns[0].address);
 
@@ -98,7 +98,7 @@ impl DecompilerPipeline {
             }
         }
 
-        // 3. Lift instructions into shared IR statements partitioned by blocks
+        // Lift instructions into shared IR statements partitioned by blocks.
         let mut blocks = Vec::new();
         let mut current_block_id = 0;
         let mut current_stmts = Vec::new();
@@ -133,7 +133,7 @@ impl DecompilerPipeline {
             });
         }
 
-        // 4. Def-Use Analysis: Infer actual function parameters used
+        // Def-use analysis: infer the actual function parameters used.
         let arg_candidates = self.arch.argument_registers();
         let mut read_before_def = HashSet::new();
         let mut raw_reads = HashSet::new();
@@ -387,7 +387,7 @@ impl DecompilerPipeline {
             ];
         }
 
-        // 5. Accurate Return Type and Return Register Inference
+        // Accurate return type and return register inference.
         let (ret_type, ret_reg) = infer_return_info(self.arch, &assigned_regs);
 
         Ok(IrFunction {

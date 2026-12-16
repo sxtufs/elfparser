@@ -205,7 +205,7 @@ impl<'a> CodeGenerator<'a> {
         }
         self.literalize_string_assignments(&mut func);
 
-        // 1. Header (Ghidra-style block comments)
+        // Ghidra-style function header comment.
         out.push_str(&format!(
             "{}\n",
             c_comment(&format!("Function: {}", func.name))
@@ -220,8 +220,8 @@ impl<'a> CodeGenerator<'a> {
             ))
         ));
 
-        // 2. Build parameter mapping from incoming ABI registers to parameter names
-        // e.g. for ARM64: w0 -> a0, x0 -> a0, w1 -> a1, x1 -> a1
+        // Build parameter mapping from incoming ABI registers to parameter names.
+        // for ARM64: w0 -> a0, x0 -> a0, w1 -> a1, x1 -> a1
         // e.g. for x86_64: edi -> a0, rdi -> a0, esi -> a1, rsi -> a1, edx -> a2, rdx -> a2
         // e.g. for ARM32: r0 -> a0, r1 -> a1, r2 -> a2
         let mut param_reg_map: HashMap<String, String> = HashMap::new();
@@ -295,7 +295,7 @@ impl<'a> CodeGenerator<'a> {
         }
         param_reg_map.extend(reg_aliases);
 
-        // 3. Signature
+        // Signature.
         let is_jni = func.name.contains("JNI_OnLoad") || func.name.starts_with("Java_");
 
         // `JNI_OnLoad`/`JNI_OnUnload` are declared exactly as `jni.h` declares
@@ -354,7 +354,8 @@ impl<'a> CodeGenerator<'a> {
             );
         }
 
-        // 4. Local variable declarations grouped by type (collect all referenced registers, excluding parameters)
+        // Local variable declarations grouped by type (all referenced registers
+        // except parameters).
         let mut assigned_regs: HashMap<String, IrType> = HashMap::new();
         for block in &func.blocks {
             for stmt in &block.stmts {
@@ -422,7 +423,8 @@ impl<'a> CodeGenerator<'a> {
         }
         out.push('\n');
 
-        // 5. Statements by basic block (only emit labels for blocks that are actually branch targets)
+        // Statements by basic block (only emit labels for blocks that are
+        // actually branch targets).
         let reachable = reachable_blocks(&func);
         let mut jump_targets = HashSet::new();
         for block in &func.blocks {
@@ -891,7 +893,7 @@ impl<'a> CodeGenerator<'a> {
             }
         }
 
-        // 6. Clean deduplicated return statement at exit.
+        // Clean deduplicated return statement at exit.
         // Route the return value through format_expr so sub-registers
         // (e.g. `w0` return type) are emitted as `(uint32_t)x0` / `(uint32_t)a0`
         // rather than the raw, undeclared sub-register name.
@@ -1236,7 +1238,7 @@ impl<'a> CodeGenerator<'a> {
         let max_data_len = std::cmp::min(size as usize, self.ctx.raw.len().saturating_sub(offset));
         let slice = &self.ctx.raw[offset..offset + max_data_len];
 
-        // 1. Check if it is a printable C string (like _ZTS... typeinfo name)
+        // Printable C string (like _ZTS... typeinfo name).
         if let Some(nul) = slice.iter().position(|&b| b == 0) {
             let str_candidate = &slice[..nul];
             if !str_candidate.is_empty()
@@ -1253,7 +1255,7 @@ impl<'a> CodeGenerator<'a> {
             }
         }
 
-        // 2. Check if it is a VTable (_ZTV...) or array of pointers
+        // VTable (_ZTV...) or array of pointers.
         let is_64 = self.ctx.get_info().map(|i| i.is_64).unwrap_or(true);
         let ptr_size = if is_64 { 8 } else { 4 };
         if name.starts_with("_ZTV") || size >= (ptr_size as u64 * 2) {
@@ -1283,7 +1285,7 @@ impl<'a> CodeGenerator<'a> {
             return out;
         }
 
-        // 3. Generic constant data array
+        // Generic constant data array.
         out.push_str(&format!(
             "const uint8_t {}[{}] = {{\n   ",
             name,

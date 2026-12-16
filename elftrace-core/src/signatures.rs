@@ -7,11 +7,11 @@
 //!
 //! The fingerprint here is deliberately simple and position independent:
 //!
-//! 1. Take the first [`DEFAULT_PREFIX`] bytes of the function body.
-//! 2. Replace every immediate field that depends on where the function was
-//!    linked (branch displacements, `adrp` pages, `add` immediates, literal
-//!    loads) with zeros, so two builds of the same source hash the same.
-//! 3. FNV-1a over the result.
+//! - Take the first [`DEFAULT_PREFIX`] bytes of the function body.
+//! - Replace every immediate field that depends on where the function was
+//!   linked (branch displacements, `adrp` pages, `add` immediates, literal
+//!   loads) with zeros, so two builds of the same source hash the same.
+//! - FNV-1a over the result.
 //!
 //! Matching compares the hash first and then the masked bytes, so a hash
 //! collision cannot rename a function.

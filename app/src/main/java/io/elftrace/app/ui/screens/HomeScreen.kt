@@ -448,7 +448,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 Spacer(Modifier.height(4.dp))
                 // One scrollable line of chips instead of a full row per
                 // session: the section keeps a fixed height no matter how
-                // many recents are stored (capped at 10 in WorkspaceStore).
+                // many recents are stored (capped by RECENT_LIMIT).
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()

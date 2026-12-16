@@ -573,8 +573,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    // ---- Native Links: an APK's Java `native` methods and their .so code ----
-
+    // Native links: an APK's Java `native` methods and their .so code.
     private val _apkSource = MutableStateFlow<ApkSource?>(null)
     val apkSource: StateFlow<ApkSource?> = _apkSource.asStateFlow()
 
@@ -784,10 +783,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
-    // ---- Hermes bytecode (.hbc / index.android.bundle) ----
-    //
-    // A bundle is a second document kind: its own native handle, its own state,
-    // and never coexists with an ELF (opening one closes the other).
+    // Hermes bytecode (.hbc / index.android.bundle): a second document kind
+    // with its own native handle and state, never coexisting with an ELF
+    // (opening one closes the other).
 
     private var hermesBridge: HermesBridge? = null
 

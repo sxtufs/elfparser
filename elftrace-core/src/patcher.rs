@@ -258,7 +258,7 @@ fn validate_patch_target(
 pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String> {
     let t = text.trim();
 
-    // 1. Check if raw hex bytes: e.g. "C4 26 00 14" or "C4260014"
+    // Raw hex bytes: e.g. "C4 26 00 14" or "C4260014".
     let clean_hex: String = t
         .chars()
         .filter(|c| !c.is_whitespace() && *c != ',')
@@ -279,7 +279,7 @@ pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String>
         }
     }
 
-    // 2. Parse Mnemonic and Operands
+    // Parse the mnemonic and operands.
     let mut parts = t.splitn(2, char::is_whitespace);
     let mnem = parts.next().unwrap_or("").to_lowercase();
     let ops = parts.next().unwrap_or("").trim();

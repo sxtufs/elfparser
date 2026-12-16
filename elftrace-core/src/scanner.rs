@@ -42,7 +42,7 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
     let mut findings = Vec::new();
     let raw = &ctx.raw;
 
-    // 1. Binary Signatures (Crypto) - dynamically unmasked in RAM
+    // Binary signatures (crypto), dynamically unmasked in RAM.
     let aes_sbox = unmask(&AES_SBOX_MASKED);
     let aes_inv = unmask(&AES_INVSBOX_MASKED);
     let sha256_k = unmask(&SHA256_K_MASKED);
@@ -107,7 +107,7 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
         }
     }
 
-    // 2. String Signatures (Anti-Debug, Root, Tamper, Packers) - XOR masked
+    // String signatures (anti-debug, root, tamper, packers), XOR masked.
     let string_rules: [(&[u8], &str, &str, &str, &str); 14] = [
         (
             &[14, 40, 59, 57, 63, 40, 10, 51, 62],
@@ -236,7 +236,7 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
         }
     }
 
-    // 3. Section Shannon Entropy Analysis
+    // Section Shannon entropy analysis.
     if let Ok(obj_file) = object::File::parse(&*ctx.raw) {
         use object::{Object, ObjectSection};
         for section in obj_file.sections() {

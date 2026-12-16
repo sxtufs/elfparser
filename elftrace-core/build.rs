@@ -1,15 +1,15 @@
 //! Android-only link fixes for the vendored Unicorn dependency.
 //!
-//! 1. `unicorn-engine-sys` emits `cargo:rustc-link-lib=pthread` for every
-//!    non-MSVC target. Android has no libpthread (its symbols live in libc), so
-//!    the final `libelftrace.so` link fails with "unable to find library
-//!    -lpthread". Point that flag at an empty archive so lld finds a library and
-//!    the real pthread symbols still come from libc.
+//! `unicorn-engine-sys` emits `cargo:rustc-link-lib=pthread` for every
+//! non-MSVC target. Android has no libpthread (its symbols live in libc), so
+//! the final `libelftrace.so` link fails with "unable to find library
+//! -lpthread". Point that flag at an empty archive so lld finds a library and
+//! the real pthread symbols still come from libc.
 //!
-//! 2. Unicorn's TCG core calls `__clear_cache`, which the NDK provides through
-//!    its compiler-rt builtins. rustc links with `-nodefaultlibs`, so clang
-//!    never adds that archive; link it here or `ld.lld` reports
-//!    "undefined symbol: __clear_cache".
+//! Unicorn's TCG core also calls `__clear_cache`, which the NDK provides
+//! through its compiler-rt builtins. rustc links with `-nodefaultlibs`, so
+//! clang never adds that archive; link it here or `ld.lld` reports
+//! "undefined symbol: __clear_cache".
 
 use std::path::{Path, PathBuf};
 

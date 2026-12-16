@@ -41,7 +41,7 @@ pub fn decode_arm64_branch_insn(
     word: u32,
     from_addr: u64,
 ) -> Option<(u64, &'static str, &'static str)> {
-    // 1. BL
+    // BL
     if (word & 0xFC00_0000) == 0x9400_0000 {
         let imm26 = word & 0x03FF_FFFF;
         let offset = if (imm26 & 0x0200_0000) != 0 {
@@ -52,7 +52,7 @@ pub fn decode_arm64_branch_insn(
         let to_addr = (from_addr as i64).wrapping_add(offset) as u64;
         return Some((to_addr, "Call", "bl"));
     }
-    // 2. B
+    // B
     if (word & 0xFC00_0000) == 0x1400_0000 {
         let imm26 = word & 0x03FF_FFFF;
         let offset = if (imm26 & 0x0200_0000) != 0 {
@@ -63,7 +63,7 @@ pub fn decode_arm64_branch_insn(
         let to_addr = (from_addr as i64).wrapping_add(offset) as u64;
         return Some((to_addr, "Jump", "b"));
     }
-    // 3. B.cond
+    // B.cond
     if (word & 0xFF00_0010) == 0x5400_0000 {
         let imm19 = (word >> 5) & 0x0007_FFFF;
         let offset = if (imm19 & 0x0004_0000) != 0 {
@@ -74,7 +74,7 @@ pub fn decode_arm64_branch_insn(
         let to_addr = (from_addr as i64).wrapping_add(offset) as u64;
         return Some((to_addr, "Jump", "b.cond"));
     }
-    // 4. CBZ / CBNZ
+    // CBZ / CBNZ
     if (word & 0x7E00_0000) == 0x3400_0000 {
         let imm19 = (word >> 5) & 0x0007_FFFF;
         let offset = if (imm19 & 0x0004_0000) != 0 {
@@ -90,7 +90,7 @@ pub fn decode_arm64_branch_insn(
         };
         return Some((to_addr, "Jump", mnem));
     }
-    // 5. TBZ / TBNZ
+    // TBZ / TBNZ
     if (word & 0x7E00_0000) == 0x3600_0000 {
         let imm14 = (word >> 5) & 0x0000_3FFF;
         let offset = if (imm14 & 0x0000_2000) != 0 {
@@ -309,7 +309,7 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                     let target_clean = target_vaddr & !1;
                     let mut seen_from = std::collections::HashSet::new();
 
-                    // 1. Thumb-2 32-bit BL / BLX scan (2-byte aligned)
+                    // Thumb-2 32-bit BL / BLX scan (2-byte aligned)
                     let mut i = 0usize;
                     while i + 4 <= data.len() {
                         let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
@@ -348,7 +348,7 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                         i += 2;
                     }
 
-                    // 2. ARM32 32-bit BL / BLX scan (4-byte aligned)
+                    // ARM32 32-bit BL / BLX scan (4-byte aligned)
                     let mut j = 0usize;
                     while j + 4 <= data.len() {
                         let word = u32::from_le_bytes(data[j..j + 4].try_into().unwrap());

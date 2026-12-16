@@ -1225,7 +1225,7 @@ impl ElfContext {
         }
         let obj_file = object::File::parse(&*self.raw).ok()?;
 
-        // 1. Try Section Headers first
+        // Try the section headers first.
         for section in obj_file.sections() {
             let sec_addr = section.address();
             let sec_size = section.size();
@@ -1250,7 +1250,7 @@ impl ElfContext {
             }
         }
 
-        // 2. Program Headers (PT_LOAD Segments) Fallback for stripped / packed binaries
+        // Program headers (PT_LOAD segments), a fallback for stripped / packed binaries.
         for segment in obj_file.segments() {
             let seg_addr = segment.address();
             let seg_size = segment.size();

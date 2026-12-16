@@ -13,7 +13,7 @@ pub fn emit_structured_c(
 ) -> String {
     let mut out = String::new();
 
-    // 1. Header & signature
+    // Header & signature
     let mut goto_count = 0;
     count_gotos(nodes, &mut goto_count);
 
@@ -85,7 +85,7 @@ pub fn emit_structured_c(
         }
     }
 
-    // 2. Declare local variables
+    // Declare local variables
     // Extern declarations for every named function this decompiled function
     // calls. The emitted C only includes stdint.h/stddef.h, so without these
     // every external call is an implicit declaration (-Werror). Variadic
@@ -196,7 +196,7 @@ pub fn emit_structured_c(
 
     out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_str));
 
-    // 2. Declare local variables
+    // Declare local variables
     let mut assigned_regs: HashMap<String, IrType> = HashMap::new();
     collect_local_regs(nodes, &mut assigned_regs, &param_reg_map);
     // Registers passed as helper-call arguments must be declared in the
@@ -262,7 +262,7 @@ pub fn emit_structured_c(
     collect_all_jump_targets(nodes, &mut jump_targets);
     let mut emitted_labels = HashSet::new();
 
-    // 3. Emit structured body
+    // Emit structured body
     emit_node_list(
         nodes,
         1,
@@ -990,7 +990,7 @@ fn collect_all_jump_targets(nodes: &[StructuredNode], targets: &mut HashSet<u64>
 /// that referenced a label while the label site itself survives. An unreferenced
 /// C label is semantically inert but trips `-Werror=unused-label`, so we prune it.
 pub fn prune_unused_labels(body: String) -> String {
-    // 1. Collect every address that is the target of an emitted goto.
+    // Collect every address that is the target of an emitted goto.
     let mut referenced: HashSet<u64> = HashSet::new();
     let needle = "goto loc_";
     let mut search_from = 0usize;
@@ -1009,7 +1009,7 @@ pub fn prune_unused_labels(body: String) -> String {
         search_from = start;
     }
 
-    // 2. Rebuild the body, dropping unreferenced label lines.
+    // Rebuild the body, dropping unreferenced label lines.
     let mut result = String::with_capacity(body.len());
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim_start();
