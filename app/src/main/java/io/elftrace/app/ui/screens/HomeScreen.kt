@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -96,11 +97,16 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
 
+    var landingError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(openError) {
         openError?.let {
+            landingError = it
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
             viewModel.openError.value = null
         }
+    }
+    LaunchedEffect(elfInfo, hermesSummary) {
+        if (elfInfo != null || hermesSummary != null) landingError = null
     }
     LaunchedEffect(hermesError) {
         hermesError?.let {
@@ -310,128 +316,154 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     // the first two in a left inspector column beside the list, the way a
     // desktop binary tool arranges the same information.
     val headerCard: @Composable () -> Unit = {
-        Box(Modifier.fillMaxWidth()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
-                                withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
-                            },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 20.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.2.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Bytecode & ELF",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
-                            color = colors.textSecondary,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            mcpRunning = McpServer.isRunning()
-                            showSettingsMenu = true
-                        }, modifier = Modifier.size(38.dp)) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        OutlinedButton(
-                            onClick = {
-                                isLoadingApps = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val apps = loadInstalledApps(context.packageManager)
-                                    withContext(Dispatchers.Main) {
-                                        isLoadingApps = false
-                                        if (apps.isEmpty()) {
-                                            Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            installedApps = apps
-                                            showInstalledPicker = true
-                                        }
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Text(
-                                text = "Apps",
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Button(
-                            onClick = { filePicker.launch(arrayOf("*/*")) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.primary,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Open",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+        val ctaInk = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+        val openAppsPicker: () -> Unit = {
+            isLoadingApps = true
+            coroutineScope.launch(Dispatchers.IO) {
+                val apps = loadInstalledApps(context.packageManager)
+                withContext(Dispatchers.Main) {
+                    isLoadingApps = false
+                    if (apps.isEmpty()) {
+                        Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
+                    } else {
+                        installedApps = apps
+                        showInstalledPicker = true
                     }
                 }
             }
-            // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
-            Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
-                SettingsMenu(
-                    expanded = showSettingsMenu,
-                    isDark = isDark,
-                    mcpRunning = mcpRunning,
-                    onDismiss = { showSettingsMenu = false },
-                    onToggleTheme = {
-                        showSettingsMenu = false
-                        viewModel.toggleTheme()
-                    },
-                    onOpenMcp = {
-                        showSettingsMenu = false
-                        showMcpDialog = true
+        }
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(InstrumentRadius),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
+                                    withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 20.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.2.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "ELFTRACE 2.0",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                color = colors.textSecondary,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                mcpRunning = McpServer.isRunning()
+                                showSettingsMenu = true
+                            }, modifier = Modifier.size(38.dp)) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            OutlinedButton(
+                                onClick = openAppsPicker,
+                                shape = RoundedCornerShape(InstrumentRadius),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text(
+                                    text = "Apps",
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Button(
+                                onClick = { filePicker.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primary,
+                                    contentColor = ctaInk
+                                ),
+                                shape = RoundedCornerShape(InstrumentRadius),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Icon(Icons.Default.FileOpen, contentDescription = null, tint = ctaInk, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Open",
+                                    color = ctaInk,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
-                )
+                }
+                // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
+                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
+                    SettingsMenu(
+                        expanded = showSettingsMenu,
+                        isDark = isDark,
+                        mcpRunning = mcpRunning,
+                        onDismiss = { showSettingsMenu = false },
+                        onToggleTheme = {
+                            showSettingsMenu = false
+                            viewModel.toggleTheme()
+                        },
+                        onOpenMcp = {
+                            showSettingsMenu = false
+                            showMcpDialog = true
+                        }
+                    )
+                }
+            }
+            if (elfInfo == null && hermesSummary == null) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    InstrumentLanding(
+                        apkReady = apkSource != null,
+                        loading = isScanningApk || isExtractingSo || isLoadingApps,
+                        errorMessage = landingError,
+                        onOpenBinary = {
+                            landingError = null
+                            filePicker.launch(arrayOf("*/*"))
+                        },
+                        onOpenApps = openAppsPicker,
+                        onOpenNativeLinks = { showNativeLinks = true },
+                        modifier = Modifier
+                            .then(Modifier.widthIn(max = 720.dp))
+                    )
+                }
             }
         }
     }
