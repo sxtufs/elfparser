@@ -57,7 +57,7 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   CMake cache does not record the flag.
 
 
-## XML gotchas (cost a day each)
+## XML gotchas
 
 - `LoadImageXml` reads `space` and `offset` as separate attributes for both
   `<bytechunk>` and `<symbol>`. `address="ram:0x400"` fails with
@@ -183,12 +183,13 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
 - ARM32 has no language-level default mode. `TMode` is a context register, and
   `ghidra_set_context("TMode", 1, lo, hi)` sets it through
   `ContextDatabase::setVariableRegion` after the image is open; the XML cannot
-  carry it. Ranges come from bit 0 of each function symbol's `st_value`, and for
-  a stripped image from a walk that follows `bl` (same mode) and `blx` (other
-  mode) out of every known entry. Setting a range costs one map insert, so the
-  whole image is covered before the first decompile. A range runs to the next
-  entry, never to `st_size`: the size cuts shared epilogues and tail branches
-  into the other mode, and the listing then stops at `halt_baddata`.
+  carry it. A Thumb symbol's `st_value` has bit 0 set, and that bit decides the
+  mode; ranges come from it, and for a stripped image from a walk that follows
+  `bl` (same mode) and `blx` (other mode) out of every known entry. A range runs
+  to the next entry, never to `st_size`: the size cuts shared epilogues and tail
+  branches into the other mode, and the listing then stops at `halt_baddata`.
+  `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function
+  pointer is marked in a jump table.
 - A Thumb pointer carries bit 0, so `ghidra::decompile` masks it and treats the
   bit as the mode. Without that, the address names the halfword after the
   function, ARM code that decodes to `halt_unimplemented`, and the caller fell
@@ -198,10 +199,6 @@ reaches `sub_<addr>`. A symbol's bit always wins over anything the walk infers.
   and masking it decompiled the byte before the function (`compute` at `0x1029`
   came back as `0x1028`, one byte of the previous instruction, and the listing
   was an empty `void compute(void) { return; }`).
-- A Thumb symbol's `st_value` has bit 0 set. Emitting it raw names the halfword
-  after the function, so the address is masked; the bit is what decides the
-  mode. `R_ARM_ABS32` addends keep the bit, because that is how a Thumb function
-  pointer is marked in a jump table.
 
 ## Comment style
 

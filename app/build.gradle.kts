@@ -7,7 +7,6 @@ plugins {
 android {
     namespace = "io.elftrace.app"
     compileSdk {
-        // AndroidX/Compose 1.13.0 require a minimum compile SDK of 37.1.
         version = release(37) {
             minorApiLevel = 2
         }
@@ -17,9 +16,6 @@ android {
         applicationId = "io.elftrace.app"
         minSdk = 24
         targetSdk = 36
-        // CI passes the workflow run number so every APK installs as an update
-        // over the previous one. Debug-key signing above is intentional for now
-        // (sideload-only distribution); a real release key can slot in later.
         versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "2.0.0"
 
@@ -29,8 +25,6 @@ android {
     }
 
     androidResources {
-        // Ship only the default locale's resources. AndroidX/Compose bundle
-        // many translations the app never uses; this strips them.
         localeFilters += listOf("en")
     }
 
@@ -63,15 +57,8 @@ android {
 
     testOptions {
         unitTests {
-            // Robolectric renders Compose on the JVM, so it needs the merged
-            // manifest and resources of this variant.
             isIncludeAndroidResources = true
             all {
-                // Robolectric caches the android-all jar in $user.home/.m2, and
-                // user.home comes from the account record: it can name a home that
-                // is read-only even when $HOME is fine, which fails every
-                // Robolectric test with "Couldn't create repository directory".
-                // Follow $HOME the way Maven does.
                 val home = System.getenv("HOME") ?: System.getProperty("user.home")
                 it.systemProperty("maven.repo.local", File(home, ".m2/repository").absolutePath)
             }
@@ -106,15 +93,12 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 
-    // Headless rendering: there is no emulator on the build box (no KVM), so
-    // Compose UI is snapshotted on the JVM by Robolectric with native graphics.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test.ext:junit:1.2.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-// Fail early with a helpful message if the native library hasn't been built yet.
 tasks.register("checkNativeLib") {
     doLast {
         val libPath = file("src/main/jniLibs/arm64-v8a/libelftrace.so")

@@ -39,8 +39,7 @@ phone.
 
 ## Behaviour that must stay the same (and does)
 
-- The 13 read-only tools, their JSON shapes, the 400k result cap, the 8-file ELF
-  cache and the stdio transport are untouched.
+- The read-only tools, their JSON shapes and the stdio transport are untouched.
 - The Android analysis/decompile paths do not call into the new code; the JNI
   additions are new symbols only.
 - GET on `/mcp` opens a `text/event-stream` (keep-alive comments only, no
@@ -69,43 +68,19 @@ keys, no protocol change.
 - Title is `MCP Server`; the foreground notification says the same (it used to
   read `ELFTrace MCP server`).
 
-## `save` phase — exports land in public Download/ (2026-11-28)
-
-`save` used to require a client-chosen `output` path, which inside the app could
-only mean private storage (`cacheDir`) — a file the user cannot open from a file
-manager. It now writes where the app's own export goes.
-
-- `elftrace-core/src/mcp.rs`: `output` is optional. A bare name,
-  `Download/<name>`, `Downloads/<name>` or `/sdcard/Download/<name>` all mean
-  public `Download/` and only the base name survives (`export_name`); omitting
-  it yields `<stem>_patched.<ext>` (`default_output_name`). An absolute path is
-  still written verbatim on a desktop build. Path escapes, empty names and the
-  input's own name are refused before anything is written.
-- `publish_file` hands the bytes to a sink the app installs with
-  `set_publisher`; without a sink (desktop binary, tests) it writes into the
-  import directory, or the temp directory when none is registered.
-- `elftrace-core/src/jni_bridge.rs`: `JNI_OnLoad` caches the `JavaVM` and a
-  global ref to `io.elftrace.app.core.McpExport` and registers
-  `publish_to_downloads`, which attaches the MCP thread and calls the static
-  `publish(String, byte[])`. The class is cached at load time because
-  `FindClass` on that thread cannot see app classes.
-- `McpExport.kt` (JNI target, kept by `proguard-rules.pro`) and
-  `BinaryExport.kt` (the MediaStore / legacy-path writer) hold the Kotlin side;
-  `ELFTraceViewModel` now calls the same `BinaryExport` for its own export, so
-  both paths cannot drift.
-- `McpServerService` calls `McpExport.init(this)` before starting the server.
-
-Rollback: revert this commit. Old clients that pass an absolute path keep the
-previous behaviour on desktop; inside the app that path is not writable, so the
-tool reports the filesystem error instead of silently writing somewhere else.
-
 Rollback: revert this commit; the previous dialog carried the token inline and
 `Show`/`Hide`. Nothing persisted changes, so no data step is involved. Bumping
 the port or turning the token off remains reversible from the same panel.
 
-Verification: `./gradlew :app:assembleDebug :app:lintDebug
-:app:testDebugUnitTest` → BUILD SUCCESSFUL, and `cd elftrace-core && cargo test
---all` → 146 passed, 0 failed. Not verified: rendering on a physical phone.
+## Export phase (superseded)
+
+`save` first required a client-chosen `output` path, which inside the app could
+only mean private storage, and then shipped through a JNI sink (`McpExport`,
+`publish_file`/`set_publisher`) into public `Download/ELFTrace/`. Both are gone:
+`save` now writes under the home-folder rules documented in `docs/mcp-tools.md`,
+and `McpExport` was deleted together with its ProGuard keep rule. The one part
+that survived is `BinaryExport.kt`, which the view model uses for the app's own
+export.
 
 ## Cutover and rollback
 
@@ -123,7 +98,7 @@ server binds only while the switch is on.
 
 ## Verification
 
-- `cd elftrace-core && cargo test --all` → 140 passed, 0 failed (includes
+- `cd elftrace-core && cargo test --all` → all passed, 0 failed (includes
   `mcp_tests::in_app_server_requires_the_token_and_stops_on_request`: 401
   without/with a wrong token, 200 with the token from a LAN origin, listener
   closed after stop). That test's last assertion changed later, when the dialog
