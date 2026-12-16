@@ -137,7 +137,7 @@ fn test_item2_operator_precedence() {
     let y = IrExpr::reg("y", IrType::Int32);
     let z = IrExpr::reg("z", IrType::Int32);
 
-    // 1. Mul(Add(x,y), z) -> "(x + y) * z"
+    // Mul(Add(x,y), z) -> "(x + y) * z"
     let e1 = IrExpr::Binary(
         BinaryOp::Mul,
         Box::new(IrExpr::Binary(
@@ -151,7 +151,7 @@ fn test_item2_operator_precedence() {
     );
     assert_eq!(codegen.format_expr(&e1, &empty_map, 0, 0), "(x + y) * z");
 
-    // 2. Sub(x, Sub(y,z)) -> "x - (y - z)"
+    // Sub(x, Sub(y,z)) -> "x - (y - z)"
     let e2 = IrExpr::Binary(
         BinaryOp::Sub,
         Box::new(x.clone()),
@@ -165,7 +165,7 @@ fn test_item2_operator_precedence() {
     );
     assert_eq!(codegen.format_expr(&e2, &empty_map, 0, 0), "x - (y - z)");
 
-    // 3. Add(x, Mul(y,z)) -> "x + y * z"
+    // Add(x, Mul(y,z)) -> "x + y * z"
     let e3 = IrExpr::Binary(
         BinaryOp::Add,
         Box::new(x.clone()),
@@ -179,7 +179,7 @@ fn test_item2_operator_precedence() {
     );
     assert_eq!(codegen.format_expr(&e3, &empty_map, 0, 0), "x + y * z");
 
-    // 4. Shl(Add(x,y), Const(2)) -> "(x + y) << 2"
+    // Shl(Add(x,y), Const(2)) -> "(x + y) << 2"
     let e4 = IrExpr::Binary(
         BinaryOp::Shl,
         Box::new(IrExpr::Binary(
@@ -241,7 +241,7 @@ fn test_item4_flag_state() {
     let ctx = ElfContext::stub();
     let mut lifter = Arm64Lifter::new();
 
-    // 1. tst w8, #1 ; b.eq L -> branch condition must be Eq ((w8 & 1) == 0)
+    // tst w8, #1 ; b.eq L -> branch condition must be Eq ((w8 & 1) == 0)
     let _ = lifter.lift(&ctx, 0x1000, "tst", "w8, #1", &[0; 4]);
     let stmts = lifter.lift(&ctx, 0x1004, "b.eq", "0x2000", &[0; 4]);
     assert_eq!(stmts.len(), 1);
@@ -255,7 +255,7 @@ fn test_item4_flag_state() {
         panic!("Expected conditional branch");
     }
 
-    // 2. reset_state clears last_cmp across block boundary / call.
+    // reset_state clears last_cmp across block boundary / call.
     //    The branch edge must still be PRESERVED (we no longer degrade to Asm,
     //    which dropped the control-flow edge and produced goto-soup), but the
     //    condition must be the synthetic `flags_cond` placeholder — proving the

@@ -52,7 +52,7 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
     // byte inside the function, so every lookup works on the aligned address.
     let is_arm = matches!(ctx.get_info(), Ok(info) if info.e_machine == 40);
     let address = if is_arm { address & !1 } else { address };
-    // 1. Exact match first
+    // Exact match first.
     if let Some(sym) = ctx.syms_map.get(&address) {
         if !sym.sym.starts_with('$') {
             let size = if sym.size > 0 {
@@ -71,7 +71,7 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
         }
     }
 
-    // 2. Enclosing range (only consider real symbols with size > 0)
+    // Enclosing range (only real symbols with size > 0).
     for sym in ctx.syms_map.values() {
         if sym.sym.starts_with('$') || sym.size == 0 {
             continue;
@@ -87,7 +87,7 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
         }
     }
 
-    // 3. Unknown symbol: bounded scan for a terminator instead of a blind 256B.
+    // Unknown symbol: bounded scan for a terminator instead of a blind 256B.
     let size = scan_function_extent(ctx, address, false, 256);
     FunctionRange {
         name: format!("sub_{:08x}", address),
@@ -187,12 +187,13 @@ fn decompile_linear_in_house(ctx: &ElfContext, address: u64) -> String {
     let arch = ArchKind::from_e_machine(e_machine);
     let codegen = CodeGenerator::new(ctx, arch);
 
-    // 1. Data Symbol Handling: If address is in .rodata / .data / non-executable section
+    // Data symbol: the address sits in .rodata / .data or another
+    // non-executable section.
     if !ctx.is_executable_address(fn_range.start) {
         return codegen.generate_data_declaration(&fn_range.name, fn_range.start, fn_range.size);
     }
 
-    // 2. Shared Multi-Architecture Analysis & Decompilation Pipeline
+    // Shared multi-architecture analysis and decompilation pipeline.
     let pipeline = DecompilerPipeline::new(arch);
     match pipeline.analyze_function(
         ctx,

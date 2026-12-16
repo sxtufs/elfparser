@@ -5,14 +5,14 @@
 //! (disassembly list, xrefs, call hierarchy) is empty for the binaries people
 //! actually open. This module recovers function starts from the code itself:
 //!
-//! 1. Seed with the ELF entry point, the PLT section start and every symbol
-//!    that already exists in `syms_map`.
-//! 2. Sweep every executable region for direct call instructions
-//!    (`bl`/`blx` on AArch64 and ARM, `call rel32` on x86) and treat each
-//!    branch target as a function start.
-//! 3. Discard targets outside executable regions (literal-pool false
-//!    positives), then synthesize `sub_XXXXXXXX` names and conservative sizes
-//!    from the distance to the next known function start.
+//! - Seed with the ELF entry point, the PLT section start and every symbol
+//!   that already exists in `syms_map`.
+//! - Sweep every executable region for direct call instructions
+//!   (`bl`/`blx` on AArch64 and ARM, `call rel32` on x86) and treat each
+//!   branch target as a function start.
+//! - Discard targets outside executable regions (literal-pool false
+//!   positives), then synthesize `sub_XXXXXXXX` names and conservative sizes
+//!   from the distance to the next known function start.
 //!
 //! The scan is bounded by `max_scanned` bytes and `MAX_FUNCTIONS` functions so
 //! a huge or adversarial binary cannot exhaust the phone's memory or the

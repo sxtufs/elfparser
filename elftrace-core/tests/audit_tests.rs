@@ -64,17 +64,17 @@ fn test_valid_elf_parsing() {
 
 #[test]
 fn test_malformed_and_truncated_elf() {
-    // 1. Empty buffer
+    // Empty buffer
     let tmp_empty = "/tmp/test_empty.so";
     fs::write(tmp_empty, b"").unwrap();
     assert!(ElfContext::open(tmp_empty).is_err());
 
-    // 2. Truncated magic (3 bytes)
+    // Truncated magic (3 bytes)
     let tmp_trunc = "/tmp/test_trunc.so";
     fs::write(tmp_trunc, b"\x7fEL").unwrap();
     assert!(ElfContext::open(tmp_trunc).is_err());
 
-    // 3. Invalid magic
+    // Invalid magic
     let tmp_bad = "/tmp/test_bad_magic.so";
     fs::write(tmp_bad, b"MZ\x90\x00not an elf file").unwrap();
     assert!(ElfContext::open(tmp_bad).is_err());
@@ -108,23 +108,23 @@ fn test_address_translation_safety() {
 fn test_aarch64_branch_assembly_accuracy() {
     let addr = 0x2E248u64;
 
-    // 1. b instruction
+    // b instruction
     let b_bytes = assemble_instruction("b #0x37d58", addr).expect("Should assemble b");
     assert_eq!(b_bytes, vec![0xC4, 0x26, 0x00, 0x14]);
 
-    // 2. bl instruction
+    // bl instruction
     let bl_bytes = assemble_instruction("bl #0x37d58", addr).expect("Should assemble bl");
     assert_eq!(bl_bytes, vec![0xC4, 0x26, 0x00, 0x94]);
 
-    // 3. nop
+    // nop
     let nop_bytes = assemble_instruction("nop", addr).expect("Should assemble nop");
     assert_eq!(nop_bytes, vec![0x1F, 0x20, 0x03, 0xD5]);
 
-    // 4. ret
+    // ret
     let ret_bytes = assemble_instruction("ret", addr).expect("Should assemble ret");
     assert_eq!(ret_bytes, vec![0xC0, 0x03, 0x5F, 0xD6]);
 
-    // 5. Out-of-range branch target (> 128 MB)
+    // Out-of-range branch target (> 128 MB)
     let too_far = addr + 200 * 1024 * 1024;
     let err = assemble_instruction(&format!("b #0x{:x}", too_far), addr);
     assert!(err.is_err(), "Should reject branch target exceeding 128 MB");
@@ -226,7 +226,7 @@ fn test_decompiler_aarch64_lifting() {
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = Arm64Lifter::new();
 
-    // 1. Test TBZ: assert condition shape Eq(And(reg, mask), 0)
+    // TBZ: assert condition shape Eq(And(reg, mask), 0)
     let stmts = lifter.lift(&ctx, 0x1000, "tbz", "w0, #0, #0x2000", &[0; 4]);
     assert_eq!(stmts.len(), 1);
     if let IrStmt::Branch { cond: Some(c), .. } = &stmts[0] {
@@ -246,13 +246,13 @@ fn test_decompiler_aarch64_lifting() {
         panic!("Expected conditional branch");
     }
 
-    // 2. Test CSEL
+    // CSEL
     let _ = lifter.lift(&ctx, 0x1002, "cmp", "x10, x9", &[0; 4]);
     let stmts = lifter.lift(&ctx, 0x1004, "csel", "x0, x10, x9, eq", &[0; 4]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Assign { .. }));
 
-    // 3. Test TRAP
+    // TRAP
     let stmts = lifter.lift(&ctx, 0x1008, "brk", "1", &[0; 4]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Trap));
@@ -274,17 +274,17 @@ fn test_decompiler_arm32_thumb_lifting() {
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = Arm32Lifter::new();
 
-    // 1. Test Wide instruction str.w
+    // Wide instruction str.w
     let stmts = lifter.lift(&ctx, 0x1000, "str.w", "r8, [r4]", &[0; 4]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Store { .. }));
 
-    // 2. Test movt (high 16-bit constant loading)
+    // movt (high 16-bit constant loading)
     let stmts = lifter.lift(&ctx, 0x1004, "movt", "r0, #1", &[0; 4]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Assign { .. }));
 
-    // 3. Test BHI
+    // BHI
     let _ = lifter.lift(&ctx, 0x1006, "cmp", "r0, r1", &[0; 4]);
     let stmts = lifter.lift(&ctx, 0x1008, "bhi", "0x2000", &[0; 4]);
     assert_eq!(stmts.len(), 1);
@@ -307,12 +307,12 @@ fn test_decompiler_x86_64_lifting() {
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = X86_64Lifter::new();
 
-    // 1. Test XOR zeroing idiom
+    // XOR zeroing idiom
     let stmts = lifter.lift(&ctx, 0x1000, "xor", "eax, eax", &[0; 2]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Assign { .. }));
 
-    // 2. Test RET
+    // RET
     let stmts = lifter.lift(&ctx, 0x1002, "ret", "", &[0; 1]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Return(..)));
@@ -334,11 +334,11 @@ fn test_decompiler_x86_32_lifting() {
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = X86_32Lifter::new();
 
-    // 1. Test 32-bit push/pop filtering (callee-saved registers)
+    // 32-bit push/pop filtering (callee-saved registers)
     let stmts = lifter.lift(&ctx, 0x1000, "push", "ebx", &[0; 1]);
     assert!(stmts.is_empty()); // Filtered!
 
-    // 2. Test 32-bit Return
+    // 32-bit return
     let stmts = lifter.lift(&ctx, 0x1001, "ret", "", &[0; 1]);
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Return(..)));
@@ -348,7 +348,7 @@ fn test_decompiler_x86_32_lifting() {
 fn test_x86_division_quotient_remainder_accuracy() {
     use elftrace::decompiler::decompile_to_c;
 
-    // 1. x86_64 signed division (idiv) with quotient & remainder
+    // x86_64 signed division (idiv) with quotient & remainder
     let path_x64 = match fixture("test_fixtures/test_divrem_x64.so") {
         Some(p) => p,
         None => return,
@@ -362,7 +362,7 @@ fn test_x86_division_quotient_remainder_accuracy() {
     assert!(c_x64.contains("/ a1"));
     assert!(c_x64.contains("% a1"));
 
-    // 2. x86_32 signed division (idiv) with quotient & remainder
+    // x86_32 signed division (idiv) with quotient & remainder
     let path_x32 = match fixture("test_fixtures/test_divrem_x32.so") {
         Some(p) => p,
         None => return,
@@ -420,7 +420,7 @@ fn test_realworld_suite_all_architectures() {
 fn test_function_pointer_and_float_typing() {
     use elftrace::decompiler::decompile_to_c;
 
-    // 1. Function pointer parameter recovery (apply_callback on x86_64)
+    // Function pointer parameter recovery (apply_callback on x86_64)
     let path_x64 = match fixture("test_fixtures/realworld_bins/rw_x86_64_O2.so") {
         Some(p) => p,
         None => return,
@@ -437,7 +437,7 @@ fn test_function_pointer_and_float_typing() {
     assert!(c_cb.contains("(*a0)"));
     assert!(c_cb.contains("return rax;") || c_cb.contains("return eax;"));
 
-    // 2. Double float register typing (traverse_linked_list on aarch64)
+    // Double float register typing (traverse_linked_list on aarch64)
     let path_arm64 = match fixture("test_fixtures/realworld_bins/rw_aarch64_O2.so") {
         Some(p) => p,
         None => return,

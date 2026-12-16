@@ -1,12 +1,12 @@
 //! Accuracy guards for the Patch Propagation engine.
 //!
 //! Two layers:
-//!   1. Pure-function tests for the equivalence matcher (`template_matches_at`)
-//!      and the operand wildcarding (`seed_word_mask`). These need no ELF and
-//!      always run.
-//!   2. An end-to-end test against a real fixture with two byte-identical
-//!      clones; it skips when the fixture is absent (matching the convention in
-//!      accuracy_tests.rs).
+//!   - Pure-function tests for the equivalence matcher (`template_matches_at`)
+//!     and the operand wildcarding (`seed_word_mask`). These need no ELF and
+//!     always run.
+//!   - An end-to-end test against a real fixture with two byte-identical
+//!     clones; it skips when the fixture is absent (matching the convention in
+//!     accuracy_tests.rs).
 
 use elftrace::elf_parser::ElfContext;
 use elftrace::propagation::{

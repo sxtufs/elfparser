@@ -166,7 +166,7 @@ fn structure_sequence_d(
             break;
         }
 
-        // 1. Check if block i is the header of a natural loop
+        // Block i as the header of a natural loop.
         if let Some(lp) = loop_info.loops.iter().find(|l| l.header == i) {
             visited[i] = true;
             let header_block = &graph.blocks[i];
@@ -388,7 +388,7 @@ fn structure_sequence_d(
         visited[i] = true;
         let curr_block = &graph.blocks[i];
 
-        // 2. Check for Conditional Branch (If / If-Else)
+        // Conditional branch (if / if-else).
         if let Some(IrStmt::Branch {
             cond: Some(c),
             target,
@@ -522,7 +522,7 @@ fn structure_sequence_d(
             }
         }
 
-        // 3. Normal Sequential Block
+        // Normal sequential block.
         nodes.push(StructuredNode::Block(curr_block.clone()));
         i += 1;
     }

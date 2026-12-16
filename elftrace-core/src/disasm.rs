@@ -156,7 +156,7 @@ pub fn disassemble_with_resolver(
             tls_regs.insert(reg);
         }
 
-        // 1. Syscall Resolution (mov w8, #num followed by svc #0)
+        // Syscall resolution: mov w8, #num followed by svc #0.
         if mnem == "mov" || mnem == "movz" {
             let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
             if parts.len() == 2 && (parts[0] == "w8" || parts[0] == "x8") {
@@ -202,7 +202,7 @@ pub fn disassemble_with_resolver(
             }
         }
 
-        // 2. In-Line String Resolution (ADRP + ADD / LDR)
+        // In-line string resolution (ADRP + ADD / LDR).
         if mnem == "adrp" {
             let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
             if parts.len() == 2 {
@@ -311,7 +311,7 @@ pub fn disassemble_with_resolver(
             }
         }
 
-        // 3. Function Call & Branch Symbol Annotation (bl, blx, call)
+        // Function call and branch symbol annotation (bl, blx, call).
         if (mnem == "bl" || mnem == "blx" || mnem == "call") && comment.is_none() {
             if let Some(target) = target_of() {
                 if let Some(res) = resolver {
@@ -322,7 +322,7 @@ pub fn disassemble_with_resolver(
             }
         }
 
-        // 4. Loop back-edges: a direct branch back to an address at or below
+        // Loop back-edges: a direct branch back to an address at or below
         //    itself inside this listing. The target is already visible in
         //    op_str; what this adds is that the branch closes a loop.
         if comment.is_none() && is_direct_branch(&mnem) {
