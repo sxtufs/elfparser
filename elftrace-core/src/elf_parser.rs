@@ -894,7 +894,7 @@ impl ElfContext {
             if sections_corrupted && !dyn_tables.init_array.is_empty() {
                 let mut rela_addends: HashMap<u64, u64> = HashMap::new();
                 if is_64 && !dyn_tables.rela_dyn.is_empty() {
-                    for chunk in dyn_tables.rela_dyn.as_chunks::<24>().0 {
+                    for chunk in dyn_tables.rela_dyn.chunks_exact(24) {
                         let r_off = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
                         let r_add = i64::from_le_bytes(chunk[16..24].try_into().unwrap());
                         if r_add > 0 {

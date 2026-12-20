@@ -2979,9 +2979,8 @@ fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> 
 
     let mut error = None;
     let rows: Vec<serde_json::Value> = match optional_string(args, "id") {
-        Some(text) => {
-            let id = parse_resource_id(&text)?;
-            match table.name_of(id) {
+        Some(text) => match parse_resource_id(&text) {
+            Ok(id) => match table.name_of(id) {
                 Some(name) => vec![serde_json::json!({
                     "id": format!("0x{id:08x}"),
                     "package": name.package,
@@ -2995,8 +2994,9 @@ fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> 
                     ));
                     Vec::new()
                 }
-            }
-        }
+            },
+            Err(reason) => return Err(reason),
+        },
         None => table
             .list(search.as_deref(), type_filter.as_deref(), limit)
             .into_iter()

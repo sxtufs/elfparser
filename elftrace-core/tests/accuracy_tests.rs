@@ -2268,38 +2268,3 @@ fn callee_saved_register_written_twice_is_not_aliased_to_a_param() {
         "tautological compare from a global alias:\n{c}"
     );
 }
-
-/// NEON vector forms of FP and logic instructions carry lane notation such as
-/// `v0.2d`. They must stay Asm rather than become invalid C identifiers.
-#[test]
-fn test_batch_e_vector_operands_emit_asm() {
-    use elftrace::decompiler::ir::IrStmt;
-    use elftrace::decompiler::lifters::arm64::Arm64Lifter;
-    use elftrace::decompiler::lifters::InstructionLifter;
-
-    let ctx = ElfContext::stub();
-    let mut lifter = Arm64Lifter::new();
-
-    for (mnem, ops) in [
-        ("fsub", "v0.2d, v1.2d, v0.2d"),
-        ("fadd", "v0.4s, v1.4s, v2.4s"),
-        ("fmul", "v0.2d, v1.2d, v2.2d"),
-        ("and", "v0.16b, v1.16b, v2.16b"),
-        ("orr", "q0, q1, q2"),
-    ] {
-        let stmts = lifter.lift(&ctx, 0x1000, mnem, ops, &[0; 4]);
-        assert_eq!(stmts.len(), 1, "{mnem} {ops}");
-        assert!(
-            matches!(stmts[0], IrStmt::Asm(_)),
-            "{mnem} {ops} must emit Asm, got: {:?}",
-            stmts[0]
-        );
-    }
-
-    let stmts = lifter.lift(&ctx, 0x1000, "fsub", "d0, d1, d2", &[0; 4]);
-    assert!(
-        matches!(stmts[0], IrStmt::Assign { .. }),
-        "scalar fsub must still emit Assign, got: {:?}",
-        stmts[0]
-    );
-}

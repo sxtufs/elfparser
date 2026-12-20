@@ -25,16 +25,6 @@ pub struct Entry {
     pub kind: &'static str,
     #[serde(skip)]
     local_offset: usize,
-    crc: u32,
-}
-
-/// One archive member as shown in the APK file explorer.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct ListEntry {
-    pub path: String,
-    pub uncompressed_size: u64,
-    pub compressed_size: u64,
-    pub crc: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -110,9 +100,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
             break;
         }
         let (
-            Some(flags),
             Some(method),
-            Some(crc),
             Some(compressed),
             Some(size),
             Some(name_len),
@@ -120,9 +108,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
             Some(comment_len),
             Some(local),
         ) = (
-            read_u16(bytes, cursor + 8),
             read_u16(bytes, cursor + 10),
-            read_u32(bytes, cursor + 16),
             read_u32(bytes, cursor + 20),
             read_u32(bytes, cursor + 24),
             read_u16(bytes, cursor + 28),
@@ -133,39 +119,22 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
         else {
             break;
         };
-        // Bit 0 marks an encrypted member: keep walking the directory, but
-        // leave the member out because this reader cannot extract it.
-        let encrypted = flags & 1 != 0;
-        let Some(name_at) = cursor.checked_add(46) else {
-            break;
-        };
-        let Some(name_end) = name_at.checked_add(name_len as usize) else {
-            break;
-        };
-        let Some(name_bytes) = bytes.get(name_at..name_end) else {
+        let name_at = cursor + 46;
+        let Some(name_bytes) = bytes.get(name_at..name_at + name_len as usize) else {
             break;
         };
         let name = String::from_utf8_lossy(name_bytes).into_owned();
-        if !name.ends_with('/') && !encrypted {
-            if let Ok(local_offset) = usize::try_from(local) {
-                entries.push(Entry {
-                    kind: kind_of(&name),
-                    name,
-                    size: size as u64,
-                    compressed_size: compressed as u64,
-                    method: if method == 0 { "stored" } else { "deflate" },
-                    local_offset,
-                    crc,
-                });
-            }
+        if !name.ends_with('/') {
+            entries.push(Entry {
+                kind: kind_of(&name),
+                name,
+                size: size as u64,
+                compressed_size: compressed as u64,
+                method: if method == 0 { "stored" } else { "deflate" },
+                local_offset: local as usize,
+            });
         }
-        let Some(next) = name_end
-            .checked_add(extra_len as usize)
-            .and_then(|at| at.checked_add(comment_len as usize))
-        else {
-            break;
-        };
-        cursor = next;
+        cursor = name_at + name_len as usize + extra_len as usize + comment_len as usize;
         if cursor > bytes.len() {
             break;
         }
@@ -204,11 +173,7 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     let Some(extra_len) = read_u16(bytes, header + 28) else {
         return Err(format!("'{}' has a truncated local header", entry.name));
     };
-    let data_at = header
-        .checked_add(30)
-        .and_then(|at| at.checked_add(name_len as usize))
-        .and_then(|at| at.checked_add(extra_len as usize))
-        .ok_or("entry offset overflow")?;
+    let data_at = header + 30 + name_len as usize + extra_len as usize;
     if entry.size > MAX_ENTRY {
         return Err(format!(
             "'{}' claims {} bytes; over the {} byte limit",
@@ -311,43 +276,6 @@ pub fn dex_header(bytes: &[u8]) -> Option<DexInfo> {
 /// An entry by exact member name.
 pub fn find<'a>(package: &'a Package, name: &str) -> Option<&'a Entry> {
     package.entries.iter().find(|e| e.name == name)
-}
-
-/// List every file member in the archive's central directory.
-pub fn list_entries(bytes: &[u8]) -> Result<Vec<ListEntry>, String> {
-    let package = open("", bytes)?;
-    Ok(package
-        .entries
-        .into_iter()
-        .map(|entry| ListEntry {
-            path: entry.name,
-            uncompressed_size: entry.size,
-            compressed_size: entry.compressed_size,
-            crc: entry.crc,
-        })
-        .collect())
-}
-
-/// Extract one member by its exact path.
-pub fn extract_entry(bytes: &[u8], path: &str) -> Result<Vec<u8>, String> {
-    let package = open("", bytes)?;
-    let entry = find(&package, path).ok_or_else(|| format!("'{path}' is not in the archive"))?;
-    extract(bytes, entry)
-}
-
-/// Decode an archive member as readable XML: binary AXML is rendered with
-/// `resources.arsc` values resolved, and plain-text XML is returned as is.
-pub fn decode_xml(bytes: &[u8], path: &str) -> Result<String, String> {
-    let package = open("", bytes)?;
-    let entry = find(&package, path).ok_or_else(|| format!("'{path}' is not in the archive"))?;
-    let data = extract(bytes, entry)?;
-    if !crate::axml::looks_binary(&data) {
-        return Ok(String::from_utf8_lossy(&data).into_owned());
-    }
-    let table = find(&package, "resources.arsc")
-        .and_then(|entry| extract(bytes, entry).ok())
-        .and_then(|raw| crate::resources::parse(&raw).ok());
-    crate::axml::to_xml_with_resources(&data, table.as_ref())
 }
 
 /// The APK signing schemes present and the SHA-256 of the signer certificate.
