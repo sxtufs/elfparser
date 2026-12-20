@@ -2305,6 +2305,15 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
                 "refused": jni.refused,
             })
         }),
+        "registered_natives": run
+            .registered_natives
+            .iter()
+            .map(|native| json!({
+                "name": native.name,
+                "signature": native.signature,
+                "address": hex(native.address),
+            }))
+            .collect::<Vec<_>>(),
         "warnings": warnings,
         "summary": run.summary(),
     });

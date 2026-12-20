@@ -118,5 +118,55 @@ private val SENTENCE_STARTERS = setOf(
     "stopped", "returned", "guest", "process", "running"
 )
 
+/**
+ * Collapses repeated "no assumed value" field lookups into one line naming the
+ * fields, so a run that probes eight static fields does not spend eight rows
+ * saying the same thing. Other notes keep their order around the group.
+ */
+internal fun condenseNotes(notes: List<String>): List<String> {
+    val out = mutableListOf<String>()
+    val unassumed = mutableListOf<String>()
+    fun flush() {
+        if (unassumed.isEmpty()) return
+        val shown = unassumed.take(4).joinToString(", ")
+        val extra = if (unassumed.size > 4) " +${unassumed.size - 4} more" else ""
+        val lead = if (unassumed.size == 1) "1 static field has" else "${unassumed.size} static fields have"
+        out += "$lead no assumed value: $shown$extra."
+        unassumed.clear()
+    }
+    for (note in notes) {
+        val match = UNASSUMED_FIELD.matchEntire(flatText(note))
+        if (match != null) {
+            unassumed += shortFieldName(match.groupValues[1])
+        } else {
+            flush()
+            out += note
+        }
+    }
+    flush()
+    return out
+}
+
+/** True for the engine note that says the run had no arguments to pass. */
+internal fun isMissingArgumentNote(note: String): Boolean =
+    note.contains("no arguments were passed", ignoreCase = true)
+
+private val UNASSUMED_FIELD =
+    Regex("^GetStaticObjectField (\\S+) -> null \\(no assumed value for this field\\)$")
+
+private fun shortFieldName(member: String): String {
+    val stripped = when {
+        member.endsWith(";") -> {
+            val at = member.lastIndexOf('L')
+            if (at > 0) member.substring(0, at) else member.dropLast(1)
+        }
+        member.contains('[') -> member.substring(0, member.lastIndexOf('['))
+        member.isNotEmpty() -> member.dropLast(1)
+        else -> member
+    }
+    val cut = stripped.lastIndexOf('/')
+    return if (cut >= 0) stripped.substring(cut + 1) else stripped
+}
+
 private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
 

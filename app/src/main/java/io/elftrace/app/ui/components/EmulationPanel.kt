@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.EmuArch
+import io.elftrace.app.core.models.EmuRegisteredNative
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.PathDecisionPoint
 import io.elftrace.app.core.models.PathToOffsetReport
@@ -38,6 +40,9 @@ private const val TRACE_PREVIEW_ROWS = 8
 
 /** Notes shown before `Show all`; past four the list reads as a wall of grey. */
 private const val NOTES_PREVIEW_ROWS = 4
+
+/** Registered natives shown before `Show all`. */
+private const val NATIVE_PREVIEW_ROWS = 5
 
 /**
  * Emulation form plus result card, shared by the disassembly sheet's
@@ -343,7 +348,7 @@ fun EmulationPanel(
                 )
             }
         } else {
-            EmuResultHeader(current, name, showContext, colors)
+            EmuResultHeader(current, name, showContext, pinnedChrome, colors)
             val body: @Composable ColumnScope.() -> Unit = {
                 EmuResultBody(
                     current = current,
@@ -351,7 +356,8 @@ fun EmulationPanel(
                     colors = colors,
                     traceExpanded = traceExpanded,
                     onToggleTrace = { traceExpanded = !traceExpanded },
-                    onOpenTrace = onOpenTrace
+                    onOpenTrace = onOpenTrace,
+                    onPassArguments = { report = null }
                 )
             }
             if (pinnedChrome) {
@@ -381,17 +387,29 @@ private fun EmuResultHeader(
     current: EmulationReport,
     name: String?,
     showContext: Boolean,
+    pinnedChrome: Boolean,
     colors: ELFTraceColors
 ) {
     Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    if (showContext) {
+    if (showContext && name != null) {
         Spacer(Modifier.height(2.dp))
         Text(
-            text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
+            text = name + "  ·  0x" + "%08X".format(current.function),
             color = colors.textSecondary,
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,
             maxLines = 1
+        )
+    }
+    if (pinnedChrome && current.error == null) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = stopLine(current.stop_reason, current.fault?.address) +
+                "  ·  0x" + "%08X".format(current.return_value),
+            color = if (isFaultStop(current.stop_reason)) colors.fault else colors.textSecondary,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
     Spacer(Modifier.height(10.dp))
@@ -405,7 +423,8 @@ private fun EmuResultBody(
     colors: ELFTraceColors,
     traceExpanded: Boolean,
     onToggleTrace: () -> Unit,
-    onOpenTrace: ((Long, String?) -> Unit)?
+    onOpenTrace: ((Long, String?) -> Unit)?,
+    onPassArguments: () -> Unit
 ) {
     if (current.error != null) {
         Text(
@@ -497,13 +516,10 @@ private fun EmuResultBody(
                 EmuTraceRow(step, colors, onOpen = onOpenTrace)
             }
             if (current.trace.size > TRACE_PREVIEW_ROWS) {
-                Text(
+                EmuShowToggle(
                     text = if (traceExpanded) "Show Less" else "Show All ${current.trace.size}",
-                    color = colors.primary,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .clickable { onToggleTrace() }
+                    colors = colors,
+                    onClick = onToggleTrace
                 )
             }
             if (current.trace_dropped > 0) {
@@ -515,11 +531,31 @@ private fun EmuResultBody(
                 )
             }
         }
+        val registered = current.registered_natives
+        if (registered.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = colors.border)
+            Spacer(Modifier.height(8.dp))
+            PanelLabel("REGISTERED NATIVES · ${registered.size}", colors)
+            var nativesExpanded by remember(current.function) { mutableStateOf(false) }
+            val shownNatives = if (nativesExpanded) registered else registered.take(NATIVE_PREVIEW_ROWS)
+            shownNatives.forEach { native -> EmuNativeRow(native, colors, onOpenTrace) }
+            if (registered.size > NATIVE_PREVIEW_ROWS) {
+                EmuShowToggle(
+                    text = if (nativesExpanded) "Show Less" else "Show All ${registered.size}",
+                    colors = colors,
+                    onClick = { nativesExpanded = !nativesExpanded }
+                )
+            }
+        }
         val called = current.trace
             .filter { it.kind == "call" }
             .mapNotNull { it.symbol }
             .toSet()
-        val notes = novelNotes(current.warnings, listOfNotNull(current.jni?.refused), called)
+        val warnings = current.warnings.filterNot {
+            it.startsWith("RegisterNatives: ") && it.contains(" at 0x")
+        }
+        val notes = condenseNotes(novelNotes(warnings, listOfNotNull(current.jni?.refused), called))
         if (notes.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = colors.border)
@@ -527,15 +563,12 @@ private fun EmuResultBody(
             PanelLabel("NOTES", colors)
             var notesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNotes = if (notesExpanded) notes else notes.take(NOTES_PREVIEW_ROWS)
-            shownNotes.forEach { note -> EmuNoteRow(note, colors) }
+            shownNotes.forEach { note -> EmuNoteRow(note, colors, onPassArguments) }
             if (notes.size > NOTES_PREVIEW_ROWS) {
-                Text(
+                EmuShowToggle(
                     text = if (notesExpanded) "Show Less" else "Show All ${notes.size}",
-                    color = colors.primary,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .clickable { notesExpanded = !notesExpanded }
+                    colors = colors,
+                    onClick = { notesExpanded = !notesExpanded }
                 )
             }
         }
@@ -544,10 +577,15 @@ private fun EmuResultBody(
 
 /** One engine note: its leading symbol in the text colour, the rest muted. */
 @Composable
-private fun EmuNoteRow(note: String, colors: ELFTraceColors) {
+private fun EmuNoteRow(
+    note: String,
+    colors: ELFTraceColors,
+    onPassArguments: (() -> Unit)? = null
+) {
     // The notes are list items, not sentences: a full stop at the end of each
     // one reads as punctuation noise down the column.
     val trimmed = note.trim().removeSuffix(".")
+    val actionable = isMissingArgumentNote(trimmed)
     val (subject, rest) = noteSubject(trimmed)
     val body = if (subject.isEmpty()) {
         AnnotatedString(trimmed)
@@ -562,13 +600,113 @@ private fun EmuNoteRow(note: String, colors: ELFTraceColors) {
             }
         }
     }
-    Text(
-        text = body,
-        color = colors.textSecondary,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        modifier = Modifier.padding(top = 5.dp)
-    )
+    Column(modifier = Modifier.padding(top = 5.dp)) {
+        Text(
+            text = body,
+            color = if (actionable) colors.annotation else colors.textSecondary,
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+        if (actionable && onPassArguments != null) {
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.annotationBg)
+                    .clickable { onPassArguments() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Pass arguments",
+                    color = colors.annotation,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/** One registered native: name, signature, bound address; tappable to jump there. */
+@Composable
+private fun EmuNativeRow(
+    native: EmuRegisteredNative,
+    colors: ELFTraceColors,
+    onOpen: ((Long, String?) -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onOpen != null) {
+                    Modifier.clickable { onOpen(native.address, native.name) }
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = native.name,
+            color = colors.textPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (native.signature.isNotEmpty()) {
+            Text(
+                text = native.signature,
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp)
+            )
+        }
+        Text(
+            text = "0x" + "%08X".format(native.address),
+            color = colors.address,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 8.dp)
+        )
+        if (onOpen != null) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(11.dp)
+            )
+        }
+    }
+}
+
+/** A `Show All` / `Show Less` row with a full-width 44 dp touch target. */
+@Composable
+private fun EmuShowToggle(text: String, colors: ELFTraceColors, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable { onClick() },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = text,
+            color = colors.primary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
 }
 
 /** `Close | Run again`: pinned to the dialog's bottom edge, outside the scroll. */
@@ -656,7 +794,7 @@ private fun EmuActionButton(
 private fun EmuStopLine(reason: String, faultAddress: Long?, colors: ELFTraceColors) {
     Text(
         text = stopLine(reason, faultAddress),
-        color = colors.textPrimary,
+        color = if (isFaultStop(reason)) colors.fault else colors.textPrimary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium
     )
@@ -699,8 +837,8 @@ private fun EmuTraceRow(
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = step.symbol ?: (if (step.kind == "call") "call" else ""),
-            color = if (step.kind == "call") colors.primary else colors.textPrimary,
+            text = step.symbol ?: step.kind,
+            color = if (step.kind == "call") colors.primary else if (step.symbol == null) colors.textSecondary else colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             maxLines = 1,
@@ -722,6 +860,16 @@ private fun EmuTraceRow(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.5.sp,
                 modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+        if (onOpen != null) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(11.dp)
             )
         }
     }
