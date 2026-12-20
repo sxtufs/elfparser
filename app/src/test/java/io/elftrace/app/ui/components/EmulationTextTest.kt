@@ -236,4 +236,41 @@ class EmulationTextTest {
             Locale.setDefault(previous)
         }
     }
+
+    @Test
+    fun repeatedUnassumedStaticFieldsCollapseIntoOneNote() {
+        val notes = listOf(
+            "GetStaticObjectField java/lang/Double.TYPELjava/lang/Class; -> null (no assumed value for this field).",
+            "GetStaticObjectField java/lang/Long.TYPELjava/lang/Class; -> null (no assumed value for this field).",
+            "GetStaticObjectField java/lang/Integer.TYPELjava/lang/Class; -> null (no assumed value for this field).",
+            "GetStaticObjectField java/lang/Boolean.TYPELjava/lang/Class; -> null (no assumed value for this field).",
+            "GetStaticObjectField java/lang/Short.TYPELjava/lang/Class; -> null (no assumed value for this field)."
+        )
+        val condensed = condenseNotes(notes)
+        assertEquals(1, condensed.size)
+        assertEquals(
+            "5 static fields have no assumed value: Double.TYPE, Long.TYPE, Integer.TYPE, Boolean.TYPE +1 more.",
+            condensed[0]
+        )
+    }
+
+    @Test
+    fun unrelatedNotesKeepTheirOrderAroundAGroup() {
+        val notes = listOf(
+            "RegisterNatives: probe ()V at 0x1000",
+            "GetStaticObjectField java/lang/Double.TYPELjava/lang/Class; -> null (no assumed value for this field).",
+            "GetStaticIntField java/lang/Integer.MAX_VALUEI -> 1 (assumed value)."
+        )
+        val condensed = condenseNotes(notes)
+        assertEquals(3, condensed.size)
+        assertEquals("RegisterNatives: probe ()V at 0x1000", condensed[0])
+        assertEquals("1 static field has no assumed value: Double.TYPE.", condensed[1])
+        assertEquals(notes[2], condensed[2])
+    }
+
+    @Test
+    fun theMissingArgumentNoteIsRecognisedAsActionable() {
+        assertTrue(isMissingArgumentNote("this/self (x0) is null; no arguments were passed."))
+        assertFalse(isMissingArgumentNote("GetStaticObjectField foo.BAR -> null (no assumed value for this field)."))
+    }
 }

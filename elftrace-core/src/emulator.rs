@@ -396,6 +396,16 @@ pub struct Emulation {
     /// The JNI dispatch table handed to a JNI entry point, when the function
     /// under test is `JNI_OnLoad`/`JNI_OnUnload` or a `Java_*` native.
     pub jni: Option<JniDispatch>,
+    /// Methods the run registered through `RegisterNatives`, in call order.
+    pub registered_natives: Vec<RegisteredNative>,
+}
+
+/// One method a `RegisterNatives` call bound to a guest address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredNative {
+    pub name: String,
+    pub signature: String,
+    pub address: u64,
 }
 
 /// What a JNI entry point received and what its calls did: the interface table
@@ -2671,6 +2681,8 @@ struct JniCalls {
     pending_exception: Option<u64>,
     /// Things worth reporting that are not a call count.
     notes: Vec<String>,
+    /// Methods bound by `RegisterNatives`, kept structured for the result UI.
+    registered: Vec<RegisteredNative>,
 }
 
 /// One array: its length, element width, and the guest memory holding the
@@ -3525,6 +3537,11 @@ fn service_jni(
                     calls
                         .notes
                         .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, at));
+                    calls.registered.push(RegisteredNative {
+                        name,
+                        signature: sig,
+                        address: at,
+                    });
                 }
                 if count > limit {
                     calls.notes.push(format!(
@@ -5878,6 +5895,7 @@ pub fn emulate_function(
         jni_notes = calls.notes.clone();
         dispatch
     });
+    let registered_natives = jni_calls.borrow().registered.clone();
     let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
 
     let (stop_reason, returned, stop_note) = match result {
@@ -5986,6 +6004,7 @@ pub fn emulate_function(
         lock_note: waited_for_lock
             .then(|| "waited for the emulation lock; wait time excluded".to_string()),
         jni,
+        registered_natives,
     })
 }
 

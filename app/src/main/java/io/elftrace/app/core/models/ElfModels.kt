@@ -359,6 +359,13 @@ data class EmuJniCall(
     val calls: Long = 0
 )
 
+/** One method a `RegisterNatives` call bound to an address in the image. */
+data class EmuRegisteredNative(
+    val name: String = "",
+    val signature: String = "",
+    val address: Long = 0
+)
+
 /** The JNI table handed to a JNI_OnLoad/Java_* native, and what it answered. */
 data class EmuJniDispatch(
     /** `vm` for JNI_OnLoad/JNI_OnUnload, `env` for a Java_* native. */
@@ -408,6 +415,7 @@ data class EmulationReport(
     val constructed: Long? = null,
     /** The JNI table handed to a JNI entry point, absent when the function got none. */
     val jni: EmuJniDispatch? = null,
+    val registered_natives: List<EmuRegisteredNative> = emptyList(),
     val warnings: List<String> = emptyList(),
     val summary: String = "",
     val error: String? = null
