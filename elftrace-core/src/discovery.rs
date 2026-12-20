@@ -826,7 +826,7 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
         for sec in obj_file.sections() {
             if sec.name().unwrap_or("") == ".rela.dyn" {
                 if let Ok(data) = sec.data() {
-                    for chunk in data.as_chunks::<24>().0 {
+                    for chunk in data.chunks_exact(24) {
                         let r_off = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
                         let r_info = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
                         let r_add = i64::from_le_bytes(chunk[16..24].try_into().unwrap());

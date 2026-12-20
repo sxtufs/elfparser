@@ -69,15 +69,6 @@ class MainActivity : ComponentActivity() {
                 val canGoBack by viewModel.canGoBack.collectAsState()
                 val hermes by viewModel.hermesSummary.collectAsState()
                 val hermesActive = hermes != null
-                val apkOpen by viewModel.apkOpen.collectAsState()
-                val apkPath by viewModel.apkPath.collectAsState()
-                val apkExplorerVisible by viewModel.apkExplorerVisible.collectAsState()
-                LaunchedEffect(apkOpen, apkPath, apkExplorerVisible) {
-                    if (apkOpen && apkExplorerVisible &&
-                        viewModel.currentScreen.value != Screen.Files) {
-                        viewModel.navigateTo(Screen.Files)
-                    }
-                }
                 // A bundle has no plugin surface, so the Plugins tab is not
                 // offered while one is open; landing on it would show an empty
                 // ELF-only screen, so a bundle switches the user back to Files.
@@ -99,8 +90,7 @@ class MainActivity : ComponentActivity() {
                             currentScreen = currentScreen,
                             onNavigate = viewModel::navigateTo,
                             colors = colors,
-                            hidePlugins = hermesActive,
-                            hideCode = false
+                            hidePlugins = hermesActive
                         )
                     }
                 ) { innerPadding ->
@@ -262,12 +252,12 @@ internal fun BottomNavBar(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
     colors: ELFTraceColors,
-    hidePlugins: Boolean = false,
-    hideCode: Boolean = false
+    hidePlugins: Boolean = false
 ) {
-    val destinations = navDestinations.filter {
-        !(hidePlugins && it.screen == Screen.Plugins) &&
-            !(hideCode && it.screen == Screen.Code)
+    val destinations = if (hidePlugins) {
+        navDestinations.filter { it.screen != Screen.Plugins }
+    } else {
+        navDestinations
     }
     // With the keyboard up the navigation-bar inset sits under the IME, so
     // honouring it would leave a dead band between the bar and the keyboard.

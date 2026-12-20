@@ -262,36 +262,38 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
                     }
                 }
             }
-            "string" | "str" if !rule.pattern.is_empty() => {
-                if cached_strings.is_none() {
-                    cached_strings = ctx.extract_strings().ok().map(|s| s.data);
-                }
-                if let Some(ref strings) = cached_strings {
-                    let mut count = 0;
-                    for item in strings {
-                        if count >= MAX_MATCHES_PER_RULE {
-                            truncated_flag.store(true, Ordering::Relaxed);
-                            break;
-                        }
-                        let hit = rule_matches(
-                            &item.string,
-                            &rule.pattern,
-                            rule.case_sensitive,
-                            &rule.match_mode,
-                        );
-                        if hit {
-                            findings.push(PluginFinding {
-                                rule_name: rule.name.clone(),
-                                rule_type: rule.rule_type.clone(),
-                                address: item.vaddr,
-                                offset: item.paddr,
-                                matched_value: item.string.clone(),
-                                severity: rule.severity.clone(),
-                                description: rule.description.clone(),
-                                symbol_name: None,
-                                patch: rule.patch.clone(),
-                            });
-                            count += 1;
+            "string" | "str" => {
+                if !rule.pattern.is_empty() {
+                    if cached_strings.is_none() {
+                        cached_strings = ctx.extract_strings().ok().map(|s| s.data);
+                    }
+                    if let Some(ref strings) = cached_strings {
+                        let mut count = 0;
+                        for item in strings {
+                            if count >= MAX_MATCHES_PER_RULE {
+                                truncated_flag.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                            let hit = rule_matches(
+                                &item.string,
+                                &rule.pattern,
+                                rule.case_sensitive,
+                                &rule.match_mode,
+                            );
+                            if hit {
+                                findings.push(PluginFinding {
+                                    rule_name: rule.name.clone(),
+                                    rule_type: rule.rule_type.clone(),
+                                    address: item.vaddr,
+                                    offset: item.paddr,
+                                    matched_value: item.string.clone(),
+                                    severity: rule.severity.clone(),
+                                    description: rule.description.clone(),
+                                    symbol_name: None,
+                                    patch: rule.patch.clone(),
+                                });
+                                count += 1;
+                            }
                         }
                     }
                 }

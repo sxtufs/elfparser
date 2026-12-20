@@ -1,13 +1,8 @@
 package io.elftrace.app.ui.screens
 
-import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.widget.Toast
 import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,9 +38,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -58,12 +50,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.core.BrowseFileKind
-import io.elftrace.app.core.FsEntry
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.McpServer
-import io.elftrace.app.core.classifyBrowseFile
-import io.elftrace.app.core.hasAllFilesAccess
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.core.models.addressHex
@@ -102,22 +90,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val hermesSummary by viewModel.hermesSummary.collectAsState()
     val hermesError by viewModel.hermesError.collectAsState()
     val apkSource by viewModel.apkSource.collectAsState()
-    val apkOpen by viewModel.apkOpen.collectAsState()
-    val apkExplorerVisible by viewModel.apkExplorerVisible.collectAsState()
-    val apkEntries by viewModel.apkEntries.collectAsState()
-    val apkPath by viewModel.apkPath.collectAsState()
-    val apkError by viewModel.apkError.collectAsState()
     val nativeLinks by viewModel.nativeLinks.collectAsState()
     val nativeLinksLoading by viewModel.nativeLinksLoading.collectAsState()
     val nativeLinksError by viewModel.nativeLinksError.collectAsState()
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
-
-    LaunchedEffect(apkError) {
-        apkError?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
-        }
-    }
 
     LaunchedEffect(openError) {
         openError?.let {
@@ -185,67 +162,136 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess(context)) }
-    val storagePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { allFilesAccess = hasAllFilesAccess(context) }
-    val allFilesSettingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { allFilesAccess = hasAllFilesAccess(context) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) allFilesAccess = hasAllFilesAccess(context)
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    fun requestAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                allFilesSettingsLauncher.launch(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                )
-            } catch (_: ActivityNotFoundException) {
-                allFilesSettingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else {
-            storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
+    // Streams ZIP headers instead of the archive, so 1 GB+ APKs stay cheap.
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            coroutineScope.launch(Dispatchers.IO) {
+                withContext(Dispatchers.Main) { isScanningApk = true }
 
-    val browserState by viewModel.browserState.collectAsState()
-    LaunchedEffect(allFilesAccess) {
-        if (allFilesAccess && browserState.path.isBlank()) viewModel.browseDefault()
-    }
+                val fileName = queryFileName(context, selectedUri)
 
-    fun openBrowserEntry(entry: FsEntry) {
-        if (entry.isDirectory) {
-            viewModel.browseTo(entry.path)
-            return
-        }
-        when (classifyBrowseFile(entry.name)) {
-            BrowseFileKind.Archive -> viewModel.openApk(entry.path)
-            BrowseFileKind.Elf -> {
-                viewModel.hideApkExplorer()
-                viewModel.setApkSource(null)
-                viewModel.loadElf(entry.path, entry.name)
-                viewModel.navigateTo(Screen.Code)
+                // Probe the first 4 magic bytes.
+                val header = ByteArray(4)
+                var bytesRead = 0
+                try {
+                    context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                        bytesRead = readUpTo(input, header)
+                    }
+                } catch (_: Exception) {}
+
+                val isElf = bytesRead == 4 && header[0] == 0x7F.toByte() && header[1] == 'E'.code.toByte() && header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte()
+                val isZip = bytesRead == 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+                // Hermes has no signature at offset 0 (the magic is part of the
+                // header), so the extension and the React Native bundle name are
+                // what route a picked file to the bytecode reader.
+                val isHermesName = fileName.endsWith(".hbc", ignoreCase = true) ||
+                    fileName.endsWith(".bundle", ignoreCase = true) ||
+                    fileName.equals("index.android.bundle", ignoreCase = true)
+
+                if (isHermesName) {
+                    // .hbc / index.android.bundle: copy into the cache and open.
+                    try {
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            viewModel.setApkSource(null)
+                            viewModel.loadHermes(tempFile.absolutePath, fileName)
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            Toast.makeText(context, "Failed to load bundle: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else if (isElf) {
+                    // .so: copy into the cache.
+                    try {
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            // A standalone library is no longer the APK's code.
+                            viewModel.setApkSource(null)
+                            viewModel.loadElf(tempFile.absolutePath, fileName)
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            Toast.makeText(context, "Failed to load ELF: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else if (isZip) {
+                    // APK / XAPK / ZIP: stream-scan the .so entries.
+                    val soList = mutableListOf<ApkSoEntry>()
+                    try {
+                        context.contentResolver.openInputStream(selectedUri)?.use { stream ->
+                            val zip = ZipInputStream(stream)
+                            var entry = zip.nextEntry
+                            while (entry != null) {
+                                if (!entry.isDirectory) {
+                                    val name = entry.name
+                                    if (name.endsWith(".so", ignoreCase = true) ||
+                                        name.endsWith(".hbc", ignoreCase = true) ||
+                                        name.endsWith(".bundle", ignoreCase = true)
+                                    ) {
+                                        soList.add(ApkSoEntry(name, entry.size.coerceAtLeast(0)))
+                                    } else if (name.endsWith(".apk", ignoreCase = true)) {
+                                        // Split APK nested inside an .xapk bundle.
+                                        try {
+                                            val nestedZip = ZipInputStream(zip)
+                                            var nestedEntry = nestedZip.nextEntry
+                                            while (nestedEntry != null) {
+                                                if (!nestedEntry.isDirectory &&
+                                                    (nestedEntry.name.endsWith(".so", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".bundle", ignoreCase = true))
+                                                ) {
+                                                    val compositeName = "$name!/${nestedEntry.name}"
+                                                    soList.add(ApkSoEntry(compositeName, nestedEntry.size.coerceAtLeast(0)))
+                                                }
+                                                nestedEntry = nestedZip.nextEntry
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                                entry = zip.nextEntry
+                            }
+                        }
+                    } catch (_: Exception) {}
+
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        // Keep the package for Native Links even when it ships
+                        // no libraries: the DEX side is still worth reading.
+                        viewModel.setApkSource(ApkSource(label = fileName, uri = selectedUri.toString()))
+                        if (soList.isNotEmpty()) {
+                            apkSoList = soList.sortedByDescending { it.size }
+                            selectedApkUri = selectedUri
+                            showApkPicker = true
+                        } else {
+                            Toast.makeText(context, "No native libraries or Hermes bundles found in this package", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    // Anything else: load it directly.
+                    try {
+                        val tempFile = openRequiredStream(context, selectedUri)
+                            .use { input -> InputCache.store(context, input, fileName) }
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            viewModel.loadElf(tempFile.absolutePath, fileName)
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
-            BrowseFileKind.Hermes -> {
-                viewModel.hideApkExplorer()
-                viewModel.setApkSource(null)
-                viewModel.loadHermes(entry.path, entry.name)
-                viewModel.navigateTo(Screen.Code)
-            }
-            BrowseFileKind.Unsupported -> Toast.makeText(
-                context,
-                "Choose a .so, .apk, .zip, or .bundle file",
-                Toast.LENGTH_SHORT
-            ).show()
         }
     }
 
@@ -348,10 +394,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                         Spacer(Modifier.width(6.dp))
                         Button(
-                            onClick = {
-                                viewModel.hideApkExplorer()
-                                if (allFilesAccess) viewModel.browseDefault() else requestAllFilesAccess()
-                            },
+                            onClick = { filePicker.launch(arrayOf("*/*")) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primary,
                                 contentColor = Color.White
@@ -842,79 +885,18 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     // One column, at a readable measure. When the window is short — a rotated
     // phone — the column scrolls and the symbol list is capped, so the file
     // card can never be clipped by the bottom bar again.
-    val apkArchiveName = apkPath?.substringAfterLast('/') ?: "Archive"
-    val browserHeight = when {
-        windowLayout.isShort -> 190.dp
-        elfInfo != null || hermesSummary != null -> 205.dp
-        else -> 360.dp
-    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .then(
-                if (windowLayout.isShort && !(apkOpen && apkExplorerVisible)) {
-                    Modifier.verticalScroll(rememberScrollState())
-                } else {
-                    Modifier
-                }
+                if (windowLayout.isShort) Modifier.verticalScroll(rememberScrollState())
+                else Modifier
             )
     ) {
-        if (apkOpen && apkExplorerVisible) {
-            ApkSessionBanner(
-                archiveName = apkArchiveName,
-                entryCount = apkEntries.size,
-                viewingTree = true,
-                onToggleTree = { viewModel.hideApkExplorer() },
-                onChangeApk = {
-                    viewModel.hideApkExplorer()
-                    if (allFilesAccess) viewModel.refreshBrowser() else requestAllFilesAccess()
-                },
-                onClose = { viewModel.closeApk() }
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                ApkExplorer(
-                    viewModel = viewModel,
-                    entries = apkEntries
-                )
-            }
-        } else {
-            headerCard()
-            if (apkOpen) {
-                Spacer(Modifier.height(6.dp))
-                ApkSessionBanner(
-                    archiveName = apkArchiveName,
-                    entryCount = apkEntries.size,
-                    viewingTree = false,
-                    onToggleTree = { viewModel.showApkExplorer() },
-                    onChangeApk = {
-                        viewModel.hideApkExplorer()
-                        if (allFilesAccess) viewModel.refreshBrowser() else requestAllFilesAccess()
-                    },
-                    onClose = { viewModel.closeApk() }
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            NativeFileBrowser(
-                state = browserState,
-                hasAccess = allFilesAccess,
-                onRequestAccess = { requestAllFilesAccess() },
-                onUp = { viewModel.browseUp() },
-                onRefresh = { viewModel.refreshBrowser() },
-                onOpenDefault = {
-                    if (allFilesAccess) viewModel.browseDefault() else requestAllFilesAccess()
-                },
-                onPick = { openBrowserEntry(it) },
-                listHeight = browserHeight
-            )
-            filePane()
-            symbolsPane()
-        }
+        headerCard()
+        filePane()
+        symbolsPane()
     }
 
     // Shown while an APK is scanned or a .so extracted.
