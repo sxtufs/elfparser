@@ -236,6 +236,7 @@ jobs:
         with:
           name: ELFTrace-Release
           path: app/build/outputs/apk/release/*.apk
+          retention-days: 7
 
       - name: Create GitHub Release (On Tag)
         uses: softprops/action-gh-release@v2
