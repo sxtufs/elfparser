@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.elftrace.app.core.ApkArchive
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
@@ -468,6 +469,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _bridge.value = null
         val hermes = hermesBridge
         hermesBridge = null
+        val apk = apkArchive
+        apkArchive = null
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -476,6 +479,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Throwable) {
             }
             try { hermes?.close() } catch (_: Throwable) {}
+            try { apk?.close() } catch (_: Throwable) {}
             try { store.close() } catch (_: Throwable) {}
         }
     }
@@ -605,6 +609,81 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _nativeLinks.value = null
         _nativeLinksError.value = null
         _nativeLinksLoading.value = false
+    }
+
+    @Volatile
+    private var apkArchive: ApkArchive? = null
+
+    private val _apkEntries = MutableStateFlow<List<ApkEntry>>(emptyList())
+    val apkEntries: StateFlow<List<ApkEntry>> = _apkEntries.asStateFlow()
+
+    private val _apkOpen = MutableStateFlow(false)
+    val apkOpen: StateFlow<Boolean> = _apkOpen.asStateFlow()
+
+    private val _apkPath = MutableStateFlow<String?>(null)
+    val apkPath: StateFlow<String?> = _apkPath.asStateFlow()
+
+    private val _apkError = MutableStateFlow<String?>(null)
+    val apkError: StateFlow<String?> = _apkError.asStateFlow()
+
+    fun openApk(path: String) {
+        _apkError.value = null
+        viewModelScope.launch(nativeDispatcher) {
+            val old = apkArchive
+            apkArchive = null
+            try { old?.close() } catch (_: Throwable) {}
+            val opened = ApkArchive.open(path)
+            opened.onFailure { failure ->
+                _apkEntries.value = emptyList()
+                _apkOpen.value = false
+                _apkPath.value = null
+                _apkError.value = failure.message ?: "Cannot open APK"
+                return@launch
+            }
+            val archive = opened.getOrThrow()
+            val entries = archive.listEntries()
+            apkArchive = archive
+            _apkPath.value = path
+            _apkEntries.value = entries
+            _apkOpen.value = true
+        }
+    }
+
+    fun closeApk() {
+        _apkOpen.value = false
+        _apkEntries.value = emptyList()
+        _apkPath.value = null
+        viewModelScope.launch(nativeDispatcher) {
+            val archive = apkArchive
+            apkArchive = null
+            try { archive?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    fun decodeAxml(entryPath: String): String {
+        val archive = apkArchive ?: return "Error: no APK is open"
+        return archive.decodeAxml(entryPath)
+    }
+
+    fun extractApkEntry(entryPath: String, onResult: (File?, String?) -> Unit) {
+        viewModelScope.launch {
+            val outcome = withContext(nativeDispatcher) {
+                val archive = apkArchive ?: return@withContext (null to "No APK is open")
+                val safeName = entryPath.substringAfterLast('/')
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .ifBlank { "entry" }
+                val hash = entryPath.hashCode().toUInt().toString(16)
+                val dir = File(appContext.cacheDir, "apk_entries").apply { mkdirs() }
+                val out = File(dir, "${hash}_$safeName")
+                if (archive.extract(entryPath, out)) {
+                    out to null
+                } else {
+                    out.delete()
+                    null to "Failed to extract $entryPath"
+                }
+            }
+            onResult(outcome.first, outcome.second)
+        }
     }
 
     /** Links the package's DEX `native` declarations to its `.so` code. */

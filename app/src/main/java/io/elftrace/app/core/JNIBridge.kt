@@ -192,6 +192,22 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         internal fun hbcHex(handle: Long, offset: Long, length: Long): String = hbcHex0(handle, offset, length)
         internal fun hbcBytes(handle: Long): ByteArray = hbcBytes0(handle)
         internal fun hbcClose(handle: Long) = hbcClose0(handle)
+
+        // APK archive explorer. Declared private for the same JNI name reason
+        // as the bundle natives above.
+        @JvmStatic private external fun apkOpen0(path: String): Long
+        @JvmStatic private external fun apkList0(handle: Long): String
+        @JvmStatic private external fun apkExtract0(handle: Long, entryPath: String, outPath: String): Boolean
+        @JvmStatic private external fun apkDecodeAxml0(handle: Long, entryPath: String): String
+        @JvmStatic private external fun apkClose0(handle: Long)
+
+        internal fun apkOpen(path: String): Long = apkOpen0(path)
+        internal fun apkList(handle: Long): String = apkList0(handle)
+        internal fun apkExtract(handle: Long, entryPath: String, outPath: String): Boolean =
+            apkExtract0(handle, entryPath, outPath)
+        internal fun apkDecodeAxml(handle: Long, entryPath: String): String =
+            apkDecodeAxml0(handle, entryPath)
+        internal fun apkClose(handle: Long) = apkClose0(handle)
     }
 
     fun assemblePatch(address: Long, text: String): PatchResult {
@@ -440,4 +456,63 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     // racing the native dispatcher and causing use-after-free on ElfContext.
     // Callers must call close() explicitly (the ViewModel does this in
     // loadElf() and onCleared()).
+}
+
+/** An opened APK/zip archive handle for the file explorer. */
+class ApkArchive private constructor(private val nativeHandle: Long, val path: String) : java.io.Closeable {
+    private val gson = Gson()
+    @Volatile
+    private var closed = false
+
+    fun listEntries(): List<ApkEntry> {
+        if (closed) return emptyList()
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<List<ApkEntry>>() {}.type
+            gson.fromJson<List<ApkEntry>>(JNIBridge.apkList(nativeHandle), type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun extract(entryPath: String, outFile: java.io.File): Boolean {
+        if (closed) return false
+        return try {
+            outFile.parentFile?.mkdirs()
+            JNIBridge.apkExtract(nativeHandle, entryPath, outFile.absolutePath)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun decodeAxml(entryPath: String): String {
+        if (closed) return "Error: archive is closed"
+        return try {
+            JNIBridge.apkDecodeAxml(nativeHandle, entryPath)
+        } catch (e: Exception) {
+            "Error: ${e.message ?: "failed to decode XML"}"
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            JNIBridge.apkClose(nativeHandle)
+        } catch (_: Exception) {}
+    }
+
+    companion object {
+        fun open(path: String): Result<ApkArchive> {
+            return try {
+                val handle = JNIBridge.apkOpen(path)
+                if (handle == 0L) {
+                    Result.failure(java.io.IOException("Not a readable APK or zip archive"))
+                } else {
+                    Result.success(ApkArchive(handle, path))
+                }
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+        }
+    }
 }
