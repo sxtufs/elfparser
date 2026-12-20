@@ -457,6 +457,61 @@ fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
 }
 
 #[test]
+fn unmapped_reads_and_writes_are_auto_mapped_instead_of_stopping() {
+    // `mov rax, [rdi]; ret` with rdi pointing at unmapped memory reads zero.
+    let read_elf = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
+    let read = emulate_function(&read_elf, 0x400000, &args(&[0x5000_0000]))
+        .expect("a hand-built x86-64 ELF runs");
+    assert!(
+        read.returned,
+        "stop: {} ({:?})",
+        read.stop_reason, read.fault
+    );
+    assert!(read.fault.is_none(), "{:?}", read.fault);
+    assert_eq!(read.stop_reason, "returned");
+    assert_eq!(read.return_value, 0);
+
+    // `mov [rdi], rsi; mov rax, [rdi]; ret` writes and reads back across a
+    // freshly mapped page.
+    let write_elf = tiny_elf64(
+        62,
+        0x400000,
+        0x400000,
+        &[0x48, 0x89, 0x37, 0x48, 0x8b, 0x07, 0xc3],
+    );
+    let write = emulate_function(
+        &write_elf,
+        0x400000,
+        &args(&[0x5000_0000, 0x1122_3344_5566_7788]),
+    )
+    .expect("a hand-built x86-64 ELF runs");
+    assert!(
+        write.returned,
+        "stop: {} ({:?})",
+        write.stop_reason, write.fault
+    );
+    assert!(write.fault.is_none(), "{:?}", write.fault);
+    assert_eq!(write.return_value, 0x1122_3344_5566_7788);
+}
+
+#[test]
+fn writes_to_read_only_image_pages_upgrade_protection_instead_of_stopping() {
+    // `mov [rdi], rsi; mov rax, [rdi]; ret` targeting the R|X code page at
+    // 0x400800: Unicorn raises WRITE_PROT and must not discard the store.
+    let elf = tiny_elf64(
+        62,
+        0x400000,
+        0x400000,
+        &[0x48, 0x89, 0x37, 0x48, 0x8b, 0x07, 0xc3],
+    );
+    let run = emulate_function(&elf, 0x400000, &args(&[0x400800, 0x55]))
+        .expect("a hand-built x86-64 ELF runs");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert!(run.fault.is_none(), "{:?}", run.fault);
+    assert_eq!(run.return_value, 0x55);
+}
+
+#[test]
 fn a_null_dereference_names_the_argument_register_for_the_architecture() {
     // x86-64: `mov rax, [rdi]; ret` — rdi is the first argument.
     let x86 = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
