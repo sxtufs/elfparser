@@ -1131,8 +1131,13 @@ impl Heap {
     }
 
     fn alloc(&mut self, size: u64) -> u64 {
+        self.alloc_aligned(size, HEAP_ALIGN)
+    }
+
+    fn alloc_aligned(&mut self, size: u64, align: u64) -> u64 {
         let size = size.max(1);
-        let start = self.next.saturating_add(HEAP_ALIGN - 1) & !(HEAP_ALIGN - 1);
+        let align = align.max(HEAP_ALIGN);
+        let start = self.next.saturating_add(align - 1) & !(align - 1);
         let end = start.saturating_add(size);
         if end > self.end {
             return 0;
@@ -1165,9 +1170,20 @@ enum AllocCall {
     Strcmp,
     Strncmp,
     Strncpy,
+    Strchr,
+    Strrchr,
+    Strcpy,
+    Strlcpy,
+    Strlcat,
+    Strdup,
+    Memalign,
+    PosixMemalign,
     /// `__cxa_atexit` / `__cxa_finalize`: nothing is ever registered, and
     /// saying so beats pretending to run a destructor.
     Cxa,
+    /// Calls that succeed unconditionally in this single-threaded process
+    /// (mutex and attribute setup), returning 0.
+    Succeeds,
 }
 
 /// Upper bound on one serviced memory transfer: a garbage length must not turn
@@ -1194,16 +1210,39 @@ fn allocator_import(name: &str) -> Option<AllocCall> {
         "calloc" => AllocCall::Calloc,
         "realloc" => AllocCall::Realloc,
         "free" | "_ZdlPv" | "_ZdaPv" | "operator delete" | "operator delete[]" => AllocCall::Free,
-        "memset" => AllocCall::Memset,
+        "memset" | "__memset_chk" => AllocCall::Memset,
         "memcpy" | "__memcpy_chk" => AllocCall::Memcpy,
-        "memmove" => AllocCall::Memmove,
+        "memmove" | "__memmove_chk" => AllocCall::Memmove,
         "memcmp" => AllocCall::Memcmp,
         "memchr" => AllocCall::Memchr,
-        "strlen" => AllocCall::Strlen,
+        "strlen" | "__strlen_chk" => AllocCall::Strlen,
         "strcmp" => AllocCall::Strcmp,
         "strncmp" => AllocCall::Strncmp,
-        "strncpy" | "__strncpy_chk" => AllocCall::Strncpy,
+        "strncpy" | "__strncpy_chk" | "__strncpy_chk2" => AllocCall::Strncpy,
+        "strchr" | "__strchr_chk" => AllocCall::Strchr,
+        "strrchr" | "__strrchr_chk" => AllocCall::Strrchr,
+        "strcpy" | "__strcpy_chk" => AllocCall::Strcpy,
+        "strlcpy" | "__strlcpy_chk" => AllocCall::Strlcpy,
+        "strlcat" | "__strlcat_chk" => AllocCall::Strlcat,
+        "strdup" => AllocCall::Strdup,
+        "memalign" | "aligned_alloc" => AllocCall::Memalign,
+        "posix_memalign" => AllocCall::PosixMemalign,
         "__cxa_atexit" | "__cxa_finalize" => AllocCall::Cxa,
+        "pthread_mutex_init"
+        | "pthread_mutex_destroy"
+        | "pthread_mutex_lock"
+        | "pthread_mutex_trylock"
+        | "pthread_mutex_unlock"
+        | "pthread_mutexattr_init"
+        | "pthread_mutexattr_destroy"
+        | "pthread_mutexattr_settype"
+        | "pthread_attr_init"
+        | "pthread_attr_destroy"
+        | "pthread_attr_setdetachstate"
+        | "pthread_cond_init"
+        | "pthread_cond_destroy"
+        | "pthread_cond_signal"
+        | "pthread_cond_broadcast" => AllocCall::Succeeds,
         _ => return None,
     })
 }
@@ -1219,6 +1258,8 @@ struct PrintCall {
     fmt: usize,
     /// Index of the `va_list`, for the `v*` forms.
     list: Option<usize>,
+    /// Note prefix: `printf` or `android_log`.
+    label: &'static str,
 }
 
 fn print_import(name: &str) -> Option<PrintCall> {
@@ -1227,30 +1268,35 @@ fn print_import(name: &str) -> Option<PrintCall> {
         size: None,
         fmt: 0,
         list: None,
+        label: "printf",
     };
     const SPRINTF: PrintCall = PrintCall {
         dst: Some(0),
         size: None,
         fmt: 1,
         list: None,
+        label: "printf",
     };
     const SNPRINTF: PrintCall = PrintCall {
         dst: Some(0),
         size: Some(1),
         fmt: 2,
         list: None,
+        label: "printf",
     };
     const VSPRINTF: PrintCall = PrintCall {
         dst: Some(0),
         size: None,
         fmt: 1,
         list: Some(2),
+        label: "printf",
     };
     const VSNPRINTF: PrintCall = PrintCall {
         dst: Some(0),
         size: Some(1),
         fmt: 2,
         list: Some(3),
+        label: "printf",
     };
     // The fortify forms add the flag and the compiler-known buffer size in front.
     const PRINTF_CHK: PrintCall = PrintCall {
@@ -1258,30 +1304,49 @@ fn print_import(name: &str) -> Option<PrintCall> {
         size: None,
         fmt: 1,
         list: None,
+        label: "printf",
     };
     const SPRINTF_CHK: PrintCall = PrintCall {
         dst: Some(0),
         size: None,
         fmt: 3,
         list: None,
+        label: "printf",
     };
     const SNPRINTF_CHK: PrintCall = PrintCall {
         dst: Some(0),
         size: Some(1),
         fmt: 4,
         list: None,
+        label: "printf",
     };
     const VSPRINTF_CHK: PrintCall = PrintCall {
         dst: Some(0),
         size: None,
         fmt: 3,
         list: Some(4),
+        label: "printf",
     };
     const VSNPRINTF_CHK: PrintCall = PrintCall {
         dst: Some(0),
         size: Some(1),
         fmt: 4,
         list: Some(5),
+        label: "printf",
+    };
+    const ANDROID_LOG_PRINT: PrintCall = PrintCall {
+        dst: None,
+        size: None,
+        fmt: 2,
+        list: None,
+        label: "android_log",
+    };
+    const ANDROID_LOG_VPRINT: PrintCall = PrintCall {
+        dst: None,
+        size: None,
+        fmt: 2,
+        list: Some(3),
+        label: "android_log",
     };
     Some(match name {
         "printf" => PRINTF,
@@ -1294,6 +1359,8 @@ fn print_import(name: &str) -> Option<PrintCall> {
         "__snprintf_chk" => SNPRINTF_CHK,
         "__vsprintf_chk" => VSPRINTF_CHK,
         "__vsnprintf_chk" => VSNPRINTF_CHK,
+        "__android_log_print" => ANDROID_LOG_PRINT,
+        "__android_log_vprint" => ANDROID_LOG_VPRINT,
         _ => return None,
     })
 }
@@ -2026,7 +2093,7 @@ fn service_print(
     let bytes = guest_bytes(&text);
     let total = bytes.len() as u64;
     match call.dst {
-        None => notes.push(format!("printf: {text}")),
+        None => notes.push(format!("{}: {text}", call.label)),
         Some(dst_index) => {
             let dst = call_arg(uc, guest, dst_index);
             let limit = match call.size {
@@ -2264,6 +2331,98 @@ fn service_allocator(
             }
             dst
         }
+        AllocCall::Strchr | AllocCall::Strrchr => {
+            let s = call_arg(uc, guest, 0);
+            let ch = call_arg(uc, guest, 1) as u8;
+            let len = c_str_len(uc, s);
+            let bytes = read_span(uc, s, len + 1);
+            let found = if matches!(call, AllocCall::Strchr) {
+                bytes.iter().position(|b| *b == ch)
+            } else {
+                bytes.iter().rposition(|b| *b == ch)
+            };
+            found.map(|i| s + i as u64).unwrap_or(0)
+        }
+        AllocCall::Strcpy => {
+            let dst = call_arg(uc, guest, 0);
+            let src = call_arg(uc, guest, 1);
+            let len = c_str_len(uc, src).min(MAX_STUB_XFER - 1);
+            copy_range(uc, dst, src, len + 1, notes);
+            dst
+        }
+        AllocCall::Strlcpy => {
+            let dst = call_arg(uc, guest, 0);
+            let src = call_arg(uc, guest, 1);
+            let size = call_arg(uc, guest, 2);
+            let src_len = c_str_len(uc, src);
+            if size > 0 {
+                let mut copy = src_len.min(size - 1);
+                if copy > MAX_STUB_XFER {
+                    copy = note_capped(notes, "strlcpy", copy);
+                }
+                if copy > 0 {
+                    copy_range(uc, dst, src, copy, notes);
+                }
+                let _ = write_span(uc, dst + copy, &[0]);
+            }
+            src_len
+        }
+        AllocCall::Strlcat => {
+            let dst = call_arg(uc, guest, 0);
+            let src = call_arg(uc, guest, 1);
+            let size = call_arg(uc, guest, 2);
+            let src_len = c_str_len(uc, src);
+            let dst_len = c_str_len(uc, dst).min(size);
+            if dst_len < size {
+                let mut copy = src_len.min(size - dst_len - 1);
+                if copy > MAX_STUB_XFER {
+                    copy = note_capped(notes, "strlcat", copy);
+                }
+                if copy > 0 {
+                    copy_range(uc, dst + dst_len, src, copy, notes);
+                }
+                let _ = write_span(uc, dst + dst_len + copy, &[0]);
+            }
+            dst_len + src_len
+        }
+        AllocCall::Strdup => {
+            let src = call_arg(uc, guest, 0);
+            let len = c_str_len(uc, src).min(MAX_STUB_XFER - 1);
+            let ptr = heap.alloc(len + 1);
+            if ptr != 0 {
+                copy_range(uc, ptr, src, len + 1, notes);
+            }
+            ptr
+        }
+        AllocCall::Memalign => {
+            let align = call_arg(uc, guest, 0);
+            let size = call_arg(uc, guest, 1);
+            let align = if align == 0 {
+                HEAP_ALIGN
+            } else {
+                align.next_power_of_two().min(0x1_0000)
+            };
+            heap.alloc_aligned(size, align)
+        }
+        AllocCall::PosixMemalign => {
+            let align = call_arg(uc, guest, 1);
+            let size = call_arg(uc, guest, 2);
+            let min_align = if guest.kind().is_32bit() { 4 } else { 8 };
+            if !align.is_power_of_two() || align < min_align {
+                22
+            } else {
+                let ptr = heap.alloc_aligned(size, align);
+                if ptr == 0 {
+                    12
+                } else if let Err(e) = write_pointer_arg(uc, guest, 0, ptr) {
+                    notes.push(format!("posix_memalign: {e}"));
+                    14
+                } else {
+                    0
+                }
+            }
+        }
+        AllocCall::Succeeds => 0,
         AllocCall::Cxa => 0,
     };
     set_return(uc, guest, result);
@@ -2508,6 +2667,8 @@ struct JniCalls {
     /// Bump allocator for array elements inside the arena mapped at load.
     array_next: u64,
     array_end: u64,
+    /// The exception object `ThrowNew` raised, until `ExceptionClear`.
+    pending_exception: Option<u64>,
     /// Things worth reporting that are not a call count.
     notes: Vec<String>,
 }
@@ -2669,6 +2830,8 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 20) => "PopLocalFrame",
         (JniTable::Env, 21) => "NewGlobalRef",
         (JniTable::Env, 22) => "DeleteGlobalRef",
+        (JniTable::Env, 16) => "ExceptionDescribe",
+        (JniTable::Env, 17) => "ExceptionClear",
         (JniTable::Env, 23) => "DeleteLocalRef",
         (JniTable::Env, 24) => "IsSameObject",
         (JniTable::Env, 25) => "NewLocalRef",
@@ -2677,7 +2840,13 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 31) => "GetObjectClass",
         (JniTable::Env, 33) => "GetMethodID",
         (JniTable::Env, 34) => "CallObjectMethod",
+        (JniTable::Env, 37) => "CallBooleanMethod",
+        (JniTable::Env, 49) => "CallIntMethod",
+        (JniTable::Env, 52) => "CallLongMethod",
+        (JniTable::Env, 61) => "CallVoidMethod",
         (JniTable::Env, 94) => "GetFieldID",
+        (JniTable::Env, 100) => "GetIntField",
+        (JniTable::Env, 114) => "CallStaticObjectMethod",
         (JniTable::Env, 163) => "NewString",
         (JniTable::Env, 164) => "GetStringLength",
         (JniTable::Env, 167) => "NewStringUTF",
@@ -2689,6 +2858,8 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 219) => "GetJavaVM",
         (JniTable::Env, 222) => "GetPrimitiveArrayCritical",
         (JniTable::Env, 223) => "ReleasePrimitiveArrayCritical",
+        (JniTable::Env, 224) => "GetStringCritical",
+        (JniTable::Env, 225) => "ReleaseStringCritical",
         (JniTable::Env, 228) => "ExceptionCheck",
         (JniTable::Env, 230) => "GetDirectBufferAddress",
         (JniTable::Vm, 3) => "DestroyJavaVM",
@@ -2764,10 +2935,44 @@ fn service_jni(
 ) -> Result<(), String> {
     let (name, value) = match (table, slot) {
         (JniTable::Env, 4) => ("GetVersion".to_string(), JNI_VERSION_1_6),
-        (JniTable::Env, 15) => ("ExceptionOccurred".to_string(), 0),
+        (JniTable::Env, 14) => {
+            let class_at = call_arg(uc, guest, 1);
+            let message_at = call_arg(uc, guest, 2);
+            let class = jni_class_name(calls, class_at);
+            let message = if message_at == 0 {
+                None
+            } else {
+                let at =
+                    jni_string_ptr(calls, message_at).map_err(|e| format!("ThrowNew: {}", e))?;
+                let bytes = read_span(uc, at, c_str_len(uc, at));
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            };
+            let index = calls.objects.len() as u64;
+            if index > JNI_HANDLE_LIMIT {
+                return Err("JNI ThrowNew is not available: too many objects in one run".into());
+            }
+            calls.objects.push(class.clone());
+            let handle = JNI_OBJECT_HANDLE_BASE | index;
+            calls.pending_exception = Some(handle);
+            calls.notes.push(match &message {
+                Some(text) => format!("ThrowNew {class}: {text}"),
+                None => format!("ThrowNew {class}"),
+            });
+            ("ThrowNew (pending exception)".to_string(), 0)
+        }
+        (JniTable::Env, 15) => (
+            "ExceptionOccurred".to_string(),
+            calls.pending_exception.unwrap_or(0),
+        ),
         (JniTable::Env, 16) => ("ExceptionDescribe".to_string(), 0),
-        (JniTable::Env, 17) => ("ExceptionClear".to_string(), 0),
-        (JniTable::Env, 228) => ("ExceptionCheck".to_string(), 0),
+        (JniTable::Env, 17) => {
+            calls.pending_exception = None;
+            ("ExceptionClear".to_string(), 0)
+        }
+        (JniTable::Env, 228) => (
+            "ExceptionCheck".to_string(),
+            u64::from(calls.pending_exception.is_some()),
+        ),
         // jni.h slot 167: the string stays the guest's own bytes, so the handle
         // is opaque and the characters are never copied into a host object.
         (JniTable::Env, 167) => {
@@ -2827,6 +3032,27 @@ fn service_jni(
         }
         (JniTable::Env, 170) => (
             "ReleaseStringUTFChars (nothing to free: the pointer is the guest's own)".to_string(),
+            0,
+        ),
+        // A critical string is a UTF-16 copy in the arena; the guest wrote its
+        // own `isCopy` flag and nothing else can change the handle's text.
+        (JniTable::Env, 224) => {
+            let handle = call_arg(uc, guest, 1);
+            let at =
+                jni_string_ptr(calls, handle).map_err(|e| format!("GetStringCritical: {}", e))?;
+            let bytes = read_span(uc, at, c_str_len(uc, at));
+            let text = String::from_utf8_lossy(&bytes);
+            let ptr = jni_utf16_copy(calls, uc, &text, "GetStringCritical")?;
+            if call_arg(uc, guest, 2) != 0 {
+                write_bool_arg(uc, guest, 2, true)?;
+            }
+            (
+                "GetStringCritical (UTF-16 copy in the arena)".to_string(),
+                ptr,
+            )
+        }
+        (JniTable::Env, 225) => (
+            "ReleaseStringCritical (nothing to free: the pointer is an arena copy)".to_string(),
             0,
         ),
         // Arrays live in a zeroed arena mapped at load. Elements are the guest's
@@ -2987,19 +3213,32 @@ fn service_jni(
         // values are the ones the caller passed in `java_env` (read from the
         // APK), so nothing here is invented. A method outside this list is
         // refused by class and name, with the reason.
-        (JniTable::Env, 34) => {
+        (JniTable::Env, 34)
+        | (JniTable::Env, 61)
+        | (JniTable::Env, 49)
+        | (JniTable::Env, 37)
+        | (JniTable::Env, 52)
+        | (JniTable::Env, 114) => {
+            let called = match slot {
+                34 => "CallObjectMethod",
+                61 => "CallVoidMethod",
+                49 => "CallIntMethod",
+                37 => "CallBooleanMethod",
+                52 => "CallLongMethod",
+                _ => "CallStaticObjectMethod",
+            };
             let object = call_arg(uc, guest, 1);
             let member_at = call_arg(uc, guest, 2);
             let (_, name, signature) = jni_member(calls, member_at).ok_or_else(|| {
                 format!(
-                    "JNI CallObjectMethod is not available: {:#x} is not a method id this run \
+                    "JNI {called} is not available: {:#x} is not a method id this run \
                      handed out (ask GetMethodID first)",
                     member_at
                 )
             })?;
             let class = jni_object_class(calls, object).ok_or_else(|| {
                 format!(
-                    "JNI CallObjectMethod is not available: {:#x} is not an object this run made",
+                    "JNI {called} is not available: {:#x} is not an object this run made",
                     object
                 )
             })?;
@@ -3008,38 +3247,37 @@ fn service_jni(
             let class_of_receiver = handle_index(object, JNI_CLASS_HANDLE_BASE)
                 .and_then(|index| calls.classes.get(index).cloned());
             let answer = match (name.as_str(), signature.as_str()) {
-                ("getClass", "()Ljava/lang/Class;") => {
+                ("getClass", "()Ljava/lang/Class;") if slot == 34 => {
                     let target = class_of_receiver.clone().unwrap_or_else(|| class.clone());
                     let handle = class_handle(calls, &target)?;
-                    (format!("CallObjectMethod {}.getClass()", class), handle)
+                    (format!("{called} {}.getClass()", class), handle)
                 }
-                ("getName", "()Ljava/lang/String;") => {
+                ("getName", "()Ljava/lang/String;") if slot == 34 => {
                     let Some(target) = class_of_receiver else {
                         return Err(format!(
-                            "JNI CallObjectMethod is not available: getName() on {} — only a \
+                            "JNI {called} is not available: getName() on {} — only a \
                              java.lang.Class receiver answers it",
                             class
                         ));
                     };
                     let text = target.replace('/', ".");
-                    let handle = jni_new_string(calls, uc, &text, "CallObjectMethod")?;
-                    (
-                        format!("CallObjectMethod Class.getName() = {}", text),
-                        handle,
-                    )
+                    let handle = jni_new_string(calls, uc, &text, called)?;
+                    (format!("{called} Class.getName() = {}", text), handle)
                 }
-                ("getApplicationContext", "()Landroid/content/Context;") => (
+                ("getApplicationContext", "()Landroid/content/Context;") if slot == 34 => (
                     format!(
-                        "CallObjectMethod {}.getApplicationContext() (the same Context)",
+                        "{called} {}.getApplicationContext() (the same Context)",
                         class
                     ),
                     object,
                 ),
                 ("getPackageName", "()Ljava/lang/String;")
-                | ("getPackageCodePath", "()Ljava/lang/String;") => {
+                | ("getPackageCodePath", "()Ljava/lang/String;")
+                    if slot == 34 =>
+                {
                     let env = calls.java_env.clone().ok_or_else(|| {
                         format!(
-                            "JNI CallObjectMethod is not available: {}.{}() — pass java_env \
+                            "JNI {called} is not available: {}.{}() — pass java_env \
                              (package_name, code_path) from the APK to answer it",
                             class, name
                         )
@@ -3049,17 +3287,48 @@ fn service_jni(
                     } else {
                         env.code_path.clone()
                     };
-                    let handle = jni_new_string(calls, uc, &text, "CallObjectMethod")?;
+                    let handle = jni_new_string(calls, uc, &text, called)?;
+                    (format!("{called} {}.{}() = {}", class, name, text), handle)
+                }
+                // String.length() and String.equals(Object) read the string
+                // this run already holds, so they cost no invented state.
+                ("length", "()I") if slot == 49 && class == "java/lang/String" => {
+                    let at =
+                        jni_string_ptr(calls, object).map_err(|e| format!("{called}: {}", e))?;
+                    let bytes = read_span(uc, at, c_str_len(uc, at));
+                    let length: u64 = String::from_utf8_lossy(&bytes)
+                        .chars()
+                        .map(|c| c.len_utf16() as u64)
+                        .sum();
+                    (format!("{called} String.length() = {}", length), length)
+                }
+                ("equals", "(Ljava/lang/Object;)Z")
+                    if slot == 37 && class == "java/lang/String" =>
+                {
+                    let other = call_arg(uc, guest, 3);
+                    let equal = if other == object {
+                        true
+                    } else if other == 0 {
+                        false
+                    } else {
+                        let left = jni_string_ptr(calls, object)
+                            .map_err(|e| format!("{called}: {}", e))?;
+                        let right =
+                            jni_string_ptr(calls, other).map_err(|e| format!("{called}: {}", e))?;
+                        let left = read_span(uc, left, c_str_len(uc, left));
+                        let right = read_span(uc, right, c_str_len(uc, right));
+                        left == right
+                    };
                     (
-                        format!("CallObjectMethod {}.{}() = {}", class, name, text),
-                        handle,
+                        format!("{called} String.equals() = {}", equal),
+                        u64::from(equal),
                     )
                 }
                 _ => {
                     return Err(format!(
-                        "JNI CallObjectMethod is not available: {}.{}{} is outside the Java \
+                        "JNI {called} is not available: {}.{}{} is outside the Java \
                          methods this run answers (getClass, Class.getName, getApplicationContext, \
-                         getPackageName, getPackageCodePath)",
+                         getPackageName, getPackageCodePath, String.length, String.equals)",
                         class, name, signature
                     ))
                 }
@@ -3208,6 +3477,19 @@ fn service_jni(
                 member, value
             ));
             (format!("GetStaticIntField ({})", member), value)
+        }
+        (JniTable::Env, 100) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{}.{}{}", class, name, signature))
+                .unwrap_or_default();
+            calls
+                .notes
+                .push(format!("GetIntField {} -> 0 (assumed value)", member));
+            (format!("GetIntField ({})", member), 0)
         }
         (JniTable::Env, 215) => {
             let methods = call_arg(uc, guest, 2);
@@ -3394,6 +3676,35 @@ fn jni_new_string(
     calls.array_next = end;
     calls.strings.push(at);
     Ok(JNI_STRING_HANDLE_BASE | index)
+}
+
+/// Store `text` as a NUL-terminated UTF-16 little-endian string in the arena
+/// and return its address. Used where JNI hands out `jchar*` (critical
+/// strings), which cannot share the UTF-8 bytes of `NewStringUTF`.
+fn jni_utf16_copy(
+    calls: &mut JniCalls,
+    uc: &mut Unicorn<'_, ()>,
+    text: &str,
+    called: &str,
+) -> Result<u64, String> {
+    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes_len = units.len() as u64 * 2;
+    let at = calls.array_next + (calls.array_next & 1);
+    let end = at + bytes_len;
+    if end > calls.array_end {
+        return Err(format!(
+            "JNI {} is not available: the string arena is full",
+            called
+        ));
+    }
+    let mut bytes = Vec::with_capacity(bytes_len as usize);
+    for unit in units {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    uc.mem_write(at, &bytes)
+        .map_err(|e| format!("JNI {}: storing the string failed: {}", called, e))?;
+    calls.array_next = end;
+    Ok(at)
 }
 
 /// Address of one element of an object array, bounds-checked.

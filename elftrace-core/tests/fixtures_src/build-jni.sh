@@ -14,3 +14,10 @@ ndk=${ANDROID_NDK_ROOT:-/opt/android-ndk-r30}
 "${CC_ARM32:-$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang}" \
     -O1 -shared -fPIC -fno-stack-protector -fno-builtin \
     -o "$here/../fixtures/jni_sample_arm32.so" "$here/jni_sample.c"
+${CC_ARM64:-aarch64-linux-gnu-gcc} $flags \
+    -o "$here/../fixtures/jni_probe_sample.so" "$here/jni_probe_sample.c"
+${CC_X64:-gcc} $flags \
+    -o "$here/../fixtures/jni_probe_sample_x64.so" "$here/jni_probe_sample.c"
+"${CC_ARM32:-$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang}" \
+    -O1 -shared -fPIC -fno-stack-protector -fno-builtin \
+    -o "$here/../fixtures/jni_probe_sample_arm32.so" "$here/jni_probe_sample.c"

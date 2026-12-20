@@ -600,7 +600,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "emulate_function",
-            "description": "Run one function in a sandboxed CPU emulator and report what it actually does: the return value, the string the return register points at, which imported functions it called, and the memory it wrote. Runs AArch64, ARM32 (ARM and Thumb), x86-64 and i386 images. Takes the file's exported symbols and imports from the same image; imported calls land on a stub that just returns, so a result that depends on real libc data will be approximate. Bounded by max_instructions and timeout_ms. Addresses are image-relative, the same values disassemble and xrefs report.",
+            "description": "Run one function in a sandboxed CPU emulator and report what it actually does: the return value, the string the return register points at, which imported functions it called, and the memory it wrote. Runs AArch64, ARM32 (ARM and Thumb), x86-64 and i386 images. Takes the file's exported symbols and imports from the same image; imported calls land on a stub that just returns, so a result that depends on real libc data will be approximate. Bounded by max_instructions (the deterministic limit; timeout_ms is a backstop); a loop that repeats register state with no writes or calls stops early as stuck_loop, and trap instructions (brk/hlt/udf) stop as aborted. Addresses are image-relative, the same values disassemble and xrefs report.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the AArch64 ELF file"),
                 "address": address_prop("Function address to run (hex or decimal). Give this or 'symbol'."),

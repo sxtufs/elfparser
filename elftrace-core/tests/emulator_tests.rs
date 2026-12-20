@@ -597,6 +597,50 @@ fn calloc_is_zeroed_and_realloc_keeps_the_first_byte() {
 }
 
 #[test]
+fn fortify_strings_dup_memalign_and_log_imports_are_served() {
+    let cases: [(&str, u64); 4] = [
+        ("emu_fortify_strings", 17),
+        ("emu_memmove_chk_copy", 9),
+        ("emu_strdup_copy", 8),
+        ("emu_memalign_aligns", 15),
+    ];
+    for file in ["heap_probe_sample.so", "heap_probe_sample_x64.so"] {
+        for (name, want) in cases {
+            let run = heap_run(file, name, EmulationOptions::default());
+            assert!(
+                run.returned,
+                "{file} {name}: stop {} ({:?}) {:?}",
+                run.stop_reason, run.fault, run.stub_notes
+            );
+            assert_eq!(
+                run.return_value, want,
+                "{file} {name}: {:?}",
+                run.stub_notes
+            );
+            assert!(
+                run.stub_notes.is_empty(),
+                "{file} {name}: {:?}",
+                run.stub_notes
+            );
+        }
+        let run = heap_run(file, "emu_android_log_and_mutex", args(&[7]));
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 8, "{file}: {:?}", run.stub_notes);
+        assert!(
+            run.stub_notes
+                .iter()
+                .any(|note| note == "android_log: value 7"),
+            "{file}: {:?}",
+            run.stub_notes
+        );
+    }
+}
+
+#[test]
 fn memory_and_string_imports_do_the_work_in_guest_memory() {
     let cases: [(&str, u64); 6] = [
         ("emu_memcpy_roundtrip", 9),
@@ -863,6 +907,14 @@ fn the_printf_family_formats_over_guest_memory() {
 
 fn jni_files() -> [&'static str; 3] {
     ["jni_sample.so", "jni_sample_x64.so", "jni_sample_arm32.so"]
+}
+
+fn jni_probe_files() -> [&'static str; 3] {
+    [
+        "jni_probe_sample.so",
+        "jni_probe_sample_x64.so",
+        "jni_probe_sample_arm32.so",
+    ]
 }
 
 #[test]
@@ -1799,4 +1851,108 @@ fn executable_ranges_end_where_code_ends() {
         end, expected,
         "the listed executable range must end at the last executable section, not at start+end"
     );
+}
+
+#[test]
+fn critical_strings_hand_out_utf16_copies() {
+    for file in jni_probe_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_critical_string",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 5, "{file}: {:?}", run.stub_notes);
+    }
+}
+
+#[test]
+fn throw_new_raises_a_pending_exception_until_cleared() {
+    for file in jni_probe_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_throw_new",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 1, "{file}: {:?}", run.stub_notes);
+        assert!(
+            run.stub_notes
+                .iter()
+                .any(|note| note.contains("ThrowNew java/lang/IllegalStateException: boom")),
+            "{file}: {:?}",
+            run.stub_notes
+        );
+    }
+}
+
+#[test]
+fn string_length_and_equals_answer_through_call_methods() {
+    for file in jni_probe_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_string_calls",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 2, "{file}: {:?}", run.stub_notes);
+    }
+}
+
+#[test]
+fn int_field_answers_zero_and_names_the_field() {
+    for file in jni_probe_files() {
+        let run = heap_run(
+            file,
+            "Java_elftrace_probe_int_field",
+            EmulationOptions::default(),
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?}) {:?}",
+            run.stop_reason, run.fault, run.stub_notes
+        );
+        assert_eq!(run.return_value, 0, "{file}: {:?}", run.stub_notes);
+        assert!(
+            run.stub_notes
+                .iter()
+                .any(|note| note.contains("GetIntField") && note.contains("count")),
+            "{file}: {:?}",
+            run.stub_notes
+        );
+    }
+}
+
+#[test]
+fn unmodelled_void_method_is_refused_by_name() {
+    for file in jni_probe_files() {
+        let opts = EmulationOptions {
+            object_args: vec![(2, "Ljava/lang/Object;".to_string())],
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "Java_elftrace_probe_void_call", opts);
+        assert!(!run.returned, "{file}: void call should not run as a no-op");
+        assert_eq!(run.stop_reason, "jni_unsupported", "{file}");
+        let refused = run
+            .jni
+            .as_ref()
+            .and_then(|jni| jni.refused.clone())
+            .unwrap_or_default();
+        assert!(
+            refused.contains("CallVoidMethod") && refused.contains("java/lang/Object.notifyAll()V"),
+            "{file}: {refused}"
+        );
+    }
 }

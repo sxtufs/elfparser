@@ -162,7 +162,14 @@ slot that no relocation owns stops the run with `bad_branch` at that address
 instead of executing padding. `abort`, `__stack_chk_fail`, `__assert2`,
 `__android_log_assert`, `_exit` and `quick_exit` stop the run with
 `stop_reason: "aborted"` and a note naming the call, because on a device the
-process ends there and the code after it is unreachable. Runs are serialised
+process ends there and the code after it is unreachable. `brk`, `hlt`, `udf`,
+`bkpt`, `int3` and `ud2` traps are classified the same way, naming the
+instruction and its calling PC. The instruction budget is the deterministic
+limit; `timeout_ms` is only a backstop for pathologically slow host work. A run
+whose register state repeats for 256 block visits with no memory write or call
+stops early with `stop_reason: "stuck_loop"` instead of burning the budget.
+PAC/AUT address-authentication and MTE tag instructions run as no-ops because
+they do not change computed values. Runs are serialised
 inside one process (Unicorn
 cannot execute two instances at once); a run that had to wait for another says
 so in its warnings. On ARM32 a pointer to a Thumb import stub carries its low

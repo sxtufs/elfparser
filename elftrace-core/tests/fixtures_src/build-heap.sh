@@ -9,3 +9,7 @@ ${CC_ARM64:-aarch64-linux-gnu-gcc} $flags \
     -o "$here/../fixtures/heap_sample.so" "$here/heap_sample.c"
 ${CC_X64:-gcc} $flags \
     -o "$here/../fixtures/heap_sample_x64.so" "$here/heap_sample.c"
+${CC_ARM64:-aarch64-linux-gnu-gcc} $flags \
+    -o "$here/../fixtures/heap_probe_sample.so" "$here/heap_probe_sample.c"
+${CC_X64:-gcc} $flags \
+    -o "$here/../fixtures/heap_probe_sample_x64.so" "$here/heap_probe_sample.c"
