@@ -1811,3 +1811,117 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcClose0(
         drop(Box::from_raw(handle as *mut crate::hermes::HermesBundle));
     }
 }
+
+// APK archive explorer handles: each maps to the archive path so a large APK
+// is not kept resident between taps.
+static APK_HANDLES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<i64, String>>> =
+    std::sync::OnceLock::new();
+static NEXT_APK_HANDLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+
+fn apk_handles() -> &'static std::sync::Mutex<std::collections::HashMap<i64, String>> {
+    APK_HANDLES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn apk_handle_path(handle: i64) -> Option<String> {
+    let guard = apk_handles()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.get(&handle).cloned()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkOpen0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jlong {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let path = path_arg(&mut env, &path).ok()?;
+        let bytes = read_bytes(&path).ok()?;
+        crate::apk::open(&path, &bytes).ok()?;
+        let handle = NEXT_APK_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut guard = apk_handles()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert(handle, path);
+        Some(handle)
+    }));
+    result.ok().flatten().unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkList0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "[]", |env| {
+        let entries = apk_handle_path(handle)
+            .and_then(|path| read_bytes(&path).ok())
+            .and_then(|bytes| crate::apk::list_entries(&bytes).ok())
+            .unwrap_or_default();
+        let json = serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_string());
+        jstring_or_null(env, json)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkExtract0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    entry_path: JString,
+    out_path: JString,
+) -> jboolean {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let entry = path_arg(&mut env, &entry_path)?;
+        let out = path_arg(&mut env, &out_path)?;
+        let archive = apk_handle_path(handle).ok_or_else(|| "archive is closed".to_string())?;
+        let bytes = read_bytes(&archive)?;
+        let data = crate::apk::extract_entry(&bytes, &entry)?;
+        if let Some(parent) = std::path::Path::new(&out).parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&out, data).map_err(|error| error.to_string())?;
+        Ok::<(), String>(())
+    }));
+    if matches!(result, Ok(Ok(()))) {
+        JNI_TRUE
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkDecodeAxml0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    entry_path: JString,
+) -> jstring {
+    guard_jstring(&mut env, "Error: native panic while decoding XML", |env| {
+        let result = (|| {
+            let entry = path_arg(env, &entry_path)?;
+            let archive = apk_handle_path(handle).ok_or_else(|| "archive is closed".to_string())?;
+            let bytes = read_bytes(&archive)?;
+            crate::apk::decode_xml(&bytes, &entry)
+        })();
+        let text = match result {
+            Ok(xml) => xml,
+            Err(error) => format!("Error: {error}"),
+        };
+        jstring_or_null(env, text)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkClose0(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    let mut guard = apk_handles()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.remove(&handle);
+}

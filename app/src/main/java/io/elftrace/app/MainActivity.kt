@@ -69,6 +69,13 @@ class MainActivity : ComponentActivity() {
                 val canGoBack by viewModel.canGoBack.collectAsState()
                 val hermes by viewModel.hermesSummary.collectAsState()
                 val hermesActive = hermes != null
+                val apkOpen by viewModel.apkOpen.collectAsState()
+                LaunchedEffect(apkOpen) {
+                    if (apkOpen && (viewModel.currentScreen.value == Screen.Code ||
+                            viewModel.currentScreen.value == Screen.Plugins)) {
+                        viewModel.navigateTo(Screen.Files)
+                    }
+                }
                 // A bundle has no plugin surface, so the Plugins tab is not
                 // offered while one is open; landing on it would show an empty
                 // ELF-only screen, so a bundle switches the user back to Files.
@@ -90,7 +97,8 @@ class MainActivity : ComponentActivity() {
                             currentScreen = currentScreen,
                             onNavigate = viewModel::navigateTo,
                             colors = colors,
-                            hidePlugins = hermesActive
+                            hidePlugins = hermesActive || apkOpen,
+                            hideCode = apkOpen
                         )
                     }
                 ) { innerPadding ->
@@ -252,12 +260,12 @@ internal fun BottomNavBar(
     currentScreen: Screen,
     onNavigate: (Screen) -> Unit,
     colors: ELFTraceColors,
-    hidePlugins: Boolean = false
+    hidePlugins: Boolean = false,
+    hideCode: Boolean = false
 ) {
-    val destinations = if (hidePlugins) {
-        navDestinations.filter { it.screen != Screen.Plugins }
-    } else {
-        navDestinations
+    val destinations = navDestinations.filter {
+        !(hidePlugins && it.screen == Screen.Plugins) &&
+            !(hideCode && it.screen == Screen.Code)
     }
     // With the keyboard up the navigation-bar inset sits under the IME, so
     // honouring it would leave a dead band between the bar and the keyboard.

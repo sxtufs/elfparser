@@ -87,6 +87,18 @@ data class NativeLinkRow(
     val key: String get() = "$className#$methodName$signature@$library:${address}"
 }
 
+/** One file inside an opened APK archive, as listed by the file explorer. */
+data class ApkEntry(
+    val path: String = "",
+    @SerializedName("uncompressed_size") val uncompressedSize: Long = 0,
+    @SerializedName("compressed_size") val compressedSize: Long = 0,
+    val crc: Long = 0
+) {
+    val name: String get() = path.substringAfterLast('/')
+    val parent: String get() = path.substringBeforeLast('/', "")
+    val isDirectory: Boolean get() = path.endsWith("/")
+}
+
 /** What `apkNativeLinks0` returns: the counts, the ABIs and the flat rows. */
 data class NativeLinksReport(
     @SerializedName("dex_files") val dexFiles: Int = 0,

@@ -90,11 +90,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val hermesSummary by viewModel.hermesSummary.collectAsState()
     val hermesError by viewModel.hermesError.collectAsState()
     val apkSource by viewModel.apkSource.collectAsState()
+    val apkOpen by viewModel.apkOpen.collectAsState()
+    val apkEntries by viewModel.apkEntries.collectAsState()
+    val apkPath by viewModel.apkPath.collectAsState()
+    val apkError by viewModel.apkError.collectAsState()
     val nativeLinks by viewModel.nativeLinks.collectAsState()
     val nativeLinksLoading by viewModel.nativeLinksLoading.collectAsState()
     val nativeLinksError by viewModel.nativeLinksError.collectAsState()
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
+
+    LaunchedEffect(apkError) {
+        apkError?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+        }
+    }
 
     LaunchedEffect(openError) {
         openError?.let {
@@ -224,7 +234,25 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 } else if (isZip) {
-                    // APK / XAPK / ZIP: stream-scan the .so entries.
+                    if (fileName.endsWith(".apk", ignoreCase = true) ||
+                        fileName.endsWith(".zip", ignoreCase = true)
+                    ) {
+                        try {
+                            val tempFile = openRequiredStream(context, selectedUri)
+                                .use { input -> InputCache.store(context, input, fileName) }
+                            withContext(Dispatchers.Main) {
+                                isScanningApk = false
+                                viewModel.openApk(tempFile.absolutePath)
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                isScanningApk = false
+                                Toast.makeText(context, "Failed to open archive: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        return@launch
+                    }
+                    // XAPK / split packages: stream-scan the .so entries.
                     val soList = mutableListOf<ApkSoEntry>()
                     try {
                         context.contentResolver.openInputStream(selectedUri)?.use { stream ->
@@ -894,9 +922,18 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 else Modifier
             )
     ) {
-        headerCard()
-        filePane()
-        symbolsPane()
+        if (apkOpen) {
+            ApkExplorer(
+                viewModel = viewModel,
+                archivePath = apkPath,
+                entries = apkEntries,
+                onClose = { viewModel.closeApk() }
+            )
+        } else {
+            headerCard()
+            filePane()
+            symbolsPane()
+        }
     }
 
     // Shown while an APK is scanned or a .so extracted.
