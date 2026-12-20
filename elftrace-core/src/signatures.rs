@@ -95,17 +95,21 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 pub fn mask_relocatable(arch: &str, bytes: &[u8]) -> Vec<u8> {
     match arch {
         "aarch64" => bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|chunk| {
-                let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                let word = u32::from_le_bytes(*chunk);
                 let masked = mask_aarch64_word(word);
                 masked.to_le_bytes()
             })
             .collect(),
         "arm" => bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|chunk| {
-                let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                let word = u32::from_le_bytes(*chunk);
                 let masked = mask_arm_word(word);
                 masked.to_le_bytes()
             })

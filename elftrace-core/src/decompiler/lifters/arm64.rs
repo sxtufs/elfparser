@@ -52,6 +52,12 @@ impl InstructionLifter for Arm64Lifter {
         let mnem = mnemonic.trim();
         let ops = op_str.trim();
 
+        // NEON/vector operands (v0.2d, q0) are not valid C identifiers and
+        // scalar lifting cannot model them; preserve the instruction as Asm.
+        if has_vector_operand(ops) {
+            return vec![IrStmt::Asm(format!("{} {}", mnem, ops))];
+        }
+
         // Check if any branch/jump/call terminates the prologue region
         let is_branch_or_call = mnem.starts_with('b')
             || mnem.starts_with("cb")
@@ -1688,4 +1694,18 @@ fn infer_arm64_reg_type(reg: &str) -> IrType {
     } else {
         IrType::Int64
     }
+}
+
+fn has_vector_operand(ops: &str) -> bool {
+    ops.split(',').any(|part| {
+        let tok = part.trim().to_ascii_lowercase();
+        let base = tok.split('.').next().unwrap_or("");
+        let reg_num = base
+            .strip_prefix('q')
+            .or_else(|| base.strip_prefix('v'))
+            .unwrap_or("");
+        (base.starts_with('q') || base.starts_with('v'))
+            && !reg_num.is_empty()
+            && reg_num.chars().all(|c| c.is_ascii_digit())
+    })
 }
