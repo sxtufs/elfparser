@@ -36,6 +36,9 @@ const STACK_SIZE: u64 = 0x4_0000;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Bump heap for the allocator imports, mapped right after the stack.
 const HEAP_SIZE: u64 = 0x10_0000;
+/// Zero-filled memory mapped on demand for invalid guest accesses. Bounded so
+/// a wild pointer cannot keep allocating pages.
+const AUTO_MAP_LIMIT: u64 = 16 * 1024 * 1024;
 const HEAP_ALIGN: u64 = 16;
 /// Receiver allocated for construct-then-call: one page of zeroed heap, the
 /// caller's allocation a C++ constructor expects in this/self.
@@ -447,6 +450,8 @@ struct HookState {
     by_slot: BTreeMap<u64, u64>,
     /// What a serviced import could not do (unreadable source, capped length).
     notes: Vec<String>,
+    /// Total bytes mapped lazily for unmapped guest accesses.
+    auto_mapped_bytes: u64,
     writes: Vec<(u64, u64)>,
     write_bytes: u64,
     fault: Option<Fault>,
@@ -2044,6 +2049,63 @@ fn c_str_len(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
 }
 
 /// Write the return register for the architecture.
+/// Satisfy an invalid memory access instead of stopping the run: lazily map
+/// pages that were never mapped, and widen permissions on protection faults.
+/// Page 0 stays invalid so null dereferences still report a fault.
+fn satisfy_memory_fault(
+    uc: &mut Unicorn<'_, ()>,
+    access: MemType,
+    addr: u64,
+    size: u64,
+    state: &mut HookState,
+) -> bool {
+    if addr < PAGE {
+        return false;
+    }
+    let span = size.clamp(1, PAGE);
+    let Some(end) = addr.checked_add(span) else {
+        return false;
+    };
+    let page_start = addr & !(PAGE - 1);
+    let Some(last) = end.checked_add(PAGE - 1).map(|v| v & !(PAGE - 1)) else {
+        return false;
+    };
+    let may_map = !matches!(
+        access,
+        MemType::READ_PROT | MemType::WRITE_PROT | MemType::FETCH_PROT
+    );
+    let mut page = page_start;
+    while page < last {
+        if !grant_fault_page(uc, page, may_map, state) {
+            return false;
+        }
+        let Some(next) = page.checked_add(PAGE) else {
+            return false;
+        };
+        page = next;
+    }
+    true
+}
+
+fn grant_fault_page(
+    uc: &mut Unicorn<'_, ()>,
+    page: u64,
+    may_map: bool,
+    state: &mut HookState,
+) -> bool {
+    if page < PAGE || page.checked_add(PAGE).is_none() {
+        return false;
+    }
+    if may_map
+        && state.auto_mapped_bytes.saturating_add(PAGE) <= AUTO_MAP_LIMIT
+        && uc.mem_map(page, PAGE, Prot::ALL).is_ok()
+    {
+        state.auto_mapped_bytes += PAGE;
+        return true;
+    }
+    uc.mem_protect(page, PAGE, Prot::ALL).is_ok()
+}
+
 fn set_return(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
     let _ = match guest {
         Guest::Arm64 => uc.reg_write(RegisterARM64::X0, value),
@@ -2241,14 +2303,18 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 4) => "GetVersion",
         (JniTable::Env, 5) => "DefineClass",
         (JniTable::Env, 6) => "FindClass",
+        (JniTable::Env, 11) => "IsAssignableFrom",
         (JniTable::Env, 14) => "ThrowNew",
         (JniTable::Env, 15) => "ExceptionOccurred",
+        (JniTable::Env, 19) => "PushLocalFrame",
+        (JniTable::Env, 20) => "PopLocalFrame",
         (JniTable::Env, 21) => "NewGlobalRef",
         (JniTable::Env, 22) => "DeleteGlobalRef",
         (JniTable::Env, 23) => "DeleteLocalRef",
         (JniTable::Env, 24) => "IsSameObject",
         (JniTable::Env, 25) => "NewLocalRef",
         (JniTable::Env, 26) => "EnsureLocalCapacity",
+        (JniTable::Env, 27) => "AllocObject",
         (JniTable::Env, 31) => "GetObjectClass",
         (JniTable::Env, 33) => "GetMethodID",
         (JniTable::Env, 34) => "CallObjectMethod",
@@ -2262,6 +2328,8 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 171) => "GetArrayLength",
         (JniTable::Env, 184) => "GetByteArrayElements",
         (JniTable::Env, 219) => "GetJavaVM",
+        (JniTable::Env, 222) => "GetPrimitiveArrayCritical",
+        (JniTable::Env, 223) => "ReleasePrimitiveArrayCritical",
         (JniTable::Env, 228) => "ExceptionCheck",
         (JniTable::Env, 230) => "GetDirectBufferAddress",
         (JniTable::Vm, 3) => "DestroyJavaVM",
@@ -2638,6 +2706,73 @@ fn service_jni(
                 }
             };
             answer
+        }
+        (JniTable::Env, 11) => {
+            let class_for = |handle: u64| -> Result<String, String> {
+                handle_index(handle, JNI_CLASS_HANDLE_BASE)
+                    .and_then(|index| calls.classes.get(index).cloned())
+                    .ok_or_else(|| {
+                        format!(
+                            "JNI IsAssignableFrom is not available: {:#x} is not a class this run handed out",
+                            handle
+                        )
+                    })
+            };
+            let left = class_for(call_arg(uc, guest, 1))?;
+            let right = class_for(call_arg(uc, guest, 2))?;
+            let answer = class_matches(&left, &right);
+            (
+                format!("IsAssignableFrom ({}, {})", left, right),
+                u64::from(answer),
+            )
+        }
+        (JniTable::Env, 19) => {
+            let capacity = call_arg(uc, guest, 1);
+            (format!("PushLocalFrame ({})", capacity), 0)
+        }
+        (JniTable::Env, 20) => {
+            let result = call_arg(uc, guest, 1);
+            (format!("PopLocalFrame ({:#x})", result), result)
+        }
+        (JniTable::Env, 27) => {
+            let class_at = call_arg(uc, guest, 1);
+            let class = handle_index(class_at, JNI_CLASS_HANDLE_BASE)
+                .and_then(|index| calls.classes.get(index).cloned())
+                .ok_or_else(|| {
+                    format!(
+                        "JNI AllocObject is not available: {:#x} is not a class this run handed out",
+                        class_at
+                    )
+                })?;
+            let index = calls.objects.len() as u64;
+            if index > JNI_HANDLE_LIMIT {
+                return Err("JNI AllocObject is not available: too many objects in one run".into());
+            }
+            calls.objects.push(class.clone());
+            (
+                format!("AllocObject ({})", class),
+                JNI_OBJECT_HANDLE_BASE | index,
+            )
+        }
+        (JniTable::Env, 222) => {
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            if call_arg(uc, guest, 2) != 0 {
+                write_bool_arg(uc, guest, 2, false)?;
+            }
+            (
+                "GetPrimitiveArrayCritical (the array's own memory)".to_string(),
+                array.data,
+            )
+        }
+        (JniTable::Env, 223) => {
+            let array = jni_array(calls, call_arg(uc, guest, 1))?;
+            (
+                format!(
+                    "ReleasePrimitiveArrayCritical ({} elements, nothing to copy: the pointer is the array itself)",
+                    array.len
+                ),
+                0,
+            )
         }
         (JniTable::Env, 33) | (JniTable::Env, 113) | (JniTable::Env, 94) | (JniTable::Env, 144) => {
             let class_at = call_arg(uc, guest, 1);
@@ -4514,13 +4649,26 @@ pub fn emulate_function(
             | HookType::MEM_FETCH_PROT,
         0,
         u64::MAX,
-        move |uc, access, addr, _size, _value| {
+        move |uc, access, addr, size, value| {
             let pc = match fault_guest {
                 Guest::Arm32 { .. } => uc.reg_read(RegisterARM::PC).unwrap_or(0),
                 Guest::Arm64 => uc.reg_read(RegisterARM64::PC).unwrap_or(0),
                 Guest::X86_64 | Guest::X86_32 => uc.reg_read(RegisterX86::RIP).unwrap_or(0),
             };
             let mut st = unmapped.borrow_mut();
+            if st.fault.is_none()
+                && satisfy_memory_fault(uc, access, addr, size.max(1) as u64, &mut st)
+            {
+                // Unicorn discards the store that hit a protection fault even
+                // after the hook widens permissions, so apply it ourselves.
+                if access != MemType::WRITE_PROT
+                    || uc
+                        .mem_write(addr, &(value as u64).to_le_bytes()[..size.clamp(1, 8)])
+                        .is_ok()
+                {
+                    return true;
+                }
+            }
             if st.fault.is_none() {
                 st.fault = Some(Fault {
                     access: match access {
@@ -4539,7 +4687,8 @@ pub fn emulate_function(
                     pc: pc.wrapping_sub(fault_bias),
                 });
             }
-            // Stop the run: the guest asked for memory the image never mapped.
+            // Stop only when the access cannot be satisfied safely (null page
+            // or auto-map budget exhausted).
             false
         },
     )
