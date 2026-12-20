@@ -842,10 +842,7 @@ fn const_return_stmts(
                                 } if candidates.contains(r) => Some(r.clone()),
                                 _ => None,
                             });
-                            let chain = match start {
-                                Some(r) => resolve_chain(&log, &r)?,
-                                None => return None,
-                            };
+                            let chain = resolve_chain(&log, &start?)?;
                             let mut picked = leading_calls(&log, &chain);
                             picked.extend(chain);
                             picked.push(IrStmt::Return(None));

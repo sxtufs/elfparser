@@ -287,8 +287,10 @@ fn is_thumb_veneer(ctx: &ElfContext, address: u64) -> bool {
         return false;
     };
     let w: Vec<u32> = word
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
         .collect();
     let (w0, w1, w2) = (w[0], w[1], w[2]);
     (w0 & 0x0000_FFF0) == 0x0000_F240
@@ -664,14 +666,14 @@ fn x86_plt_stubs(obj: &object::File) -> Vec<(u64, String)> {
     // GOT and therefore uses `.rel.plt` (8-byte REL).
     let mut entries: Vec<(u64, usize)> = Vec::new();
     if let Some(rela) = obj.section_by_name(".rela.plt").and_then(|s| s.data().ok()) {
-        for e in rela.chunks_exact(24) {
+        for e in rela.as_chunks::<24>().0 {
             entries.push((
                 u64::from_le_bytes(e[0..8].try_into().unwrap()),
                 (u64::from_le_bytes(e[8..16].try_into().unwrap()) >> 32) as usize,
             ));
         }
     } else if let Some(rel) = obj.section_by_name(".rel.plt").and_then(|s| s.data().ok()) {
-        for e in rel.chunks_exact(8) {
+        for e in rel.as_chunks::<8>().0 {
             entries.push((
                 u32::from_le_bytes(e[0..4].try_into().unwrap()) as u64,
                 (u32::from_le_bytes(e[4..8].try_into().unwrap()) >> 8) as usize,
@@ -1159,8 +1161,8 @@ fn build_image(ctx: &ElfContext) -> Option<(String, Vec<(u64, u64)>)> {
         let base = seg.address();
         match arch {
             object::Architecture::Aarch64 => {
-                for (i, word) in data.chunks_exact(4).enumerate() {
-                    let w = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                for (i, word) in data.as_chunks::<4>().0.iter().enumerate() {
+                    let w = u32::from_le_bytes(*word);
                     let is_branch = w & 0xfc00_0000 == 0x1400_0000;
                     let is_call = w & 0xfc00_0000 == 0x9400_0000;
                     if !is_branch && !is_call {
