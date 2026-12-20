@@ -233,6 +233,7 @@ jobs:
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: ELFTrace-Release
           path: app/build/outputs/apk/release/*.apk
