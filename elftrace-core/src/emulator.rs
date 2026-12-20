@@ -16,11 +16,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use object::{
     Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
 };
-use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot, MILLISECOND_SCALE};
+use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot};
 use unicorn_engine::{RegisterARM, RegisterARM64, RegisterX86, Unicorn};
 
 const PAGE: u64 = 0x1000;
@@ -101,6 +102,20 @@ pub const DEFAULT_MAX_INSTRUCTIONS: u64 = 1_000_000;
 pub const MAX_INSTRUCTIONS_LIMIT: u64 = 20_000_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
+
+/// Wall-clock timeout is only a backstop for pathologically slow host work;
+/// the instruction budget decides the stop reason in normal runs. The clock is
+/// checked every this many basic blocks so the check stays cheap.
+const TIMEOUT_CHECK_STRIDE: u64 = 32;
+/// Visits of one basic block between progress checks while looking for a stuck
+/// loop. At each check the register state is compared with the previous one;
+/// no write, no serviced call and an identical register state at the same block
+/// means deterministic execution can never leave that cycle.
+const SPIN_CHECK_VISITS: u64 = 256;
+const SPIN_SLOTS: usize = 64;
+/// AArch64 allocation tag bits [59:56], ignored because this model has no tag
+/// memory.
+const ARM64_TAG_MASK: u64 = 0x0F00_0000_0000_0000;
 
 /// Unicorn instances cannot run concurrently inside one process: a second
 /// `emu_start` while another is executing returns at once without executing a
@@ -444,6 +459,207 @@ struct SegmentLoad {
     prot: Prot,
 }
 
+const ARM64_XREGS: [RegisterARM64; 31] = [
+    RegisterARM64::X0,
+    RegisterARM64::X1,
+    RegisterARM64::X2,
+    RegisterARM64::X3,
+    RegisterARM64::X4,
+    RegisterARM64::X5,
+    RegisterARM64::X6,
+    RegisterARM64::X7,
+    RegisterARM64::X8,
+    RegisterARM64::X9,
+    RegisterARM64::X10,
+    RegisterARM64::X11,
+    RegisterARM64::X12,
+    RegisterARM64::X13,
+    RegisterARM64::X14,
+    RegisterARM64::X15,
+    RegisterARM64::X16,
+    RegisterARM64::X17,
+    RegisterARM64::X18,
+    RegisterARM64::X19,
+    RegisterARM64::X20,
+    RegisterARM64::X21,
+    RegisterARM64::X22,
+    RegisterARM64::X23,
+    RegisterARM64::X24,
+    RegisterARM64::X25,
+    RegisterARM64::X26,
+    RegisterARM64::X27,
+    RegisterARM64::X28,
+    RegisterARM64::X29,
+    RegisterARM64::X30,
+];
+
+fn arm64_read_gpr(uc: &Unicorn<'_, ()>, index: u32) -> u64 {
+    ARM64_XREGS
+        .get(index as usize)
+        .and_then(|reg| uc.reg_read(*reg).ok())
+        .unwrap_or(0)
+}
+
+fn arm64_read_gpr_or_sp(uc: &Unicorn<'_, ()>, index: u32) -> u64 {
+    if index == 31 {
+        uc.reg_read(RegisterARM64::SP).unwrap_or(0)
+    } else {
+        arm64_read_gpr(uc, index)
+    }
+}
+
+fn arm64_write_gpr(uc: &mut Unicorn<'_, ()>, index: u32, value: u64) {
+    if let Some(reg) = ARM64_XREGS.get(index as usize) {
+        let _ = uc.reg_write(*reg, value);
+    }
+}
+
+fn arm64_write_gpr_or_sp(uc: &mut Unicorn<'_, ()>, index: u32, value: u64) {
+    if index == 31 {
+        let _ = uc.reg_write(RegisterARM64::SP, value);
+    } else {
+        arm64_write_gpr(uc, index, value);
+    }
+}
+
+fn arm64_step(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
+    uc.reg_write(RegisterARM64::PC, pc.wrapping_add(4)).is_ok()
+}
+
+/// Instructions this Unicorn build rejects as invalid but that a tag-less
+/// emulator can carry out: register-form PAC/AUT/XPAC and MTE stack-tag ops.
+/// Returns true when the instruction was handled and PC advanced.
+fn emulate_arm64_arch_insn(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
+    let mut bytes = [0u8; 4];
+    if uc.mem_read(pc, &mut bytes).is_err() {
+        return false;
+    }
+    let insn = u32::from_le_bytes(bytes);
+    // PACIA/PACIB/PACDA/PACDB, their AUT* counterparts and the Z forms act on
+    // Xd in place; XPACI/XPACD strip a tag. No tag is ever added here, so the
+    // register is unchanged.
+    if insn & 0xFFFF_8000 == 0xDAC1_0000 {
+        if insn & 0x6000 == 0 || insn & 0x7800 == 0x4000 {
+            return arm64_step(uc, pc);
+        }
+        return false;
+    }
+    // IRG / GMI: Xd = Xn carrying an allocation tag in bits [59:56]. Tags are
+    // not modelled, so clear them and copy the address.
+    if insn & 0xFFFF_C000 == 0x9AC1_0000 && insn & 0x3800 == 0x1000 {
+        let rd = insn & 0x1f;
+        let rn = (insn >> 5) & 0x1f;
+        let value = arm64_read_gpr_or_sp(uc, rn) & !ARM64_TAG_MASK;
+        arm64_write_gpr(uc, rd, value);
+        return arm64_step(uc, pc);
+    }
+    // ADDG / SUBG: Xd = Xn +/- (uimm6 << 4), tag field unchanged (zero).
+    if insn & 0xFFC0_0000 == 0x9180_0000 || insn & 0xFFC0_0000 == 0xD180_0000 {
+        let rd = insn & 0x1f;
+        let rn = (insn >> 5) & 0x1f;
+        let offset = (((insn >> 16) & 0x3f) as u64) << 4;
+        let base = arm64_read_gpr_or_sp(uc, rn) & !ARM64_TAG_MASK;
+        let value = if insn & 0x4000_0000 == 0 {
+            base.wrapping_add(offset)
+        } else {
+            base.wrapping_sub(offset)
+        };
+        arm64_write_gpr_or_sp(uc, rd, value);
+        return arm64_step(uc, pc);
+    }
+    // LDG Xt, [Xn, #simm9*16]: no tag was ever stored, so the tag is 0.
+    if insn & 0xFFE0_0C00 == 0xD960_0000 {
+        arm64_write_gpr(uc, insn & 0x1f, 0);
+        return arm64_step(uc, pc);
+    }
+    // STG/STZG/ST2G/STZ2G: tag stores are not modelled; the zeroing variants
+    // clear their 4 or 8 granules of data as the architecture requires.
+    if insn & 0xFFE0_0C00 == 0xD920_0800
+        || insn & 0xFFE0_0C00 == 0xD960_0800
+        || insn & 0xFFE0_0C00 == 0xD9A0_0800
+        || insn & 0xFFE0_0C00 == 0xD9E0_0800
+    {
+        let zero_bytes = match insn & 0xFFE0_0C00 {
+            0xD960_0800 => 64,
+            0xD9E0_0800 => 128,
+            _ => 0,
+        };
+        if zero_bytes > 0 {
+            let xn = (insn >> 5) & 0x1f;
+            let raw = ((insn >> 12) & 0x1ff) as i32;
+            let imm = (raw << 23) >> 23;
+            let base = arm64_read_gpr_or_sp(uc, xn) & !ARM64_TAG_MASK;
+            let addr = base.wrapping_add((i64::from(imm) * 16) as u64);
+            let zeros = [0u8; 128];
+            if uc.mem_write(addr, &zeros[..zero_bytes]).is_err() {
+                return false;
+            }
+        }
+        return arm64_step(uc, pc);
+    }
+    false
+}
+
+/// Name a deliberate trap instruction at `pc`, for reporting a guest abort.
+fn trap_instruction_name(uc: &Unicorn<'_, ()>, guest: Guest, pc: u64) -> Option<String> {
+    match guest {
+        Guest::Arm64 => {
+            let mut bytes = [0u8; 4];
+            uc.mem_read(pc, &mut bytes).ok()?;
+            let insn = u32::from_le_bytes(bytes);
+            if insn & 0xFFE0_001F == 0xD420_0000 {
+                return Some(format!("brk #{}", (insn >> 5) & 0xffff));
+            }
+            if insn & 0xFFE0_001F == 0xD440_0000 {
+                return Some(format!("hlt #{}", (insn >> 5) & 0xffff));
+            }
+            if insn & 0xFFFF_0000 == 0 {
+                return Some(format!("udf #{}", insn & 0xffff));
+            }
+            None
+        }
+        Guest::Arm32 { thumb } => {
+            let mut bytes = [0u8; 4];
+            uc.mem_read(pc, &mut bytes).ok()?;
+            if thumb {
+                let insn = u16::from_le_bytes([bytes[0], bytes[1]]);
+                if insn & 0xFF00 == 0xBE00 {
+                    return Some(format!("bkpt #{}", insn & 0xff));
+                }
+                if insn & 0xFF00 == 0xDE00 {
+                    return Some(format!("udf #{}", insn & 0xff));
+                }
+                return None;
+            }
+            let insn = u32::from_le_bytes(bytes);
+            if insn & 0xFFF0_00F0 == 0xE120_0070 {
+                return Some(format!("bkpt #{}", (insn >> 8) & 0xf | ((insn & 0xf) << 4)));
+            }
+            if insn & 0xFFF0_00F0 == 0xE7F0_00F0 {
+                return Some(format!("udf #{}", (insn >> 8) & 0xf | ((insn & 0xf) << 4)));
+            }
+            None
+        }
+        Guest::X86_64 | Guest::X86_32 => {
+            let mut bytes = [0u8; 2];
+            uc.mem_read(pc, &mut bytes[..1]).ok()?;
+            if bytes[0] == 0xCC {
+                return Some("int3".to_string());
+            }
+            if bytes[0] == 0xF4 {
+                return Some("hlt".to_string());
+            }
+            if bytes[0] == 0x0F {
+                uc.mem_read(pc.wrapping_add(1), &mut bytes[1..2]).ok()?;
+                if bytes[1] == 0x0B {
+                    return Some("ud2".to_string());
+                }
+            }
+            None
+        }
+    }
+}
+
 #[derive(Default)]
 struct HookState {
     /// Stub slot -> number of times that imported symbol was called.
@@ -470,6 +686,149 @@ struct HookState {
     last_block: u64,
     /// The `stop_at` address when execution reached it.
     target_hit: Option<u64>,
+    /// Serviced import or JNI calls since the run started.
+    call_count: u64,
+    /// Deadline of the current bounded run, checked from the block hook.
+    deadline: Option<Instant>,
+    /// Basic blocks entered in the current bounded run.
+    budget_blocks: u64,
+    timed_out: bool,
+    /// Image-relative block address where execution stopped making progress.
+    stuck_loop: Option<u64>,
+    /// Per-block snapshots for no-progress loop detection.
+    spin: SpinSlots,
+}
+
+#[derive(Clone, Copy)]
+struct SpinSlot {
+    addr: u64,
+    writes: u64,
+    calls: u64,
+    hits: u64,
+    regs: u64,
+}
+
+struct SpinSlots([SpinSlot; SPIN_SLOTS]);
+
+impl Default for SpinSlots {
+    fn default() -> Self {
+        Self(
+            [SpinSlot {
+                addr: u64::MAX,
+                writes: 0,
+                calls: 0,
+                hits: 0,
+                regs: 0,
+            }; SPIN_SLOTS],
+        )
+    }
+}
+
+fn hash_register<T: Into<i32>>(uc: &Unicorn<'_, ()>, hash: &mut u64, reg: T) {
+    let value = uc.reg_read(reg).unwrap_or(0);
+    for byte in value.to_le_bytes() {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+/// Hash of the guest's addressable register state, sampled only at progress
+/// checkpoints.
+fn progress_hash(uc: &Unicorn<'_, ()>, guest: Guest) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    match guest {
+        Guest::Arm64 => {
+            for reg in ARM64_XREGS {
+                hash_register(uc, &mut hash, reg);
+            }
+            hash_register(uc, &mut hash, RegisterARM64::SP);
+        }
+        Guest::Arm32 { .. } => {
+            for reg in [
+                RegisterARM::R0,
+                RegisterARM::R1,
+                RegisterARM::R2,
+                RegisterARM::R3,
+                RegisterARM::R4,
+                RegisterARM::R5,
+                RegisterARM::R6,
+                RegisterARM::R7,
+                RegisterARM::R8,
+                RegisterARM::R9,
+                RegisterARM::R10,
+                RegisterARM::R11,
+                RegisterARM::R12,
+                RegisterARM::LR,
+                RegisterARM::SP,
+            ] {
+                hash_register(uc, &mut hash, reg);
+            }
+        }
+        Guest::X86_64 => {
+            for reg in [
+                RegisterX86::RAX,
+                RegisterX86::RBX,
+                RegisterX86::RCX,
+                RegisterX86::RDX,
+                RegisterX86::RSI,
+                RegisterX86::RDI,
+                RegisterX86::RBP,
+                RegisterX86::RSP,
+                RegisterX86::R8,
+                RegisterX86::R9,
+                RegisterX86::R10,
+                RegisterX86::R11,
+                RegisterX86::R12,
+                RegisterX86::R13,
+                RegisterX86::R14,
+                RegisterX86::R15,
+            ] {
+                hash_register(uc, &mut hash, reg);
+            }
+        }
+        Guest::X86_32 => {
+            for reg in [
+                RegisterX86::EAX,
+                RegisterX86::EBX,
+                RegisterX86::ECX,
+                RegisterX86::EDX,
+                RegisterX86::ESI,
+                RegisterX86::EDI,
+                RegisterX86::EBP,
+                RegisterX86::ESP,
+            ] {
+                hash_register(uc, &mut hash, reg);
+            }
+        }
+    }
+    hash
+}
+
+/// Whether `addr` has returned to the same register state `SPIN_CHECK_VISITS`
+/// visits after the previous check, with no guest write and no serviced call in
+/// between. Execution is deterministic, so the guest can never leave that cycle.
+fn note_block_progress(st: &mut HookState, addr: u64, regs: impl FnOnce() -> u64) -> bool {
+    let slot = &mut st.spin.0[(addr >> 2) as usize & (SPIN_SLOTS - 1)];
+    if slot.addr == addr && slot.writes == st.write_bytes && slot.calls == st.call_count {
+        slot.hits = slot.hits.saturating_add(1);
+        if slot.hits.is_multiple_of(SPIN_CHECK_VISITS) {
+            let current = regs();
+            if current == slot.regs {
+                return true;
+            }
+            slot.hits = 1;
+            slot.regs = current;
+        }
+        return false;
+    }
+    *slot = SpinSlot {
+        addr,
+        writes: st.write_bytes,
+        calls: st.call_count,
+        hits: 1,
+        regs: regs(),
+    };
+    false
 }
 
 /// One control-flow target the guest reached, and how often it was hit again.
@@ -4529,6 +4888,7 @@ pub fn emulate_function(
             };
             let mut st = calls.borrow_mut();
             *st.by_slot.entry(slot).or_insert(0) += 1;
+            st.call_count = st.call_count.saturating_add(1);
             // Attribute the call to the block it was made from: the stub's own
             // address is synthetic, so it is no jump target for the UI.
             let caller = st.last_block;
@@ -4536,9 +4896,14 @@ pub fn emulate_function(
             if is_terminating_import(&name) {
                 // These never return on a device. Letting one fall through would
                 // run code written as unreachable and can loop until the cap.
+                let why = if name == "__stack_chk_fail" {
+                    " (stack canary was overwritten)"
+                } else {
+                    ""
+                };
                 st.notes.push(format!(
-                    "the guest called {}; on a device the process would have ended here",
-                    name
+                    "the guest called {} from 0x{:x}{}; on a device the process would have ended here",
+                    name, caller, why
                 ));
                 st.aborted = Some(name.clone());
                 let _ = uc.emu_stop();
@@ -4602,6 +4967,10 @@ pub fn emulate_function(
             if calls.refused.is_some() {
                 return;
             }
+            {
+                let mut st = jni_state.borrow_mut();
+                st.call_count = st.call_count.saturating_add(1);
+            }
             if let Err(reason) = service_jni(
                 uc,
                 guest,
@@ -4619,8 +4988,9 @@ pub fn emulate_function(
         .map_err(|e| format!("Failed to hook the JNI tables: {}", e))?;
     }
 
-    if opts.capture_writes {
+    {
         let writes = Rc::clone(&state);
+        let capture_writes = opts.capture_writes;
         emu.add_mem_hook(
             HookType::MEM_WRITE,
             0,
@@ -4628,7 +4998,7 @@ pub fn emulate_function(
             move |_uc, _access, addr, size, _value| {
                 let mut st = writes.borrow_mut();
                 st.write_bytes = st.write_bytes.saturating_add(size as u64);
-                if st.write_bytes <= MAX_RECORDED_WRITE_BYTES {
+                if capture_writes && st.write_bytes <= MAX_RECORDED_WRITE_BYTES {
                     st.writes.push((addr, size as u64));
                 }
                 true
@@ -4715,6 +5085,48 @@ pub fn emulate_function(
         .map_err(|e| format!("Failed to hook the code trace: {}", e))?;
     }
 
+    // Budget and progress: the instruction count passed to emu_start is the
+    // primary deterministic cap. The wall-clock deadline is a backstop that
+    // only trips on pathologically slow host work, and a basic block re-entered
+    // with no write and no serviced call means the guest cannot leave that loop.
+    {
+        let meter = Rc::clone(&state);
+        let meter_bias = bias;
+        emu.add_block_hook(1, 0, move |uc, addr, _size| {
+            let mut st = meter.borrow_mut();
+            st.budget_blocks = st.budget_blocks.wrapping_add(1);
+            if st.timed_out || st.stuck_loop.is_some() {
+                return;
+            }
+            if st.budget_blocks % TIMEOUT_CHECK_STRIDE == 0 {
+                if let Some(deadline) = st.deadline {
+                    if Instant::now() >= deadline {
+                        st.timed_out = true;
+                        let _ = uc.emu_stop();
+                        return;
+                    }
+                }
+            }
+            if note_block_progress(&mut st, addr, || progress_hash(uc, guest)) {
+                st.stuck_loop = Some(addr.wrapping_sub(meter_bias));
+                let _ = uc.emu_stop();
+            }
+        })
+        .map_err(|e| format!("Failed to hook the block budget: {}", e))?;
+    }
+
+    // Unicorn's AArch64 model predates pointer authentication and MTE, so PAC,
+    // AUT, XPAC and stack-tag instructions stop the run as invalid. Their
+    // effect on a tag-less emulator is defined above.
+    emu.add_insn_invalid_hook(move |uc| {
+        if !matches!(guest, Guest::Arm64) {
+            return false;
+        }
+        let pc = uc.reg_read(RegisterARM64::PC).unwrap_or(0);
+        emulate_arm64_arch_insn(uc, pc)
+    })
+    .map_err(|e| format!("Failed to hook invalid instructions: {}", e))?;
+
     // Targeted stop: a code hook on the one instruction keeps `stop_at` exact
     // even when the target sits in the middle of a basic block.
     if let Some(target) = opts.stop_at {
@@ -4741,6 +5153,35 @@ pub fn emulate_function(
             ));
         }
     }
+
+    // Each bounded run gets a fresh deadline, block counter and loop-progress
+    // table; Unicorn's instruction count stays the primary stop limit.
+    let start_run = |emu: &mut Unicorn<'_, ()>, start: u64, end: u64| {
+        {
+            let mut st = state.borrow_mut();
+            st.deadline = Some(Instant::now() + Duration::from_millis(opts.timeout_ms));
+            st.budget_blocks = 0;
+            st.timed_out = false;
+            st.stuck_loop = None;
+            st.spin = SpinSlots::default();
+        }
+        let mut begin = start;
+        loop {
+            match emu.emu_start(begin, end, 0, opts.max_instructions as usize) {
+                Err(err)
+                    if matches!(guest, Guest::Arm64) && format!("{:?}", err) == "EXCEPTION" =>
+                {
+                    let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(begin);
+                    if emulate_arm64_arch_insn(emu, pc) {
+                        begin = pc.wrapping_add(4);
+                        continue;
+                    }
+                    return Err(err);
+                }
+                other => return other,
+            }
+        }
+    };
 
     // Construct-then-call: run the class's argument-less constructor first and
     // hand the object it returns to the function as this/self. The constructor
@@ -4769,16 +5210,27 @@ pub fn emulate_function(
                 ));
             } else {
                 set_up(&mut emu, guest, &[receiver], sp)?;
-                let ctor_result = emu.emu_start(
-                    ctor_start,
-                    trap,
-                    opts.timeout_ms * MILLISECOND_SCALE,
-                    opts.max_instructions as usize,
-                );
-                let ctor_fault = state.borrow_mut().fault.take();
+                let ctor_result = start_run(&mut emu, ctor_start, trap);
+                let (ctor_fault, ctor_timed_out, ctor_stuck) = {
+                    let mut st = state.borrow_mut();
+                    (st.fault.take(), st.timed_out, st.stuck_loop)
+                };
                 constructed = Some(receiver);
                 registers.insert(0, receiver);
                 match (ctor_result, ctor_fault) {
+                    (Ok(()), None) if ctor_timed_out => {
+                        construct_note = Some(format!(
+                            "constructor {} did not finish (timeout); object partly built",
+                            ctor_name
+                        ));
+                    }
+                    (Ok(()), None) if ctor_stuck.is_some() => {
+                        construct_note = Some(format!(
+                            "constructor {} got stuck in a loop at {:#x}; object partly built",
+                            ctor_name,
+                            ctor_stuck.unwrap_or(0)
+                        ));
+                    }
                     (Ok(()), None) => {}
                     (Err(e), _) => {
                         construct_note = Some(format!(
@@ -4895,13 +5347,11 @@ pub fn emulate_function(
         }
         set_up(&mut emu, guest, &args, sp)?;
         let started = bias + at + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
-        let outcome = emu.emu_start(
-            started,
-            trap,
-            opts.timeout_ms * MILLISECOND_SCALE,
-            opts.max_instructions as usize,
-        );
-        let fault = state.borrow_mut().fault.take();
+        let outcome = start_run(&mut emu, started, trap);
+        let (fault, setup_timed_out, setup_stuck) = {
+            let mut st = state.borrow_mut();
+            (st.fault.take(), st.timed_out, st.stuck_loop)
+        };
         let returned = match guest {
             Guest::Arm64 => emu.reg_read(RegisterARM64::X0).unwrap_or(0),
             Guest::Arm32 { .. } => emu.reg_read(RegisterARM::R0).unwrap_or(0),
@@ -4909,6 +5359,14 @@ pub fn emulate_function(
             Guest::X86_32 => emu.reg_read(RegisterX86::EAX).unwrap_or(0),
         };
         setup_note = Some(match (outcome, fault) {
+            (Ok(()), None) if setup_timed_out => {
+                format!("setup 0x{:x} did not finish (timeout)", at)
+            }
+            (Ok(()), None) if setup_stuck.is_some() => format!(
+                "setup 0x{:x} got stuck in a loop at {:#x}",
+                at,
+                setup_stuck.unwrap_or(0)
+            ),
             (Ok(()), None) => format!("setup 0x{:x} returned {:#x}", at, returned),
             (Err(e), _) => format!("setup 0x{:x} did not finish ({})", at, e),
             (_, Some(f)) => format!(
@@ -4963,12 +5421,7 @@ pub fn emulate_function(
 
     // Bit 0 tells Unicorn to start in Thumb state; PC itself stays even.
     let start = bias + target + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
-    let result = emu.emu_start(
-        start,
-        trap,
-        opts.timeout_ms * MILLISECOND_SCALE,
-        opts.max_instructions as usize,
-    );
+    let result = start_run(&mut emu, start, trap);
 
     let pc;
     let arg_registers: Vec<u64>;
@@ -5116,34 +5569,62 @@ pub fn emulate_function(
     });
     let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
 
-    let (stop_reason, returned) = match result {
+    let (stop_reason, returned, stop_note) = match result {
         Ok(()) => {
+            let stuck = state.borrow().stuck_loop;
             if let Some(target) = state.borrow().target_hit {
-                (format!("reached target 0x{:x}", target), false)
+                (format!("reached target 0x{:x}", target), false, None)
             } else if jni_refused {
-                ("jni_unsupported".to_string(), false)
+                ("jni_unsupported".to_string(), false, None)
             } else if st_fault.is_some() {
-                ("unmapped_access".to_string(), false)
+                ("unmapped_access".to_string(), false, None)
             } else if state.borrow().bad_branch.is_some() {
-                ("bad_branch".to_string(), false)
+                ("bad_branch".to_string(), false, None)
             } else if state.borrow().aborted.is_some() {
-                ("aborted".to_string(), false)
+                ("aborted".to_string(), false, None)
+            } else if state.borrow().timed_out {
+                ("timeout".to_string(), false, None)
+            } else if let Some(at) = stuck {
+                (
+                    "stuck_loop".to_string(),
+                    false,
+                    Some(format!(
+                        "stuck in a loop at 0x{:x}: register state repeated after {} block visits with no memory write or call; likely a spin wait or lock loop — pass setup/args",
+                        at, SPIN_CHECK_VISITS
+                    )),
+                )
             } else if pc == trap {
-                ("returned".to_string(), true)
+                ("returned".to_string(), true, None)
             } else {
-                ("instruction_limit".to_string(), false)
+                ("instruction_limit".to_string(), false, None)
             }
         }
         Err(err) => {
             let text = format!("{:?}", err);
-            if text.contains("TIMEOUT") {
-                ("timeout".to_string(), false)
+            if state.borrow().timed_out {
+                ("timeout".to_string(), false, None)
+            } else if text.contains("EXCEPTION") {
+                let at = pc.wrapping_sub(bias);
+                match trap_instruction_name(&emu, guest, pc) {
+                    Some(trap) => (
+                        "aborted".to_string(),
+                        false,
+                        Some(format!(
+                            "the guest executed {} from 0x{:x}; on a device the process would have ended here",
+                            trap, at
+                        )),
+                    ),
+                    None => (format!("error: {}", text), false, None),
+                }
             } else {
-                (format!("error: {}", text), false)
+                (format!("error: {}", text), false, None)
             }
         }
     };
     let mut st_notes = st_notes;
+    if let Some(note) = stop_note {
+        st_notes.push(note);
+    }
     for note in jni_notes {
         if !st_notes.contains(&note) {
             st_notes.push(note);
