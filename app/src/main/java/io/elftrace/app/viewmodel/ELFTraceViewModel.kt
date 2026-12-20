@@ -7,6 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.ApkArchive
 import io.elftrace.app.core.BinaryExport
+import io.elftrace.app.core.BrowserState
+import io.elftrace.app.core.defaultBrowseDirectory
+import io.elftrace.app.core.deviceBrowseRoot
+import io.elftrace.app.core.listDirectory
+import io.elftrace.app.core.parentDirectory
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.db.BookmarkRecord
@@ -626,6 +631,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _apkError = MutableStateFlow<String?>(null)
     val apkError: StateFlow<String?> = _apkError.asStateFlow()
 
+    /** True while the Files tab shows the archive tree instead of the file workspace. */
+    private val _apkExplorerVisible = MutableStateFlow(false)
+    val apkExplorerVisible: StateFlow<Boolean> = _apkExplorerVisible.asStateFlow()
+
+    /** Current folder inside the open archive; survives tab switches and file loads. */
+    private val _apkDir = MutableStateFlow("")
+    val apkDir: StateFlow<String> = _apkDir.asStateFlow()
+
     fun openApk(path: String) {
         _apkError.value = null
         viewModelScope.launch(nativeDispatcher) {
@@ -637,6 +650,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _apkEntries.value = emptyList()
                 _apkOpen.value = false
                 _apkPath.value = null
+                _apkExplorerVisible.value = false
+                _apkDir.value = ""
                 _apkError.value = failure.message ?: "Cannot open APK"
                 return@launch
             }
@@ -646,11 +661,27 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _apkPath.value = path
             _apkEntries.value = entries
             _apkOpen.value = true
+            _apkDir.value = ""
+            _apkExplorerVisible.value = true
         }
+    }
+
+    fun showApkExplorer() {
+        if (_apkOpen.value) _apkExplorerVisible.value = true
+    }
+
+    fun hideApkExplorer() {
+        _apkExplorerVisible.value = false
+    }
+
+    fun setApkDir(dir: String) {
+        _apkDir.value = dir
     }
 
     fun closeApk() {
         _apkOpen.value = false
+        _apkExplorerVisible.value = false
+        _apkDir.value = ""
         _apkEntries.value = emptyList()
         _apkPath.value = null
         viewModelScope.launch(nativeDispatcher) {
@@ -658,6 +689,50 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             apkArchive = null
             try { archive?.close() } catch (_: Throwable) {}
         }
+    }
+
+    private val _browserState = MutableStateFlow(BrowserState())
+    val browserState: StateFlow<BrowserState> = _browserState.asStateFlow()
+    private var browserJob: Job? = null
+
+    fun browseTo(path: String) {
+        val dir = File(path)
+        val resolved = dir.absolutePath
+        browserJob?.cancel()
+        _browserState.value = _browserState.value.copy(path = resolved, loading = true, error = null)
+        browserJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { listDirectory(dir) }
+            if (_browserState.value.path != resolved) return@launch
+            result.fold(
+                onSuccess = { entries ->
+                    _browserState.value = BrowserState(path = resolved, entries = entries, loading = false, error = null)
+                },
+                onFailure = { failure ->
+                    _browserState.value = BrowserState(
+                        path = resolved,
+                        entries = emptyList(),
+                        loading = false,
+                        error = failure.message ?: "Cannot read folder"
+                    )
+                }
+            )
+        }
+    }
+
+    fun browseDefault() {
+        browseTo(defaultBrowseDirectory(deviceBrowseRoot()))
+    }
+
+    fun browseUp() {
+        val parent = parentDirectory(_browserState.value.path)
+        if (parent != null) browseTo(parent)
+    }
+
+    fun refreshBrowser() {
+        val path = _browserState.value.path.ifBlank {
+            defaultBrowseDirectory(deviceBrowseRoot())
+        }
+        browseTo(path)
     }
 
     fun decodeAxml(entryPath: String): String {

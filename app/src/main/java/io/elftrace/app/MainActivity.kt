@@ -70,9 +70,11 @@ class MainActivity : ComponentActivity() {
                 val hermes by viewModel.hermesSummary.collectAsState()
                 val hermesActive = hermes != null
                 val apkOpen by viewModel.apkOpen.collectAsState()
-                LaunchedEffect(apkOpen) {
-                    if (apkOpen && (viewModel.currentScreen.value == Screen.Code ||
-                            viewModel.currentScreen.value == Screen.Plugins)) {
+                val apkPath by viewModel.apkPath.collectAsState()
+                val apkExplorerVisible by viewModel.apkExplorerVisible.collectAsState()
+                LaunchedEffect(apkOpen, apkPath, apkExplorerVisible) {
+                    if (apkOpen && apkExplorerVisible &&
+                        viewModel.currentScreen.value != Screen.Files) {
                         viewModel.navigateTo(Screen.Files)
                     }
                 }
@@ -97,8 +99,8 @@ class MainActivity : ComponentActivity() {
                             currentScreen = currentScreen,
                             onNavigate = viewModel::navigateTo,
                             colors = colors,
-                            hidePlugins = hermesActive || apkOpen,
-                            hideCode = apkOpen
+                            hidePlugins = hermesActive,
+                            hideCode = false
                         )
                     }
                 ) { innerPadding ->

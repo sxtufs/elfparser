@@ -100,22 +100,18 @@ private fun hexDump(bytes: ByteArray, limit: Int = 8192): String {
 @Composable
 fun ApkExplorer(
     viewModel: ELFTraceViewModel,
-    archivePath: String?,
     entries: List<ApkEntry>,
-    onClose: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val archiveName = archivePath?.substringAfterLast('/') ?: "archive"
-
-    var currentDir by remember(archivePath) { mutableStateOf("") }
+    val currentDir by viewModel.apkDir.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var xmlView by remember { mutableStateOf<Pair<String, String>?>(null) }
     var fileView by remember { mutableStateOf<Triple<String, ByteArray, Boolean>?>(null) }
 
     BackHandler(enabled = currentDir.isNotEmpty()) {
-        currentDir = currentDir.substringBeforeLast('/', "")
+        viewModel.setApkDir(currentDir.substringBeforeLast('/', ""))
     }
 
     val listing = remember(entries, currentDir) { listingAt(entries, currentDir) }
@@ -132,7 +128,7 @@ fun ApkExplorer(
                     } else {
                         viewModel.setApkSource(null)
                         viewModel.loadElf(file.absolutePath, entry.name)
-                        viewModel.closeApk()
+                        viewModel.hideApkExplorer()
                         viewModel.navigateTo(Screen.Code)
                     }
                 }
@@ -146,7 +142,7 @@ fun ApkExplorer(
                     } else {
                         viewModel.setApkSource(null)
                         viewModel.loadHermes(file.absolutePath, entry.name)
-                        viewModel.closeApk()
+                        viewModel.hideApkExplorer()
                         viewModel.navigateTo(Screen.Code)
                     }
                 }
@@ -188,34 +184,6 @@ fun ApkExplorer(
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = archiveName,
-                    color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${entries.size} files",
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
-                )
-            }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = "Close archive", tint = colors.textSecondary)
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
         // Breadcrumb: Root > folder > subfolder
         val segments = currentDir.split('/').filter { it.isNotEmpty() }
         Row(
@@ -235,7 +203,7 @@ fun ApkExplorer(
                 fontWeight = if (segments.isEmpty()) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .clickable { currentDir = "" }
+                    .clickable { viewModel.setApkDir("") }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
             segments.forEachIndexed { index, segment ->
@@ -254,7 +222,7 @@ fun ApkExplorer(
                     fontWeight = if (index == segments.lastIndex) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { currentDir = targetDir }
+                        .clickable { viewModel.setApkDir(targetDir) }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
@@ -283,7 +251,7 @@ fun ApkExplorer(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.surface)
-                            .clickable { currentDir = currentDir.substringBeforeLast('/', "") }
+                            .clickable { viewModel.setApkDir(currentDir.substringBeforeLast('/', "")) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -305,7 +273,7 @@ fun ApkExplorer(
                         .clip(RoundedCornerShape(8.dp))
                         .background(colors.surface)
                         .clickable {
-                            currentDir = if (currentDir.isEmpty()) folder else "$currentDir/$folder"
+                            viewModel.setApkDir(if (currentDir.isEmpty()) folder else "$currentDir/$folder")
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
