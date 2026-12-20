@@ -589,9 +589,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         if (showXrefDialog) {
             val count = xrefsList.size
             val countText = when (count) {
-                0 -> "No callers found"
-                1 -> "1 caller found"
-                else -> "$count callers found"
+                0 -> "No references found"
+                1 -> "1 reference found"
+                else -> "$count references found"
             }
             AlertDialog(onDismissRequest = { showXrefDialog = false }) {
                 Surface(

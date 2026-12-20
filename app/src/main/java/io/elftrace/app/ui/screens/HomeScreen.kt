@@ -529,8 +529,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 .fillMaxWidth()
                                                 .clickable {
                                                     showBookmarksDialog = false
-                                                    viewModel.navigateTo(Screen.Code)
                                                     viewModel.selectFunction(bookmark.address, bookmark.name)
+                                                    viewModel.navigateTo(Screen.Code)
                                                 }
                                                 .padding(vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically

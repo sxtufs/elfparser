@@ -26,6 +26,10 @@ class EmulationTextTest {
             prettyStopReason("jni_unsupported")
         )
         assertEquals("Stopped at the time limit", prettyStopReason("timeout"))
+        assertEquals(
+            "Stopped in a loop that made no progress",
+            prettyStopReason("stuck_loop")
+        )
     }
 
     @Test
@@ -56,6 +60,7 @@ class EmulationTextTest {
         assertFalse(isFaultStop("returned"))
         assertFalse(isFaultStop("instruction_limit"))
         assertFalse(isFaultStop("timeout"))
+        assertFalse(isFaultStop("stuck_loop"))
         assertFalse(isFaultStop("aborted"))
         assertFalse(isFaultStop("jni_unsupported"))
     }

@@ -87,6 +87,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _navStack = MutableStateFlow<List<NavPoint>>(emptyList())
 
+    /**
+     * Where a jump into Code came from, so backing out of the first function in
+     * that jump returns to the tab (and sub-tab) the user jumped from.
+     */
+    data class ScreenReturn(val screen: Screen, val codeSubTab: Int, val analysisSubTab: Int)
+
+    private val _returnStack = MutableStateFlow<List<ScreenReturn>>(emptyList())
+
     private val _canGoBack = MutableStateFlow(false)
     val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
 
@@ -455,7 +463,24 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val selectedSymbolName: StateFlow<String> = _selectedSymbolName.asStateFlow()
 
     fun navigateTo(screen: Screen) {
+        if (screen == _currentScreen.value) return
+        // A jump into Code records its origin in recordReturnOrigin; any other
+        // tab change is a fresh start, so stale return points must go.
+        if (screen != Screen.Code) {
+            _returnStack.value = emptyList()
+            _canGoBack.value = _navStack.value.isNotEmpty()
+        }
         _currentScreen.value = screen
+    }
+
+    /** Remember the current tab before jumping to a function in Code. */
+    private fun recordReturnOrigin() {
+        if (_currentScreen.value == Screen.Code) return
+        val entry = ScreenReturn(_currentScreen.value, codeSubTab.value, analysisSubTab.value)
+        if (_returnStack.value.lastOrNull() != entry) {
+            _returnStack.value = (_returnStack.value + entry).takeLast(32)
+        }
+        _canGoBack.value = true
     }
 
     override fun onCleared() {
@@ -523,6 +548,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val b = newBridge
 
         _navStack.value = emptyList()
+        _returnStack.value = emptyList()
         _canGoBack.value = false
 
         // Drop reports from the previous binary so the Plugins tab starts
@@ -878,6 +904,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun openHermesCall(ref: HermesFunctionRef) {
         clearHermesCalls()
         pushHermesNav(ref.functionId)
+        recordReturnOrigin()
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(ref.functionId, ref.name, ref.functionOffset)
@@ -928,6 +955,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun openHermesXref(xref: HermesStringXref) {
         clearHermesStringXrefs()
         pushHermesNav(xref.functionId)
+        recordReturnOrigin()
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(xref.functionId, xref.name, xref.functionOffset)
@@ -1042,6 +1070,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * is the case when a string xref jumps to it.
      */
     fun selectHermesFunction(id: Int, name: String? = null, offset: Long? = null) {
+        recordReturnOrigin()
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge ?: return@launch
             var fn = resolveHermesFunction(id, name, _hermesFunctions.value) { needle ->
@@ -1261,6 +1290,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun selectFunction(address: Long, name: String, pushHistory: Boolean = true) {
         if (pushHistory) {
+            recordReturnOrigin()
             // Only the Flowchart keeps a call chain for its ← button. A jump
             // from the symbol list, an xref or a string leaves that chain, so
             // the arrow must not offer a caller you are no longer under.
@@ -1309,15 +1339,25 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(address, functionNameFor(address))
     }
 
-    /** Leave the current function and show the previous one. */
+    /** Leave the current function and show the previous one, or the tab we jumped from. */
     fun goBack(): Boolean {
         val stack = _navStack.value
-        if (stack.isEmpty()) return false
-        val prev = stack.last()
-        _navStack.value = stack.dropLast(1)
-        _canGoBack.value = _navStack.value.isNotEmpty()
-        selectFunction(prev.address, prev.name, pushHistory = false)
-        syncFlowchartHistoryAfterBack(prev.address)
+        if (stack.isNotEmpty()) {
+            val prev = stack.last()
+            _navStack.value = stack.dropLast(1)
+            _canGoBack.value = _navStack.value.isNotEmpty() || _returnStack.value.isNotEmpty()
+            selectFunction(prev.address, prev.name, pushHistory = false)
+            syncFlowchartHistoryAfterBack(prev.address)
+            return true
+        }
+        val returns = _returnStack.value
+        if (returns.isEmpty()) return false
+        val prev = returns.last()
+        _returnStack.value = returns.dropLast(1)
+        _canGoBack.value = _returnStack.value.isNotEmpty()
+        _currentScreen.value = prev.screen
+        codeSubTab.value = prev.codeSubTab
+        analysisSubTab.value = prev.analysisSubTab
         return true
     }
 

@@ -15,6 +15,7 @@ internal fun prettyStopReason(reason: String): String {
         "aborted" -> "The program would have terminated here"
         "jni_unsupported" -> "Stopped on a JNI call the host cannot make"
         "timeout" -> "Stopped at the time limit"
+        "stuck_loop" -> "Stopped in a loop that made no progress"
         "READ_UNMAPPED" -> "Stopped reading unmapped memory"
         "WRITE_UNMAPPED" -> "Stopped writing unmapped memory"
         "INSN_INVALID" -> "Stopped on an instruction the CPU rejects"
