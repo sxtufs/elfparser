@@ -447,10 +447,7 @@ impl Emulation {
             ArchKind::X86_64 => "rdi",
             ArchKind::X86_32 => "the first stack slot",
         };
-        Some(format!(
-            "this/self ({}) is null; no arguments were passed",
-            this
-        ))
+        Some(format!("{} (this/self) = 0x0; no arguments supplied", this))
     }
 }
 
@@ -1609,7 +1606,7 @@ fn clamp_span(value: usize, notes: &mut Vec<String>) -> usize {
     let cap = MAX_STUB_XFER as usize;
     if value > cap {
         notes.push(format!(
-            "printf: a width or precision of {value} is clamped to {cap}"
+            "printf: width or precision {value} clamped to {cap}"
         ));
         cap
     } else {
@@ -1849,7 +1846,7 @@ fn format_guest(
 ) -> String {
     let len = c_str_len(uc, fmt);
     if len == 0 {
-        notes.push(format!("printf: format string at {fmt:#x} is unreadable"));
+        notes.push(format!("printf: format string at {fmt:#x} unreadable"));
         return String::new();
     }
     let bytes = read_span(uc, fmt, len);
@@ -2046,7 +2043,7 @@ fn format_guest(
             b's' => {
                 let addr = args.next(uc);
                 if addr == 0 {
-                    notes.push("printf: a %s argument is null; printed nothing".into());
+                    notes.push("printf: null %s argument; emitted nothing".into());
                     String::new()
                 } else {
                     let text = read_span(uc, addr, c_str_len(uc, addr))
@@ -2070,7 +2067,7 @@ fn format_guest(
             }
             other => {
                 notes.push(format!(
-                    "printf: %{} is unsupported; the output after it was not produced",
+                    "printf: %{} unsupported; remaining output omitted",
                     other as char
                 ));
                 out.push_str(&format!("%{other}", other = other as char));
@@ -2080,7 +2077,7 @@ fn format_guest(
         out.push_str(&text);
         if out.len() > MAX_STUB_XFER as usize {
             notes.push(format!(
-                "printf: output exceeds the {MAX_STUB_XFER}-byte stub limit; it was cut there"
+                "printf: output truncated at {MAX_STUB_XFER}-byte stub limit"
             ));
             out.truncate(MAX_STUB_XFER as usize);
             break;
@@ -2119,16 +2116,15 @@ fn service_print(
                 let wrote = write_span(uc, dst, &bytes[..cap]);
                 if wrote < cap as u64 {
                     notes.push(format!(
-                        "printf: no writable memory at {:#x} ({} of {cap} bytes)",
-                        dst + wrote,
+                        "printf: unwritable memory at {:#x} ({} of {cap} bytes written)",
+                        dst.saturating_add(wrote),
                         cap as u64 - wrote
                     ));
                 }
             }
             if limit == u64::MAX || limit > 0 {
-                let end = dst + cap as u64;
-                if write_span(uc, end, &[0]) == 0 && limit == u64::MAX {
-                    // An unbounded sprintf still terminates; nothing to add.
+                if let Some(end) = dst.checked_add(cap as u64) {
+                    write_span(uc, end, &[0]);
                 }
             }
         }
@@ -2289,7 +2285,7 @@ fn service_allocator(
             let y = read_span(uc, b, len);
             if x.len() < len as usize || y.len() < len as usize {
                 notes.push(format!(
-                    "memcmp: only {} of {len} bytes are readable at {a:#x}/{b:#x}",
+                    "memcmp: only {} of {len} bytes readable at {a:#x}/{b:#x}",
                     x.len().min(y.len())
                 ));
             }
@@ -2320,7 +2316,7 @@ fn service_allocator(
                         }
                     }
                     _ => {
-                        notes.push(format!("compare: memory at {a:#x}/{b:#x} is unreadable"));
+                        notes.push(format!("compare: unreadable memory at {a:#x}/{b:#x}"));
                         break;
                     }
                 }
@@ -2410,7 +2406,10 @@ fn service_allocator(
             let align = if align == 0 {
                 HEAP_ALIGN
             } else {
-                align.next_power_of_two().min(0x1_0000)
+                align
+                    .checked_next_power_of_two()
+                    .unwrap_or(0x1_0000)
+                    .min(0x1_0000)
             };
             heap.alloc_aligned(size, align)
         }
@@ -2440,7 +2439,7 @@ fn service_allocator(
 
 fn note_capped(notes: &mut Vec<String>, what: &str, len: u64) -> u64 {
     notes.push(format!(
-        "{what}: {len} bytes exceeds the {MAX_STUB_XFER}-byte stub limit; only the first {MAX_STUB_XFER} were touched"
+        "{what}: {len} bytes exceeds {MAX_STUB_XFER}-byte stub limit; {MAX_STUB_XFER} bytes processed"
     ));
     MAX_STUB_XFER
 }
@@ -2453,9 +2452,12 @@ fn read_span(uc: &Unicorn<'_, ()>, addr: u64, len: u64) -> Vec<u8> {
     let mut out = Vec::new();
     let mut done = 0;
     while done < len {
+        let Some(at) = addr.checked_add(done) else {
+            return out;
+        };
         let mut step = (len - done).min(0x1000);
         loop {
-            match uc.mem_read_as_vec(addr + done, step as usize) {
+            match uc.mem_read_as_vec(at, step as usize) {
                 Ok(bytes) => {
                     out.extend_from_slice(&bytes);
                     done += step;
@@ -2474,9 +2476,12 @@ fn read_span(uc: &Unicorn<'_, ()>, addr: u64, len: u64) -> Vec<u8> {
 fn write_span(uc: &mut Unicorn<'_, ()>, addr: u64, bytes: &[u8]) -> u64 {
     let mut done = 0usize;
     while done < bytes.len() {
+        let Some(at) = addr.checked_add(done as u64) else {
+            return done as u64;
+        };
         let mut step = (bytes.len() - done).min(0x1000);
         loop {
-            match uc.mem_write(addr + done as u64, &bytes[done..done + step]) {
+            match uc.mem_write(at, &bytes[done..done + step]) {
                 Ok(()) => {
                     done += step;
                     break;
@@ -2498,7 +2503,7 @@ fn copy_range(uc: &mut Unicorn<'_, ()>, dst: u64, src: u64, len: u64, notes: &mu
         let bytes = read_span(uc, src + done, step);
         if bytes.is_empty() {
             notes.push(format!(
-                "copy stopped: no readable memory at {:#x} ({step} bytes)",
+                "copy: unreadable memory at {:#x} ({step} bytes)",
                 src + done
             ));
             return;
@@ -2506,7 +2511,7 @@ fn copy_range(uc: &mut Unicorn<'_, ()>, dst: u64, src: u64, len: u64, notes: &mu
         let wrote = write_span(uc, dst + done, &bytes);
         if wrote < bytes.len() as u64 {
             notes.push(format!(
-                "copy stopped: no writable memory at {:#x} ({} of {} bytes)",
+                "copy: unwritable memory at {:#x} ({} of {} bytes written)",
                 dst + done + wrote,
                 wrote,
                 bytes.len()
@@ -2515,7 +2520,7 @@ fn copy_range(uc: &mut Unicorn<'_, ()>, dst: u64, src: u64, len: u64, notes: &mu
         }
         if bytes.len() as u64 != step {
             notes.push(format!(
-                "copy stopped: readable memory ends at {:#x}",
+                "copy: readable memory ends at {:#x}",
                 src + done + bytes.len() as u64
             ));
             return;
@@ -2532,7 +2537,7 @@ fn fill_range(uc: &mut Unicorn<'_, ()>, dst: u64, value: u8, len: u64, notes: &m
         let wrote = write_span(uc, dst + done, &block[..step as usize]);
         if wrote < step {
             notes.push(format!(
-                "fill stopped: no writable memory at {:#x} ({} of {step} bytes)",
+                "fill: unwritable memory at {:#x} ({} of {step} bytes written)",
                 dst + done + wrote,
                 step - wrote
             ));
@@ -2747,8 +2752,7 @@ const JNI_ARRAY_TYPES: [(&str, u64); 8] = [
 /// Guest memory an array's elements live in: zeroed, so a fresh array reads as
 /// the zeros a real JVM would hand out.
 const JNI_ARRAY_ARENA: u64 = 1 << 20;
-const JNI_HANDLE_LIMIT: u64 = 0xEFF;
-const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
+const JNI_HANDLE_LIMIT: u64 = 0xFFF;
 
 /// The dispatch table a JNI entry point takes as its first argument, when
 /// `address` is one: `JNI_OnLoad`/`JNI_OnUnload` take the `JavaVM`, a `Java_*`
@@ -3002,7 +3006,7 @@ fn service_jni(
                 ));
             }
             let index = calls.strings.len() as u64;
-            if index >= 0xFFFF {
+            if index > JNI_HANDLE_LIMIT {
                 return Err(
                     "JNI NewStringUTF is not available: too many strings in one run".into(),
                 );
@@ -3584,8 +3588,7 @@ fn service_jni(
         }
         _ => {
             return Err(format!(
-                "JNI {} is not available in the emulator: it needs a real class, method or \
-                 object from a live JVM",
+                "JNI {} unavailable: requires a live JVM class, method or object",
                 jni_slot_name(table, slot)
             ))
         }
@@ -3620,8 +3623,8 @@ fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
             "JNI array operation is not available: the array argument was null".to_string(),
         );
     }
-    if (JNI_ARRAY_HANDLE_BASE..JNI_ARRAY_HANDLE_BASE + JNI_HANDLE_LIMIT).contains(&handle) {
-        if let Some(array) = calls.arrays.get((handle - JNI_ARRAY_HANDLE_BASE) as usize) {
+    if let Some(index) = handle_index(handle, JNI_ARRAY_HANDLE_BASE) {
+        if let Some(array) = calls.arrays.get(index) {
             return Ok(array);
         }
     }
@@ -3671,7 +3674,7 @@ fn jni_new_string(
     called: &str,
 ) -> Result<u64, String> {
     let index = calls.strings.len() as u64;
-    if index >= 0xFFFF {
+    if index > JNI_HANDLE_LIMIT {
         return Err(format!(
             "JNI {} is not available: too many strings in one run",
             called
@@ -3925,13 +3928,8 @@ fn class_matches(class: &str, target: &str) -> bool {
 /// Resolve a `jstring` handle to the guest address it stands for. Anything the
 /// run did not create is refused: the emulator has no string objects of its own.
 fn jni_string_ptr(calls: &JniCalls, handle: u64) -> Result<u64, String> {
-    // The index lives in the low 16 bits, so the base is compared with them
-    // cleared; comparing them too made every string past the first unresolvable.
-    if handle & JNI_STRING_HANDLE_TAG == JNI_STRING_HANDLE_BASE & JNI_STRING_HANDLE_TAG {
-        if let Some(at) = calls
-            .strings
-            .get((handle & !JNI_STRING_HANDLE_TAG) as usize)
-        {
+    if let Some(index) = handle_index(handle, JNI_STRING_HANDLE_BASE) {
+        if let Some(at) = calls.strings.get(index) {
             return Ok(*at);
         }
     }
@@ -4894,7 +4892,7 @@ pub fn emulate_function(
     let mut tls_note: Option<String> = None;
     if let Err(e) = tls {
         tls_note = Some(format!(
-            "no thread pointer for this architecture: {}; a stack-protector canary read will fault",
+            "no thread pointer for this architecture: {}; stack-protector canary reads will fault",
             e
         ));
     } else if matches!(guest, Guest::X86_32) {
@@ -4902,7 +4900,7 @@ pub fn emulate_function(
         // reports that register as a no-op), so the i386 guest has no thread
         // pointer to read; say so rather than let the block look usable.
         tls_note = Some(
-            "i386 has no settable thread pointer here: %gs still points at 0, so a canary read faults at its offset"
+            "i386: no settable thread pointer (%gs base = 0x0); stack-protector canary reads fault at their offset"
                 .to_string(),
         );
     }
@@ -5014,7 +5012,11 @@ pub fn emulate_function(
         }
         emu.mem_write(at, &bytes)
             .map_err(|e| format!("Failed to write the string argument: {}", e))?;
-        let handle = JNI_STRING_HANDLE_BASE | arg_strings.len() as u64;
+        let handle_number = arg_strings.len() as u64;
+        if handle_number > JNI_HANDLE_LIMIT {
+            return Err("string_args do not fit in one run".to_string());
+        }
+        let handle = JNI_STRING_HANDLE_BASE | handle_number;
         arg_strings.push(at);
         arg_string_handles.push((*index, handle));
     }
@@ -5207,7 +5209,7 @@ pub fn emulate_function(
                 // a bad pointer, so stop now instead of walking zero padding.
                 let mut st = calls.borrow_mut();
                 st.notes.push(format!(
-                    "reached import stub slot {} at {:#x}, which no relocation targets; the branch came from a bad pointer",
+                    "import stub slot {} at {:#x}: no relocation target; branch from invalid pointer",
                     slot, addr
                 ));
                 st.bad_branch = Some(addr);
@@ -5225,12 +5227,12 @@ pub fn emulate_function(
                 // These never return on a device. Letting one fall through would
                 // run code written as unreachable and can loop until the cap.
                 let why = if name == "__stack_chk_fail" {
-                    " (stack canary was overwritten)"
+                    " (stack canary overwritten)"
                 } else {
                     ""
                 };
                 st.notes.push(format!(
-                    "the guest called {} from 0x{:x}{}; on a device the process would have ended here",
+                    "{} called from 0x{:x}{}; process terminates on device",
                     name, caller, why
                 ));
                 st.aborted = Some(name.clone());
@@ -5262,7 +5264,7 @@ pub fn emulate_function(
                 // `while (fgets(..))` loop never ends. Answer failure instead and
                 // say which name is missing, once each.
                 const NOTE_LIMIT: usize = 12;
-                let note = format!("{} is not serviced; it returns 0", name);
+                let note = format!("{}: not modeled; returns 0", name);
                 if st.notes.len() < NOTE_LIMIT && !st.notes.contains(&note) {
                     st.notes.push(note);
                 }
@@ -5359,10 +5361,13 @@ pub fn emulate_function(
             {
                 // Unicorn discards the store that hit a protection fault even
                 // after the hook widens permissions, so apply it ourselves.
+                // A store wider than 8 bytes cannot be rebuilt from the hook
+                // value, so it stops with a fault instead of landing half.
                 if access != MemType::WRITE_PROT
-                    || uc
-                        .mem_write(addr, &(value as u64).to_le_bytes()[..size.clamp(1, 8)])
-                        .is_ok()
+                    || (size <= 8
+                        && uc
+                            .mem_write(addr, &(value as u64).to_le_bytes()[..size.clamp(1, 8)])
+                            .is_ok())
                 {
                     return true;
                 }
@@ -5520,7 +5525,7 @@ pub fn emulate_function(
     if opts.construct_this {
         if !registers.is_empty() {
             construct_note =
-                Some("construct_this ignored: arguments given, first is this/self".to_string());
+                Some("construct_this ignored: arguments supplied; arg0 is this/self".to_string());
         } else if let Some((ctor, ctor_name)) = constructor_for(raw, target) {
             // A C++ constructor expects the caller's allocation in this/self
             // (its own `new` lives at the call site), so allocate one here: real
@@ -5533,7 +5538,7 @@ pub fn emulate_function(
                 );
             if receiver == 0 {
                 construct_note = Some(format!(
-                    "construct_this: no heap space for a {} byte object; this/self stays null",
+                    "construct_this: heap exhausted; no {} byte object allocated; this/self = 0x0",
                     CONSTRUCT_OBJECT_SIZE
                 ));
             } else {
@@ -5548,13 +5553,13 @@ pub fn emulate_function(
                 match (ctor_result, ctor_fault) {
                     (Ok(()), None) if ctor_timed_out => {
                         construct_note = Some(format!(
-                            "constructor {} did not finish (timeout); object partly built",
+                            "constructor {}: timeout; object partially initialized",
                             ctor_name
                         ));
                     }
                     (Ok(()), None) if ctor_stuck.is_some() => {
                         construct_note = Some(format!(
-                            "constructor {} got stuck in a loop at {:#x}; object partly built",
+                            "constructor {}: stuck loop at {:#x}; object partially initialized",
                             ctor_name,
                             ctor_stuck.unwrap_or(0)
                         ));
@@ -5562,13 +5567,13 @@ pub fn emulate_function(
                     (Ok(()), None) => {}
                     (Err(e), _) => {
                         construct_note = Some(format!(
-                            "constructor {} did not finish ({}); object partly built",
+                            "constructor {}: {}; object partially initialized",
                             ctor_name, e
                         ));
                     }
                     (_, Some(fault)) => {
                         construct_note = Some(format!(
-                            "constructor {} faulted: {} at {:#x}; object partly built",
+                            "constructor {}: {} fault at {:#x}; object partially initialized",
                             ctor_name, fault.access, fault.address
                         ));
                     }
@@ -5587,8 +5592,8 @@ pub fn emulate_function(
             st.last_block = 0;
         } else {
             construct_note = Some(format!(
-                "construct_this: no argument-less C++ constructor in the symbol table for {:#x}; \
-                 this/self stays null",
+                "construct_this: no zero-argument C++ constructor for {:#x} in the symbol table; \
+                 this/self = 0x0",
                 target
             ));
         }
@@ -5619,7 +5624,7 @@ pub fn emulate_function(
             });
         } else {
             state.borrow_mut().notes.push(format!(
-                "JNI table not supplied: arguments were given, so the first one is the {} pointer",
+                "JNI table not supplied: arguments given; arg0 used as {} pointer",
                 if table == JniTable::Vm {
                     "JavaVM"
                 } else {
@@ -5687,20 +5692,15 @@ pub fn emulate_function(
             Guest::X86_32 => emu.reg_read(RegisterX86::EAX).unwrap_or(0),
         };
         setup_note = Some(match (outcome, fault) {
-            (Ok(()), None) if setup_timed_out => {
-                format!("setup 0x{:x} did not finish (timeout)", at)
-            }
+            (Ok(()), None) if setup_timed_out => format!("setup 0x{:x}: timeout", at),
             (Ok(()), None) if setup_stuck.is_some() => format!(
-                "setup 0x{:x} got stuck in a loop at {:#x}",
+                "setup 0x{:x}: stuck loop at {:#x}",
                 at,
                 setup_stuck.unwrap_or(0)
             ),
-            (Ok(()), None) => format!("setup 0x{:x} returned {:#x}", at, returned),
-            (Err(e), _) => format!("setup 0x{:x} did not finish ({})", at, e),
-            (_, Some(f)) => format!(
-                "setup 0x{:x} faulted at {:#x} ({})",
-                at, f.address, f.access
-            ),
+            (Ok(()), None) => format!("setup 0x{:x} -> {:#x}", at, returned),
+            (Err(e), _) => format!("setup 0x{:x}: {}", at, e),
+            (_, Some(f)) => format!("setup 0x{:x}: {} fault at {:#x}", at, f.access, f.address),
         });
         let mut st = state.borrow_mut();
         st.writes.clear();
@@ -5918,7 +5918,7 @@ pub fn emulate_function(
                     "stuck_loop".to_string(),
                     false,
                     Some(format!(
-                        "stuck in a loop at 0x{:x}: register state repeated after {} block visits with no memory write or call; likely a spin wait or lock loop — pass setup/args",
+                        "stuck loop at 0x{:x}: register state unchanged after {} block visits without memory write or call; spin wait or lock loop (supply setup/args)",
                         at, SPIN_CHECK_VISITS
                     )),
                 )
@@ -5939,7 +5939,7 @@ pub fn emulate_function(
                         "aborted".to_string(),
                         false,
                         Some(format!(
-                            "the guest executed {} from 0x{:x}; on a device the process would have ended here",
+                            "{} executed from 0x{:x}; process terminates on device",
                             trap, at
                         )),
                     ),
@@ -5963,7 +5963,7 @@ pub fn emulate_function(
         st_notes.insert(
             0,
             format!(
-                "this/self is a synthetic zeroed 4 KiB block at {:#x}; field reads return 0",
+                "this/self: synthetic zeroed 4 KiB block at {:#x}; field reads return 0",
                 heap_base
             ),
         );
@@ -5971,8 +5971,7 @@ pub fn emulate_function(
     // VFP runs (FPEXC.EN is set at load), so an invalid instruction here is a
     // genuinely unsupported encoding, or a Thumb veneer entered in ARM mode.
     if guest.kind() == ArchKind::Arm32 && stop_reason.contains("INSN_INVALID") {
-        st_notes
-            .push("ARM32: unsupported instruction encoding, not VFP (which does run)".to_string());
+        st_notes.push("ARM32: unsupported instruction encoding (VFP is enabled)".to_string());
     }
 
     Ok(Emulation {
@@ -6214,5 +6213,71 @@ mod merge_ranges_tests {
             merge_ranges(vec![(0x100, 0x200), (0x200, 0x300)]),
             vec![(0x100, 0x300)]
         );
+    }
+}
+
+#[cfg(test)]
+mod jni_handle_tests {
+    use super::*;
+
+    #[test]
+    fn handle_indices_cover_twelve_bits_without_touching_the_next_base() {
+        assert_eq!(
+            handle_index(JNI_STRING_HANDLE_BASE | 0xFF, JNI_STRING_HANDLE_BASE),
+            Some(0xFF)
+        );
+        assert_eq!(
+            handle_index(JNI_STRING_HANDLE_BASE | 0x100, JNI_STRING_HANDLE_BASE),
+            Some(0x100)
+        );
+        assert_eq!(
+            handle_index(JNI_STRING_HANDLE_BASE | 0xFFF, JNI_STRING_HANDLE_BASE),
+            Some(0xFFF)
+        );
+        assert_eq!(
+            handle_index(JNI_STRING_HANDLE_BASE | 0x1000, JNI_STRING_HANDLE_BASE),
+            None
+        );
+        assert_eq!(
+            handle_index(JNI_CLASS_HANDLE_BASE, JNI_STRING_HANDLE_BASE),
+            None
+        );
+        assert_eq!(
+            handle_index(JNI_CLASS_HANDLE_BASE | 0x101, JNI_CLASS_HANDLE_BASE),
+            Some(0x101)
+        );
+        assert_eq!(
+            handle_index(JNI_MEMBER_HANDLE_BASE | 0xFFF, JNI_MEMBER_HANDLE_BASE),
+            Some(0xFFF)
+        );
+        assert_eq!(
+            handle_index(JNI_OBJECT_HANDLE_BASE | 0x100, JNI_STRING_HANDLE_BASE),
+            None
+        );
+        assert_eq!(
+            handle_index(JNI_ARRAY_HANDLE_BASE | 0x100, JNI_OBJECT_HANDLE_BASE),
+            None
+        );
+    }
+
+    #[test]
+    fn strings_past_256_resolve_and_the_4096th_is_refused() {
+        let mut uc = Unicorn::new(Arch::X86, Mode::MODE_64).unwrap();
+        uc.mem_map(0x1000, 0x2_0000, Prot::ALL).unwrap();
+        let mut calls = JniCalls {
+            array_next: 0x1000,
+            array_end: 0x1000 + 0x2_0000,
+            ..Default::default()
+        };
+        for index in 0..=JNI_HANDLE_LIMIT {
+            let handle = jni_new_string(&mut calls, &mut uc, "a", "test").unwrap();
+            assert_eq!(handle, JNI_STRING_HANDLE_BASE | index);
+            if index == 0x100 || index == 0x101 || index == JNI_HANDLE_LIMIT {
+                let at = jni_string_ptr(&calls, handle).unwrap();
+                assert_eq!(uc.mem_read_as_vec(at, 2).unwrap(), b"a\0");
+            }
+        }
+        let error = jni_new_string(&mut calls, &mut uc, "a", "test").unwrap_err();
+        assert!(error.contains("too many strings"), "{error}");
     }
 }

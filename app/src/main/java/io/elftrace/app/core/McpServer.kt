@@ -18,8 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * The token is generated once and kept in SharedPreferences: while it is on it
  * is the only thing standing between the user's network and their binaries, so
  * it must be long, random and stable across app restarts. The token switch is
- * off by default; turning it on in the dialog's settings is what makes the
- * server demand it.
+ * on by default; turning it off in the dialog's settings is what lets clients
+ * connect without a header.
  */
 object McpServer {
     const val DEFAULT_PORT = 8765
@@ -60,10 +60,10 @@ object McpServer {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_PORT, DEFAULT_PORT)
 
-    /** False when the user turned the barrier off in the dialog's settings. */
+    /** False only when the user turned the barrier off in the dialog's settings. */
     fun tokenRequired(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_TOKEN_REQUIRED, false)
+            .getBoolean(KEY_TOKEN_REQUIRED, true)
 
     fun setTokenRequired(context: Context, required: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

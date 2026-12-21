@@ -83,19 +83,17 @@ class EmulationTextTest {
     @Test
     fun aNoteKeepsOnlyItsFirstSentence() {
         assertEquals(
-            "The read at 0x28 is a null pointer: no arguments were given, so this/self (x0) is 0, 0x28 past it.",
+            "GetStaticObjectField java/lang/Double.TYPE -> null (no assumed value for this field).",
             terseNote(
-                "The read at 0x28 is a null pointer: no arguments were given, so this/self (x0) is 0, " +
-                    "0x28 past it. C++ methods need the object as the first argument and a free function " +
-                    "that takes a struct or buffer needs one too; a pointer from a live process is the " +
-                    "only way past this"
+                "GetStaticObjectField java/lang/Double.TYPE -> null (no assumed value for this field). " +
+                    "A second sentence is dropped because the rows above already say it"
             )
         )
         assertEquals(
-            "construct_this: no argument-less C++ constructor in the symbol table for 0x20960c, so this/self stays null.",
+            "construct_this: no zero-argument C++ constructor for 0x20960c in the symbol table; this/self = 0x0.",
             terseNote(
-                "construct_this: no argument-less C++ constructor in the symbol table for 0x20960c, " +
-                    "so this/self stays null"
+                "construct_this: no zero-argument C++ constructor for 0x20960c in the symbol table; " +
+                    "this/self = 0x0"
             )
         )
         assertEquals("Single sentence.", terseNote("  Single   sentence  "))
@@ -103,8 +101,7 @@ class EmulationTextTest {
 
     @Test
     fun aNoteThatRepeatsARowIsNotShownAgain() {
-        val refusal = "JNI function slot 29 is not available in the emulator: it needs a real class, " +
-            "method or object from a live JVM"
+        val refusal = "JNI slot 29 unavailable: requires a live JVM class, method or object"
         assertEquals(emptyList<String>(), novelNotes(listOf(refusal), listOf(refusal)))
     }
 
@@ -118,8 +115,8 @@ class EmulationTextTest {
 
     @Test
     fun aNotServicedNoteIsDroppedWhenTheTraceShowsThatCall() {
-        val signal = "signal is not serviced; it returns 0."
-        val prctl = "prctl is not serviced; it returns 0."
+        val signal = "signal: not modeled; returns 0."
+        val prctl = "prctl: not modeled; returns 0."
         assertEquals(
             emptyList<String>(),
             novelNotes(listOf(signal, prctl), calledSymbols = setOf("signal", "prctl"))
@@ -133,32 +130,31 @@ class EmulationTextTest {
 
     @Test
     fun aProseNoteNeverEmphasisesItsFirstWord() {
-        // "the guest called ..." looked like a symbol after the 2.0 restyle.
         assertEquals(
-            "" to "the guest called __android_log_assert.",
-            noteSubject("the guest called __android_log_assert.")
+            "" to "no thread pointer for this architecture: TPIDR_EL0 unset.",
+            noteSubject("no thread pointer for this architecture: TPIDR_EL0 unset.")
         )
         assertEquals(
-            "" to "The guest called __android_log_assert.",
-            noteSubject("The guest called __android_log_assert.")
+            "" to "No thread pointer for this architecture.",
+            noteSubject("No thread pointer for this architecture.")
         )
     }
 
     @Test
     fun aNoteSplitsIntoItsLeadingSymbol() {
         assertEquals(
-            "signal" to "is not serviced; it returns 0.",
-            noteSubject("signal is not serviced; it returns 0.")
+            "signal:" to "not modeled; returns 0.",
+            noteSubject("signal: not modeled; returns 0.")
         )
         assertEquals(
             "dlopen" to "-> 1 (synthetic handle).",
             noteSubject("dlopen -> 1 (synthetic handle).")
         )
         assertEquals(
-            "__system_property_get" to "is not serviced; it returns 0.",
-            noteSubject("__system_property_get is not serviced; it returns 0.")
+            "__system_property_get:" to "not modeled; returns 0.",
+            noteSubject("__system_property_get: not modeled; returns 0.")
         )
-        assertEquals("" to "The guest called __android_log_assert.", noteSubject("The guest called __android_log_assert."))
+        assertEquals("" to "No thread pointer for this architecture.", noteSubject("No thread pointer for this architecture."))
     }
 
     @Test
@@ -266,11 +262,5 @@ class EmulationTextTest {
         assertEquals("RegisterNatives: probe ()V at 0x1000", condensed[0])
         assertEquals("1 static field has no assumed value: Double.TYPE.", condensed[1])
         assertEquals(notes[2], condensed[2])
-    }
-
-    @Test
-    fun theMissingArgumentNoteIsRecognisedAsActionable() {
-        assertTrue(isMissingArgumentNote("this/self (x0) is null; no arguments were passed."))
-        assertFalse(isMissingArgumentNote("GetStaticObjectField foo.BAR -> null (no assumed value for this field)."))
     }
 }

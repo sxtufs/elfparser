@@ -3500,7 +3500,7 @@ fn path_within(path: &str, dir: &str) -> bool {
     }
     let dir = parts(dir);
     let path = parts(path);
-    !dir.is_empty() && path.len() > dir.len() && path.starts_with(&dir)
+    !dir.is_empty() && path.len() >= dir.len() && path.starts_with(&dir)
 }
 
 /// Record (or clear, with `None`) the home folder.

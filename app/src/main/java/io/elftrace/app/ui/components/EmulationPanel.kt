@@ -14,7 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -348,7 +347,7 @@ fun EmulationPanel(
                 )
             }
         } else {
-            EmuResultHeader(current, name, showContext, pinnedChrome, colors)
+            EmuResultHeader(current, name, showContext, colors)
             val body: @Composable ColumnScope.() -> Unit = {
                 EmuResultBody(
                     current = current,
@@ -356,8 +355,7 @@ fun EmulationPanel(
                     colors = colors,
                     traceExpanded = traceExpanded,
                     onToggleTrace = { traceExpanded = !traceExpanded },
-                    onOpenTrace = onOpenTrace,
-                    onPassArguments = { report = null }
+                    onOpenTrace = onOpenTrace
                 )
             }
             if (pinnedChrome) {
@@ -387,7 +385,6 @@ private fun EmuResultHeader(
     current: EmulationReport,
     name: String?,
     showContext: Boolean,
-    pinnedChrome: Boolean,
     colors: ELFTraceColors
 ) {
     Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -401,17 +398,6 @@ private fun EmuResultHeader(
             maxLines = 1
         )
     }
-    if (pinnedChrome && current.error == null) {
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = stopLine(current.stop_reason, current.fault?.address) +
-                "  ·  0x" + "%08X".format(current.return_value),
-            color = if (isFaultStop(current.stop_reason)) colors.fault else colors.textSecondary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
     Spacer(Modifier.height(10.dp))
 }
 
@@ -423,8 +409,7 @@ private fun EmuResultBody(
     colors: ELFTraceColors,
     traceExpanded: Boolean,
     onToggleTrace: () -> Unit,
-    onOpenTrace: ((Long, String?) -> Unit)?,
-    onPassArguments: () -> Unit
+    onOpenTrace: ((Long, String?) -> Unit)?
 ) {
     if (current.error != null) {
         Text(
@@ -563,7 +548,7 @@ private fun EmuResultBody(
             PanelLabel("NOTES", colors)
             var notesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNotes = if (notesExpanded) notes else notes.take(NOTES_PREVIEW_ROWS)
-            shownNotes.forEach { note -> EmuNoteRow(note, colors, onPassArguments) }
+            shownNotes.forEach { note -> EmuNoteRow(note, colors) }
             if (notes.size > NOTES_PREVIEW_ROWS) {
                 EmuShowToggle(
                     text = if (notesExpanded) "Show Less" else "Show All ${notes.size}",
@@ -579,13 +564,11 @@ private fun EmuResultBody(
 @Composable
 private fun EmuNoteRow(
     note: String,
-    colors: ELFTraceColors,
-    onPassArguments: (() -> Unit)? = null
+    colors: ELFTraceColors
 ) {
     // The notes are list items, not sentences: a full stop at the end of each
     // one reads as punctuation noise down the column.
     val trimmed = note.trim().removeSuffix(".")
-    val actionable = isMissingArgumentNote(trimmed)
     val (subject, rest) = noteSubject(trimmed)
     val body = if (subject.isEmpty()) {
         AnnotatedString(trimmed)
@@ -603,27 +586,10 @@ private fun EmuNoteRow(
     Column(modifier = Modifier.padding(top = 5.dp)) {
         Text(
             text = body,
-            color = if (actionable) colors.annotation else colors.textSecondary,
+            color = colors.textSecondary,
             fontSize = 11.sp,
             lineHeight = 15.sp
         )
-        if (actionable && onPassArguments != null) {
-            Spacer(Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(colors.annotationBg)
-                    .clickable { onPassArguments() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = "Pass arguments",
-                    color = colors.annotation,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
     }
 }
 
@@ -837,8 +803,8 @@ private fun EmuTraceRow(
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = step.symbol ?: step.kind,
-            color = if (step.kind == "call") colors.primary else if (step.symbol == null) colors.textSecondary else colors.textPrimary,
+            text = step.symbol ?: (if (step.kind == "call") "call" else ""),
+            color = if (step.kind == "call") colors.primary else colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
             maxLines = 1,
@@ -860,16 +826,6 @@ private fun EmuTraceRow(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.5.sp,
                 modifier = Modifier.padding(start = 8.dp)
-            )
-        }
-        if (onOpen != null) {
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .size(11.dp)
             )
         }
     }

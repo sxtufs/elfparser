@@ -24,9 +24,9 @@ bare EACCES.
 read-only. Nothing is written to disk unless you call a tool that produces a
 file (`save`, `hbc_save`, `apk_extract`, `build_signatures`).
 
-Auth: off by default, so requests need no header — and any device on the network
-can then call `patch` and `save`. With the token switch on, every request needs
-`Authorization: Bearer <token>` or `X-MCP-Token`.
+Auth: on by default, so every request needs `Authorization: Bearer <token>` or
+`X-MCP-Token`. Turning the token switch off in Settings lets any device on the
+network call `patch` and `save` without a header.
 
 ## Read-only
 

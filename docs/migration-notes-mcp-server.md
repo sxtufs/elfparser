@@ -58,7 +58,7 @@ keys, no protocol change.
   Show/Hide link, and the amber "anyone on this network…" paragraph are gone
   from it.
 - Settings: port field (hint `Available range 1024–65535`, error text from
-  `McpServer.MIN_PORT`/`MAX_PORT`), the "Enable token" switch (off by default),
+  `McpServer.MIN_PORT`/`MAX_PORT`), the "Enable token" switch (on by default),
   and — while the token is required — the full token with COPY under a "Token"
   label. The description under the switch names the `Token` field and the
   `Authorization: Bearer <token>` header. No amber warning text remains.

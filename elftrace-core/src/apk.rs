@@ -231,11 +231,19 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     let slice = bytes
         .get(data_at..end)
         .ok_or_else(|| format!("'{}' runs past the end of the file", entry.name))?;
-    let mut out = Vec::with_capacity(entry.size as usize);
+    let mut out = Vec::with_capacity(entry.size.min(1 << 20) as usize);
     flate2::read::DeflateDecoder::new(slice)
-        .take(MAX_ENTRY)
+        .take(entry.size.saturating_add(1))
         .read_to_end(&mut out)
         .map_err(|e| format!("cannot inflate '{}': {e}", entry.name))?;
+    if out.len() as u64 != entry.size {
+        return Err(format!(
+            "'{}' inflates to {} bytes; the entry declares {}",
+            entry.name,
+            out.len(),
+            entry.size
+        ));
+    }
     Ok(out)
 }
 
