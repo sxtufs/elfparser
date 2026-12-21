@@ -15,6 +15,7 @@ import io.elftrace.app.core.models.*
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -132,6 +133,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val _bridge = MutableStateFlow<JNIBridge?>(null)
+    private val documentGeneration = AtomicLong(0)
     val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
 
     private val _currentScreen = MutableStateFlow<Screen>(Screen.Files)
@@ -162,11 +164,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val hexStartAddress: StateFlow<Long> = _hexStartAddress.asStateFlow()
 
     fun loadHexDump(address: Long, length: Int = 2048) {
+        val generation = documentGeneration.get()
         viewModelScope.launch(nativeDispatcher) {
+            if (generation != documentGeneration.get()) return@launch
             val b = _bridge.value ?: return@launch
             val safeAddr = address.coerceAtLeast(0L)
             val alignedAddr = safeAddr - (safeAddr % 16)
             val bytes = b.readBytes(alignedAddr, length)
+            if (generation != documentGeneration.get()) return@launch
             _hexStartAddress.value = alignedAddr
             _hexBytes.value = bytes
         }
@@ -491,6 +496,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // viewModelScope does not interrupt one already executing).
         val bridge = _bridge.value
         _bridge.value = null
+        documentGeneration.incrementAndGet()
         val hermes = hermesBridge
         hermesBridge = null
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
@@ -516,6 +522,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * in [openError] for the UI.
      */
     private suspend fun openElf(path: String, fileName: String, knownKey: String?): Boolean {
+        val newBridge = JNIBridge.open(path) ?: run {
+            openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
+            return false
+        }
         // One document at a time: an ELF replaces an open bundle.
         val hb = hermesBridge
         hermesBridge = null
@@ -531,14 +541,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesCalls()
 
         currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
-        val newBridge = JNIBridge.open(path) ?: run {
-            openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
-            return false
-        }
         // We are already on the single native thread, so no lock is needed.
-        // Close the previous bridge before swapping it out.
+        // Swap in the new bridge, then release the previous document.
         val old = _bridge.value
         _bridge.value = newBridge
+        documentGeneration.incrementAndGet()
         try { old?.close() } catch (_: Throwable) {}
         // Let the MCP server answer "what is open?" and accept calls without a path.
         try {
@@ -1026,6 +1033,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             clearHermesStringXrefs()
             val elf = _bridge.value
             _bridge.value = null
+            documentGeneration.incrementAndGet()
             try { elf?.close() } catch (_: Throwable) {}
             // The MCP server tracks the open file: with the bundle path a
             // `hbc_*` call works without one, just like the ELF tools do.
@@ -1307,7 +1315,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _selectedSymbolName.value = name
         // Everything else runs on the single native thread. No `synchronized`
         // here: blocking the UI thread on the native lock causes ANRs.
+        val generation = documentGeneration.get()
         viewModelScope.launch(nativeDispatcher) {
+            if (generation != documentGeneration.get()) return@launch
             if (address == 0L) {
                 // Address 0 is an undefined import, not executable code.
                 _instructions.value = emptyList()
@@ -1317,7 +1327,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val b = _bridge.value ?: return@launch
-            _instructions.value = b.disassemble(address, 256)
+            val instructions = b.disassemble(address, 256)
+            if (generation != documentGeneration.get()) return@launch
+            _instructions.value = instructions
             // The C text and flowchart are built by their screens on demand:
             // decompiling here would delay the listing with work nobody asked for.
             _decompileText.value = ""

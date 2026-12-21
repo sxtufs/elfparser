@@ -68,7 +68,7 @@ fn trap_instructions_stop_as_aborted_with_the_instruction_and_pc() {
     let brk_address = arch_address("emu_arch_trap_brk");
     assert!(
         brk.stub_notes.iter().any(|note| note.contains("brk #0")
-            && note.contains("would have ended")
+            && note.contains("process terminates on device")
             && note.contains(&format!("0x{brk_address:x}"))),
         "notes: {:?}",
         brk.stub_notes
@@ -91,10 +91,10 @@ fn spin_loop_stops_early_without_burning_the_instruction_budget() {
     let note = run
         .stub_notes
         .iter()
-        .find(|note| note.contains("stuck in a loop at 0x"))
+        .find(|note| note.contains("stuck loop at 0x"))
         .unwrap_or_else(|| panic!("notes: {:?}", run.stub_notes));
     let hex = note
-        .split("stuck in a loop at 0x")
+        .split("stuck loop at 0x")
         .nth(1)
         .and_then(|rest| rest.split(':').next())
         .expect("loop address in note");

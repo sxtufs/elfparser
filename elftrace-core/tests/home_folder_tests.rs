@@ -106,6 +106,22 @@ fn the_home_folder_is_the_only_reachable_tree() {
 }
 
 #[test]
+fn a_directory_argument_accepts_the_home_folder_itself() {
+    let _guard = lock_home();
+    let home = fresh_home("batch");
+    mcp::set_home_dir(Some(home.clone()));
+    let mut host = Host::new();
+
+    let (batch, is_error) = call_tool(&mut host, "apk_batch", json!({"directory": home}));
+    assert!(!is_error, "apk_batch refused the home folder: {batch}");
+    let batch: Value = serde_json::from_str(&batch).expect("apk_batch JSON");
+    assert_eq!(batch["directory"].as_str(), Some(home.as_str()));
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn list_imports_lists_the_home_folder_newest_first() {
     let _guard = lock_home();
     let home = fresh_home("list");

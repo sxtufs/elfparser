@@ -8,6 +8,7 @@ extern unsigned long strlcat(char *dst, const char *src, unsigned long size);
 extern char *strdup(const char *s);
 extern void *memalign(unsigned long align, unsigned long size);
 extern int posix_memalign(void **out, unsigned long align, unsigned long size);
+extern int sprintf(char *dst, const char *fmt, ...);
 extern int pthread_mutex_lock(void *mutex);
 extern int pthread_mutex_unlock(void *mutex);
 extern int __android_log_print(int prio, const char *tag, const char *fmt, ...);
@@ -78,6 +79,21 @@ int emu_memalign_aligns(void) {
     }
     ((char *)out)[0] = 3;
     return p[0] + p[31] + ((char *)out)[0];
+}
+
+int emu_memalign_huge(void) {
+    char *p = (char *)memalign(0x8000000000000000UL, 32);
+    if (!p) {
+        return -1;
+    }
+    p[0] = 1;
+    return p[0];
+}
+
+int emu_sprintf_hostile_dst(void) {
+    char *dst = (char *)(0UL - 8UL);
+    int n = sprintf(dst, "abc");
+    return n == 3 ? 3 : -1;
 }
 
 int emu_android_log_and_mutex(int x) {

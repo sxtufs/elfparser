@@ -147,6 +147,27 @@ fn a_hostile_size_is_refused() {
     assert!(err.contains("limit"), "unexpected error: {err}");
 }
 
+#[test]
+fn a_declared_size_that_disagrees_with_the_stream_is_refused() {
+    let bytes = sample();
+    let package = apk::open("app.apk", &bytes).expect("zip parses");
+    let mut entry = package
+        .entries
+        .iter()
+        .find(|entry| entry.method == "deflate")
+        .expect("deflated entry")
+        .clone();
+    entry.size -= 1;
+    let err = apk::extract(&bytes, &entry).expect_err("short declared size must be refused");
+    assert!(err.contains("declares"), "unexpected error: {err}");
+    entry.size += 2;
+    let err = apk::extract(&bytes, &entry).expect_err("long declared size must be refused");
+    assert!(err.contains("declares"), "unexpected error: {err}");
+    entry.size = 100_000_000;
+    let err = apk::extract(&bytes, &entry).expect_err("huge declared size must be refused");
+    assert!(err.contains("declares"), "unexpected error: {err}");
+}
+
 /// Splice an APK Signing Block carrying one v2 signer before the central
 /// directory, the way apksigner lays it out.
 fn with_signing_block(zip: Vec<u8>, cert: &[u8]) -> Vec<u8> {

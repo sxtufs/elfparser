@@ -512,6 +512,29 @@ fn writes_to_read_only_image_pages_upgrade_protection_instead_of_stopping() {
 }
 
 #[test]
+fn a_wide_store_into_a_read_only_page_lands_whole_instead_of_truncating() {
+    // AArch64 `stp q0, q1, [x0]; ret` into the R|X code page at 0x400800.
+    // Unicorn splits the 32-byte store into 8-byte hooks, so the protection
+    // fault path must still land every byte.
+    let elf = tiny_elf64(
+        183,
+        0x400000,
+        0x400000,
+        &[0x00, 0x04, 0x00, 0xad, 0xc0, 0x03, 0x5f, 0xd6],
+    );
+    let run = emulate_function(&elf, 0x400000, &args(&[0x400800]))
+        .expect("a hand-built AArch64 ELF runs");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert!(run.fault.is_none(), "{:?}", run.fault);
+    assert_eq!(
+        run.writes,
+        vec![(0x400800, 0x400820)],
+        "wide store was truncated: {:?}",
+        run.writes
+    );
+}
+
+#[test]
 fn a_null_dereference_names_the_argument_register_for_the_architecture() {
     // x86-64: `mov rax, [rdi]; ret` — rdi is the first argument.
     let x86 = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
@@ -554,6 +577,32 @@ fn heap_run(file: &str, name: &str, opts: EmulationOptions) -> elftrace::emulato
     let ctx = ElfContext::open(&heap_path(file)).expect("heap fixture parses as ELF");
     let address = function_address(&ctx, name);
     emulate_function(&ctx.raw[..], address, &opts).unwrap_or_else(|e| panic!("{file} {name}: {e}"))
+}
+
+#[test]
+fn hostile_alignment_and_destination_do_not_panic() {
+    for file in ["heap_probe_sample.so", "heap_probe_sample_x64.so"] {
+        let aligned = heap_run(file, "emu_memalign_huge", EmulationOptions::default());
+        assert!(
+            aligned.returned,
+            "{file}: stop {} ({:?})",
+            aligned.stop_reason, aligned.fault
+        );
+        assert_eq!(
+            aligned.return_value, 1,
+            "{file}: huge alignment must still allocate"
+        );
+        let printed = heap_run(file, "emu_sprintf_hostile_dst", EmulationOptions::default());
+        assert!(
+            printed.returned,
+            "{file}: stop {} ({:?})",
+            printed.stop_reason, printed.fault
+        );
+        assert_eq!(
+            printed.return_value, 3,
+            "{file}: sprintf reports the formatted length"
+        );
+    }
 }
 
 #[test]
@@ -1619,7 +1668,10 @@ fn a_call_that_never_returns_stops_the_run_by_name() {
             .iter()
             .find(|n| n.contains("abort"))
             .unwrap_or_else(|| panic!("{file}: no note names abort: {:?}", run.stub_notes));
-        assert!(note.contains("would have ended"), "{file}: {note}");
+        assert!(
+            note.contains("process terminates on device"),
+            "{file}: {note}"
+        );
     }
 }
 

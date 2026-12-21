@@ -51,8 +51,8 @@ import kotlinx.coroutines.launch
  *
  * Copied from MT Manager's shape — a switch you flip in the app, an address to
  * paste into the client, and a secret the client may be required to send. The
- * server binds `0.0.0.0`; the token switch is off by default and the Settings
- * panel turns it on for clients that can send headers, and changes the port.
+ * server binds `0.0.0.0`; the token switch is on by default and the Settings
+ * panel can turn it off for clients that cannot send headers, and changes the port.
  * The home folder is the one tree the AI may read and write: the engine denies
  * every path outside it, and shared storage needs the all-files grant.
  */

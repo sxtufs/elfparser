@@ -70,7 +70,7 @@ internal fun terseNote(note: String): String {
  * JNI refusal, a stop note) and repeats its own sentences, so a note whose
  * first sentence is already on screen — or already in the list — is dropped.
  *
- * A "not serviced" line is also dropped when [calledSymbols] already shows that
+ * A "not modeled" line is also dropped when [calledSymbols] already shows that
  * call in the trace: the row above says the same thing with the return value
  * next to it.
  */
@@ -85,7 +85,7 @@ internal fun novelNotes(
         val terse = terseNote(note)
         val seen = flatText(terse)
         if (seen.isEmpty() || shown.any { it == seen }) continue
-        if (calledSymbols.any { symbol -> seen == "$symbol is not serviced; it returns 0" }) continue
+        if (calledSymbols.any { symbol -> seen == "$symbol: not modeled; returns 0" }) continue
         shown += seen
         kept += terse
     }
@@ -94,9 +94,9 @@ internal fun novelNotes(
 
 /**
  * Splits a note into its leading symbol and the rest, so the panel can set the
- * symbol in the primary colour: `signal` + `is not serviced; it returns 0.`
- * Anything that does not start with a bare symbol comes back as `"" to note` —
- * `the guest called …` must not emphasise "the", so prose starters are
+ * symbol in the primary colour: `signal:` + `not modeled; returns 0.`
+ * Anything that does not start with a bare symbol comes back as `"" to note`:
+ * a prose opening must not emphasise its first word, so prose starters are
  * refused before the symbol-shape check.
  */
 internal fun noteSubject(note: String): Pair<String, String> {
@@ -146,10 +146,6 @@ internal fun condenseNotes(notes: List<String>): List<String> {
     flush()
     return out
 }
-
-/** True for the engine note that says the run had no arguments to pass. */
-internal fun isMissingArgumentNote(note: String): Boolean =
-    note.contains("no arguments were passed", ignoreCase = true)
 
 private val UNASSUMED_FIELD =
     Regex("^GetStaticObjectField (\\S+) -> null \\(no assumed value for this field\\)$")
