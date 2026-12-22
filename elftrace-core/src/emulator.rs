@@ -6437,9 +6437,8 @@ pub fn unpack_trace(
     raw: &[u8],
     dump_dir: Option<&std::path::Path>,
 ) -> Result<UnpackReport, String> {
-    let ctx = match crate::elf_parser::ElfContext::from_bytes(raw.to_vec()) {
-        Ok(c) => c,
-        Err(_) => return Err("Failed to parse ELF binary for unpack tracing".to_string()),
+    let Ok(ctx) = crate::elf_parser::ElfContext::from_bytes(raw.to_vec()) else {
+        return Err("Failed to parse ELF binary for unpack tracing".to_string());
     };
 
     let mut ctors: Vec<u64> = ctx
@@ -6541,7 +6540,7 @@ pub fn unpack_trace(
                 if bytes.len() >= 0x70 && bytes.starts_with(b"dex\n") && bytes.get(7) == Some(&0) {
                     let file_size =
                         u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap_or([0; 4])) as usize;
-                    if file_size >= 0x70 && file_size <= 64 * 1024 * 1024 {
+                    if (0x70..=64 * 1024 * 1024).contains(&file_size) {
                         let fname = format!("unpacked_{:#x}.dex", addr);
                         let dumped_path = if let Some(dir) = dump_dir {
                             let p = dir.join(&fname);
