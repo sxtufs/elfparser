@@ -738,6 +738,33 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             {
                 options.stack_string = Some(s.to_string());
             }
+            if let Some(list) = args_json.get("string_args").and_then(|v| v.as_array()) {
+                for item in list {
+                    if let (Some(index), Some(value)) = (
+                        item.get("index")
+                            .and_then(|i| i.as_u64())
+                            .map(|i| i as usize),
+                        item.get("value").and_then(|v| v.as_str()),
+                    ) {
+                        options.string_args.push((index, value.to_string()));
+                    }
+                }
+            }
+            if let Some(list) = args_json.get("object_args").and_then(|v| v.as_array()) {
+                for item in list {
+                    if let (Some(index), Some(class)) = (
+                        item.get("index")
+                            .and_then(|i| i.as_u64())
+                            .map(|i| i as usize),
+                        item.get("class").and_then(|c| c.as_str()),
+                    ) {
+                        options.object_args.push((index, class.to_string()));
+                    }
+                }
+            }
+            if let Some(jni) = args_json.get("jni").and_then(|v| v.as_str()) {
+                options.jni = Some(jni.to_string());
+            }
             options.construct_this = args_json
                 .get("construct_this")
                 .and_then(|v| v.as_bool())
