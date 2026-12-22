@@ -218,7 +218,7 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
         return Some(format!("sym:{}", sym.sym));
     }
 
-    if let Some(s) = ctx.strings_map.get(&untagged) {
+    if let Some(s) = ctx.get_string_at_vaddr(untagged) {
         return Some(format!("\"{}\"", s));
     }
 
