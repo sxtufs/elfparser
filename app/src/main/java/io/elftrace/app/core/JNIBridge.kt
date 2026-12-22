@@ -99,6 +99,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun dartInfo0(handle: Long): String
         @JvmStatic private external fun unpackTrace0(handle: Long): String
         @JvmStatic private external fun generateBypass0(handle: Long): String
+        @JvmStatic private external fun il2cppDumpCs0(handle: Long, metadataPath: String?): String
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long): String
@@ -346,6 +347,15 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             Gson().fromJson(json, BypassReport::class.java) ?: BypassReport()
         } catch (_: Exception) {
             BypassReport(summary = "Failed to parse bypass report")
+        }
+    }
+
+    fun il2cppDumpCs(metadataPath: String? = null): Il2CppDumpReport? {
+        val json = il2cppDumpCs0(handle, metadataPath)
+        return try {
+            Gson().fromJson(json, Il2CppDumpReport::class.java)
+        } catch (_: Exception) {
+            null
         }
     }
 
