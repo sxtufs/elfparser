@@ -3735,9 +3735,9 @@ fn handle_connection(
     // foreign origin, or one whose Host names a foreign DNS name, must not
     // reach this server. Loopback and private LAN hosts are allowed; the token
     // is the actual gate.
-    let host_allowed = request.header("host").map_or(true, local_authority);
+    let host_allowed = request.header("host").is_none_or(local_authority);
     let origin = request.header("origin");
-    let origin_allowed = host_allowed && origin.map_or(true, origin_is_local);
+    let origin_allowed = host_allowed && origin.is_none_or(origin_is_local);
     let allowed_origin = origin.filter(|_| origin_allowed);
 
     // Token auth before anything else: the in-app server may listen on Wi-Fi,
