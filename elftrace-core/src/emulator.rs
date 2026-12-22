@@ -6513,8 +6513,8 @@ pub fn unpack_trace(
 
     // 3. Scan memory write destinations for unpacked payloads
     let mut scanned_addrs = std::collections::HashSet::new();
-    for w in &all_writes {
-        if !scanned_addrs.insert(w.address) {
+    for &(addr, _) in &all_writes {
+        if !scanned_addrs.insert(addr) {
             continue;
         }
 
@@ -6523,7 +6523,7 @@ pub fn unpack_trace(
             stack_string: None,
             input_buffer: None,
             output_len: None,
-            output_from: Some((w.address, 112)),
+            output_from: Some((addr, 112)),
             max_instructions: 1,
             timeout_ms: 50,
             capture_writes: false,
@@ -6537,12 +6537,12 @@ pub fn unpack_trace(
             jni: None,
         };
         if let Ok(emu) = emulate_function(raw, ctors.first().copied().unwrap_or(0), &check_opts) {
-            if let Some(bytes) = emu.output_bytes {
+            if let Some(bytes) = emu.output {
                 if bytes.len() >= 0x70 && bytes.starts_with(b"dex\n") && bytes.get(7) == Some(&0) {
                     let file_size =
                         u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap_or([0; 4])) as usize;
                     if file_size >= 0x70 && file_size <= 64 * 1024 * 1024 {
-                        let fname = format!("unpacked_{:#x}.dex", w.address);
+                        let fname = format!("unpacked_{:#x}.dex", addr);
                         let dumped_path = if let Some(dir) = dump_dir {
                             let p = dir.join(&fname);
                             let full_opts = EmulationOptions {
@@ -6550,7 +6550,7 @@ pub fn unpack_trace(
                                 stack_string: None,
                                 input_buffer: None,
                                 output_len: None,
-                                output_from: Some((w.address, file_size.min(16 * 1024 * 1024))),
+                                output_from: Some((addr, file_size.min(16 * 1024 * 1024))),
                                 max_instructions: 1,
                                 timeout_ms: 100,
                                 capture_writes: false,
@@ -6568,7 +6568,7 @@ pub fn unpack_trace(
                                 ctors.first().copied().unwrap_or(0),
                                 &full_opts,
                             ) {
-                                if let Some(payload_bytes) = full_emu.output_bytes {
+                                if let Some(payload_bytes) = full_emu.output {
                                     let _ = std::fs::write(&p, payload_bytes);
                                 }
                             }
@@ -6580,17 +6580,17 @@ pub fn unpack_trace(
                         report.payloads.push(DumpedPayload {
                             name: fname,
                             kind: "dex".to_string(),
-                            address: w.address,
+                            address: addr,
                             size: file_size,
                             path: dumped_path,
                         });
                     }
                 } else if bytes.len() >= 0x40 && bytes.starts_with(b"\x7fELF") {
-                    let fname = format!("unpacked_{:#x}.so", w.address);
+                    let fname = format!("unpacked_{:#x}.so", addr);
                     report.payloads.push(DumpedPayload {
                         name: fname,
                         kind: "elf".to_string(),
-                        address: w.address,
+                        address: addr,
                         size: bytes.len(),
                         path: None,
                     });

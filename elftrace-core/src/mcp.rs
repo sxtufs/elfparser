@@ -2161,7 +2161,8 @@ fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx = host.context(&path)?;
     let home = home_dir();
-    let report = crate::emulator::unpack_trace(&ctx.raw, home.as_deref())?;
+    let home_path = home.as_deref().map(std::path::Path::new);
+    let report = crate::emulator::unpack_trace(&ctx.raw, home_path)?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
