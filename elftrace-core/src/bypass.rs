@@ -35,9 +35,9 @@ pub struct BypassReport {
 
 /// Synthesize a tailored bypass report for the open ELF image.
 pub fn synthesize_bypass(ctx: &ElfContext) -> BypassReport {
-    let soname = ctx
-        .soname
-        .clone()
+    let soname = std::path::Path::new(&ctx.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "libtarget.so".to_string());
     let findings = crate::scanner::scan_security(ctx);
 
@@ -104,7 +104,8 @@ pub fn synthesize_bypass(ctx: &ElfContext) -> BypassReport {
             }
         }
 
-        if cat_lower.contains("ssl") || name_lower.contains("ssl") || name_lower.contains("cert") {
+        let is_ssl = cat_lower.contains("ssl") || name_lower.contains("cert");
+        if is_ssl {
             has_ssl = true;
             if f.address > 0 {
                 hooks.push(BypassHook {
@@ -214,20 +215,21 @@ pub fn synthesize_bypass(ctx: &ElfContext) -> BypassReport {
 
     // Offset-specific hooks
     for h in &hooks {
+        let addr = h.address;
+        let name = &h.name;
         frida.push_str(&format!(
-            "    // Hook: {}\n\
+            "    // Hook: {name}\n\
                  if (base) {{\n\
-                     var target_{:#x} = base.add({:#x});\n\
-                     Interceptor.attach(target_{:#x}, {{\n\
+                     var target_{addr:#x} = base.add({addr:#x});\n\
+                     Interceptor.attach(target_{addr:#x}, {{\n\
                          onEnter: function(args) {{\n\
-                             console.log(\"[+] Called {} at \" + target_{:#x});\n\
+                             console.log(\"[+] Called {name} at \" + target_{addr:#x});\n\
                          }},\n\
                          onLeave: function(retval) {{\n\
                              retval.replace(0);\n\
                          }}\n\
                      }});\n\
-                 }}\n\n",
-            h.name, h.address, h.address, h.address, h.name, h.address
+                 }}\n\n"
         ));
     }
 
@@ -289,11 +291,11 @@ pub fn synthesize_bypass(ctx: &ElfContext) -> BypassReport {
 
     for h in &hooks {
         let clean = h.name.replace([' ', '(', ')', '/', '.'], "_");
+        let addr = h.address;
         dobby.push_str(&format!(
-            "    void* target_{:#x} = (void*)((uintptr_t)base + {:#x});\n\
-                 DobbyHook(target_{:#x}, (dobby_dummy_func_t)my_{clean}, (dobby_dummy_func_t*)&orig_{clean});\n\
-                 LOGI(\"[*] Hooked {clean} at %p\", target_{:#x});\n\n",
-            h.address, h.address, h.address
+            "    void* target_{addr:#x} = (void*)((uintptr_t)base + {addr:#x});\n\
+                 DobbyHook(target_{addr:#x}, (dobby_dummy_func_t)my_{clean}, (dobby_dummy_func_t*)&orig_{clean});\n\
+                 LOGI(\"[*] Hooked {clean} at %p\", target_{addr:#x});\n\n"
         ));
     }
 

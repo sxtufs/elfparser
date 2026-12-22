@@ -88,12 +88,12 @@ fn collect(directory: &Path, recursive: bool, limit: usize) -> Vec<PathBuf> {
                         pending.push((path, depth + 1));
                     }
                 }
-                Ok(kind) if kind.is_file() && is_apk(&path) => {
+                Ok(kind)
+                    if kind.is_file() && is_apk(&path) && found.len() < limit.saturating_mul(4) =>
+                {
                     // Stop early: the list is truncated anyway, and walking a
                     // huge tree to sort it would cost more than it shows.
-                    if found.len() < limit.saturating_mul(4) {
-                        found.push(path);
-                    }
+                    found.push(path);
                 }
                 _ => {}
             }

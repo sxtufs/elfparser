@@ -364,24 +364,22 @@ pub fn scan_vtables(
         // Class name: try the direct _ZTS pointer at [i-16] first, then the
         // standard Itanium layout where [i-8] is a typeinfo pointer whose
         // first word points at the _ZTS string.
-        let class = read_ptr(off - 16)
-            .and_then(&class_name_from_ts)
-            .or_else(|| {
-                read_ptr(off - 8).and_then(|ti| {
-                    let ti_off = (ti as usize).checked_sub(base as usize)?;
-                    let zts = if ti_off + 8 <= data.len() {
-                        let raw = u64::from_le_bytes(data[ti_off..ti_off + 8].try_into().ok()?);
-                        if raw != 0 {
-                            Some(raw)
-                        } else {
-                            relocs.get(&ti).copied()
-                        }
+        let class = read_ptr(off - 16).and_then(class_name_from_ts).or_else(|| {
+            read_ptr(off - 8).and_then(|ti| {
+                let ti_off = (ti as usize).checked_sub(base as usize)?;
+                let zts = if ti_off + 8 <= data.len() {
+                    let raw = u64::from_le_bytes(data[ti_off..ti_off + 8].try_into().ok()?);
+                    if raw != 0 {
+                        Some(raw)
                     } else {
-                        None
-                    }?;
-                    class_name_from_ts(zts)
-                })
-            });
+                        relocs.get(&ti).copied()
+                    }
+                } else {
+                    None
+                }?;
+                class_name_from_ts(zts)
+            })
+        });
         let class = match class {
             Some(c) => c,
             None => continue,

@@ -4464,7 +4464,7 @@ fn apply_dynamic_relocations(
                     if st_value != 0 {
                         bias.wrapping_add(st_value)
                     } else {
-                        let name_off = entry.and_then(&at32).unwrap_or(0) as usize;
+                        let name_off = entry.and_then(at32).unwrap_or(0) as usize;
                         let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
                             .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
                         let sym_type = entry
