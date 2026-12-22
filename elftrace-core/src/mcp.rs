@@ -439,6 +439,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
+    "dart_info",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
