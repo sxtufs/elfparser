@@ -862,7 +862,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 .get("synthetic_this")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
+            options.stop_at = args_json.get("stop_at").and_then(arg_u64);
             let json = match crate::emulator::emulate_function(
                 &ctx.raw[..],
                 address as u64,
