@@ -288,7 +288,9 @@ fn missing_file_and_bad_arguments_become_tool_errors() {
 
 #[test]
 fn plugin_tools_read_the_shipped_manifests() {
-    let dir = std::path::Path::new("../app/src/main/assets/plugins");
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/plugins");
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     if !dir.is_dir() {
         eprintln!("skipping: {} not present", dir.display());
         return;
@@ -1486,5 +1488,126 @@ fn trace_value_errors_are_call_errors_not_soft_results() {
     assert!(
         is_error,
         "trace_value on a refused address must report isError like the other tools"
+    );
+}
+
+#[test]
+fn tool_path_arguments_reject_parent_traversal() {
+    let mut host = Host::new();
+
+    let fixture = format!(
+        "{}/tests/fixtures/emu_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = elftrace::elf_parser::ElfContext::open(&fixture).expect("fixture parses");
+    let scratch = ctx
+        .syms_map
+        .values()
+        .find(|sym| sym.sym == "emu_scratch")
+        .map(|sym| sym.value)
+        .expect("fixture exports emu_scratch");
+    let function = ctx
+        .syms_map
+        .values()
+        .find(|sym| sym.sym == "emu_fill_scratch")
+        .map(|sym| sym.value)
+        .expect("fixture exports emu_fill_scratch");
+    let (text, is_error) = call_tool(
+        &mut host,
+        "emulate_function",
+        json!({
+            "path": fixture,
+            "address": format!("0x{function:x}"),
+            "output_from": {"address": format!("0x{scratch:x}"), "len": 6},
+            "output_out": "../escaped.bin",
+        }),
+    );
+    assert!(
+        is_error,
+        "emulate_function must refuse output_out traversal, got: {text}"
+    );
+    assert!(text.contains("outside"), "{text}");
+    assert!(
+        !std::path::Path::new("../escaped.bin").exists(),
+        "output_out must not write outside the working directory"
+    );
+
+    let (text, is_error) = call_tool(
+        &mut host,
+        "run_plugin",
+        json!({"path": self_exe(), "plugin": "../plugin.json"}),
+    );
+    assert!(
+        is_error,
+        "run_plugin must refuse plugin path traversal, got: {text}"
+    );
+    assert!(text.contains("outside"), "{text}");
+
+    let (text, is_error) = call_tool(&mut host, "list_plugins", json!({"dir": "../plugins"}));
+    assert!(
+        is_error,
+        "list_plugins must refuse dir traversal, got: {text}"
+    );
+    assert!(text.contains("outside"), "{text}");
+
+    let (text, is_error) = call_tool(
+        &mut host,
+        "build_signatures",
+        json!({"reference": "../signatures.json"}),
+    );
+    assert!(
+        is_error,
+        "build_signatures must refuse reference traversal, got: {text}"
+    );
+    assert!(text.contains("outside"), "{text}");
+}
+
+#[test]
+fn http_cors_echoes_only_local_origin_and_rejects_foreign_host() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test port");
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let _ = mcp::serve_http_listener(listener);
+    });
+
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {},
+    })
+    .to_string();
+
+    let response = post_with_origin(address, "/mcp", &body, "http://127.0.0.1:3000");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains("Access-Control-Allow-Origin: http://127.0.0.1:3000"),
+        "{response}"
+    );
+    assert!(
+        !response.contains("Access-Control-Allow-Origin: *"),
+        "{response}"
+    );
+
+    let response = post_with_origin(address, "/mcp", &body, "http://192.168.1.5.evil.example");
+    assert!(
+        response.starts_with("HTTP/1.1 403"),
+        "malformed LAN-prefixed origin must be refused: {response}"
+    );
+
+    let mut stream = TcpStream::connect(address).expect("connect");
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: evil.example:{}\r\nOrigin: http://192.168.1.5\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        address.port(),
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).expect("write request");
+    stream.flush().unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read response");
+    assert!(
+        response.starts_with("HTTP/1.1 403"),
+        "foreign Host with a LAN origin must be refused: {response}"
     );
 }

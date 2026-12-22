@@ -96,16 +96,21 @@ class McpServerService : Service() {
         val home = McpServer.homeFolder(this)
         File(home).mkdirs()
         JNIBridge.setMcpHomeDir(home)
-        val result = JNIBridge.startMcp("0.0.0.0:$port", token)
+        val bindHost = McpServer.bindHost(this)
+        val result = JNIBridge.startMcp("$bindHost:$port", token)
         val url = try {
             JSONObject(result).optString("url", "")
         } catch (_: Exception) {
             ""
         }
         val text = if (url.isNotEmpty()) {
-            // The bind address is 0.0.0.0, which no client can use: show the
-            // address another device on the same network actually reaches.
-            McpServer.clientUrl(this).removeSuffix("/mcp")
+            // 0.0.0.0 is a bind address no client can use: show the loopback
+            // URL, or the LAN URL only when the user enabled LAN mode.
+            if (McpServer.allowLan(this)) {
+                McpServer.clientUrl(this).removeSuffix("/mcp")
+            } else {
+                McpServer.localUrl(this).removeSuffix("/mcp")
+            }
         } else {
             val error = try {
                 JSONObject(result).optString("error", "unknown error")

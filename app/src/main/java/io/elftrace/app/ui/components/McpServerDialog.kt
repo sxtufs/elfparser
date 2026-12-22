@@ -47,12 +47,13 @@ import kotlinx.coroutines.launch
 
 /**
  * MCP server toggle: switch and client URLs, plus a settings panel that holds
- * the port, the access token, the token switch and the home folder.
+ * the port, the access token, the token switch, LAN access and the home folder.
  *
  * Copied from MT Manager's shape — a switch you flip in the app, an address to
  * paste into the client, and a secret the client may be required to send. The
- * server binds `0.0.0.0`; the token switch is on by default and the Settings
- * panel can turn it off for clients that cannot send headers, and changes the port.
+ * server binds `127.0.0.1` unless LAN access is explicitly enabled in Settings;
+ * the token switch is on by default and the Settings panel can turn it off for
+ * clients that cannot send headers, and changes the port.
  * The home folder is the one tree the AI may read and write: the engine denies
  * every path outside it, and shared storage needs the all-files grant.
  */
@@ -71,6 +72,7 @@ fun McpServerDialog(
     var showSettings by remember { mutableStateOf(false) }
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
     var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
+    var allowLan by remember { mutableStateOf(McpServer.allowLan(context)) }
     var portError by remember { mutableStateOf(false) }
     var homeText by remember { mutableStateOf(McpServer.homeFolder(context)) }
     var homeError by remember { mutableStateOf(false) }
@@ -81,6 +83,7 @@ fun McpServerDialog(
         token = McpServer.token(context)
         portText = McpServer.port(context).toString()
         tokenRequired = McpServer.tokenRequired(context)
+        allowLan = McpServer.allowLan(context)
         homeText = McpServer.homeFolder(context)
         allFilesGranted = McpServer.hasAllFilesAccess(context)
     }
@@ -129,9 +132,11 @@ fun McpServerDialog(
         val restart = running &&
             (port != McpServer.port(context) ||
                 tokenRequired != McpServer.tokenRequired(context) ||
+                allowLan != McpServer.allowLan(context) ||
                 home != McpServer.homeFolder(context))
         McpServer.setPort(context, port!!)
         McpServer.setTokenRequired(context, tokenRequired)
+        McpServer.setAllowLan(context, allowLan)
         McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
@@ -236,6 +241,7 @@ fun McpServerDialog(
                         portError = portError,
                         token = token,
                         tokenRequired = tokenRequired,
+                        allowLan = allowLan,
                         homeText = homeText,
                         homeError = homeError,
                         allFilesGranted = allFilesGranted,
@@ -244,6 +250,7 @@ fun McpServerDialog(
                             portError = false
                         },
                         onTokenRequiredChange = { tokenRequired = it },
+                        onAllowLanChange = { allowLan = it },
                         onHomeChange = { input ->
                             homeText = input
                             homeError = false
@@ -254,6 +261,7 @@ fun McpServerDialog(
                     ServerBody(
                         running = running,
                         url = url,
+                        allowLan = allowLan,
                         onToggle = { toggle(it) }
                     )
                 }
@@ -278,6 +286,7 @@ fun McpServerDialog(
 private fun ServerBody(
     running: Boolean,
     url: String,
+    allowLan: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -291,7 +300,9 @@ private fun ServerBody(
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold
             )
             Text(
-                if (running) "Listening on all interfaces" else "Turn on to accept connections",
+                if (!running) "Turn on to accept connections"
+                else if (allowLan) "Listening on all interfaces"
+                else "Listening on localhost only",
                 color = colors.textSecondary, fontSize = 11.sp
             )
         }
@@ -308,14 +319,16 @@ private fun ServerBody(
                 Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
             }
         )
-        EndpointRow(
-            label = "LAN address",
-            value = url,
-            onCopied = {
-                copyToClipboard(context, url)
-                Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
-            }
-        )
+        if (allowLan) {
+            EndpointRow(
+                label = "LAN address",
+                value = url,
+                onCopied = {
+                    copyToClipboard(context, url)
+                    Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 }
 
@@ -325,11 +338,13 @@ private fun SettingsBody(
     portError: Boolean,
     token: String,
     tokenRequired: Boolean,
+    allowLan: Boolean,
     homeText: String,
     homeError: Boolean,
     allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
     onTokenRequiredChange: (Boolean) -> Unit,
+    onAllowLanChange: (Boolean) -> Unit,
     onHomeChange: (String) -> Unit,
     onRequestAllFiles: () -> Unit
 ) {
@@ -379,6 +394,22 @@ private fun SettingsBody(
         "When enabled, MCP clients need an access token to connect. " +
             "Paste the token directly into the Token field. " +
             "For an Authorization request header, use Bearer <token>.",
+        color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+    )
+    Spacer(Modifier.height(12.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Allow LAN connections",
+            color = colors.textPrimary, fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        ThemedSwitch(checked = allowLan, onCheckedChange = onAllowLanChange)
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Off by default: the server listens on 127.0.0.1 only. " +
+            "Enable to accept connections from other devices on the same network.",
         color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
     )
     if (tokenRequired) {
