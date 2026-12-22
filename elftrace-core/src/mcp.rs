@@ -445,7 +445,7 @@ pub const TOOL_NAMES: &[&str] = &[
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 8] = [
+pub const WRITE_TOOLS: [&str; 7] = [
     "patch",
     "undo",
     "save",
@@ -453,7 +453,6 @@ pub const WRITE_TOOLS: [&str; 8] = [
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
-    "unpack_trace",
 ];
 
 fn tool_definitions() -> Value {
