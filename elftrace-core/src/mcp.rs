@@ -44,21 +44,86 @@ const MAX_RESULT_CHARS: usize = 400_000;
 
 /// Parsed ELFs kept open per process. Analysis tools revisit the same file
 /// constantly (decompile, xrefs, callers), and re-parsing a 100 MB `.so` for
-/// every call would dominate the run time.
-const MAX_CACHED_FILES: usize = 8;
+/// every call would dominate the run time. Three is enough for the usual
+/// "binary plus a reference library" workflow without pinning unbounded
+/// mappings on a phone.
+const MAX_CACHED_FILES: usize = 3;
 
 const MAX_HTTP_BODY: usize = 16 * 1024 * 1024;
 
+/// Small bounded LRU keyed by canonical path. Entries are ordered most
+/// recently used first; eviction drops the value immediately, which for an
+/// `ElfContext` releases its memory mapping.
+struct LruCache<K, V> {
+    capacity: usize,
+    entries: Vec<(K, V)>,
+}
+
+impl<K: PartialEq, V> LruCache<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::new(),
+        }
+    }
+
+    fn get(&mut self, key: &K) -> Option<&V> {
+        let pos = self.entries.iter().position(|(k, _)| k == key)?;
+        if pos != 0 {
+            let entry = self.entries.remove(pos);
+            self.entries.insert(0, entry);
+        }
+        self.entries.first().map(|(_, v)| v)
+    }
+
+    fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let pos = self.entries.iter().position(|(k, _)| k == key)?;
+        if pos != 0 {
+            let entry = self.entries.remove(pos);
+            self.entries.insert(0, entry);
+        }
+        self.entries.first_mut().map(|(_, v)| v)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
+            self.entries.remove(pos);
+        }
+        self.entries.insert(0, (key, value));
+        if self.entries.len() > self.capacity {
+            self.entries.truncate(self.capacity);
+        }
+    }
+
+    fn front(&self) -> Option<&V> {
+        self.entries.first().map(|(_, v)| v)
+    }
+
+    fn front_mut(&mut self) -> Option<&mut V> {
+        self.entries.first_mut().map(|(_, v)| v)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 /// Holds the parsed ELFs and Hermes bundles for the lifetime of the server.
-///
-/// A small front-loaded `Vec` is used instead of a `HashMap` so the most
-/// recently used file is always at index 0 and eviction is a `truncate`.
-#[derive(Default)]
 pub struct Host {
-    files: Vec<(String, ElfContext)>,
+    files: LruCache<String, ElfContext>,
     /// Parsed Hermes bundles. They carry their own patch session, so a second
     /// `hbc_*` call must find this value rather than re-parse the file.
     bundles: Vec<(String, HermesBundle)>,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            files: LruCache::new(MAX_CACHED_FILES),
+            bundles: Vec::new(),
+        }
+    }
 }
 
 impl Host {
@@ -71,10 +136,8 @@ impl Host {
         let canonical =
             std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
         let key = canonical.to_string_lossy().into_owned();
-        if let Some(pos) = self.files.iter().position(|(p, _)| *p == key) {
-            let entry = self.files.remove(pos);
-            self.files.insert(0, entry);
-            return Ok(&self.files[0].1);
+        if self.files.get(&key).is_some() {
+            return Ok(self.files.front().expect("cache lookup returned an entry"));
         }
         if is_hermes_bundle(&key) {
             return Err(format!(
@@ -83,15 +146,30 @@ impl Host {
             ));
         }
         let ctx = ElfContext::open(&key)?;
-        self.files.insert(0, (key, ctx));
-        self.files.truncate(MAX_CACHED_FILES);
-        Ok(&self.files[0].1)
+        self.files.insert(key, ctx);
+        Ok(self.files.front().expect("inserted entry is present"))
     }
 
     /// Same cache, mutable: the patch/rename/save tools change the in-memory image.
     pub fn context_mut(&mut self, path: &str) -> Result<&mut ElfContext, String> {
-        self.context(path)?;
-        Ok(&mut self.files[0].1)
+        let canonical =
+            std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
+        let key = canonical.to_string_lossy().into_owned();
+        if self.files.get_mut(&key).is_some() {
+            return Ok(self
+                .files
+                .front_mut()
+                .expect("cache lookup returned an entry"));
+        }
+        if is_hermes_bundle(&key) {
+            return Err(format!(
+                "'{path}' is a Hermes bytecode bundle, not an ELF: use hbc_info, then \
+                 hbc_functions or hbc_strings, then hbc_decompile or hbc_disasm"
+            ));
+        }
+        let ctx = ElfContext::open(&key)?;
+        self.files.insert(key, ctx);
+        Ok(self.files.front_mut().expect("inserted entry is present"))
     }
 
     /// Parse `path` as a Hermes bundle once and return the cached session.
@@ -2904,9 +2982,46 @@ fn plugin_manifest_by_id(key: &str) -> Result<String, String> {
     ))
 }
 
-fn read_package(path: &str, args: &Value) -> Result<(crate::apk::Package, Vec<u8>), String> {
+/// An APK image backed by an `mmap` (or an owned empty buffer for a zero-byte
+/// file, which `mmap` refuses). The mapping stays alive as long as the value.
+enum PackageBytes {
+    Mapped(memmap2::Mmap),
+    Owned(Vec<u8>),
+}
+
+impl std::ops::Deref for PackageBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            PackageBytes::Mapped(map) => map,
+            PackageBytes::Owned(bytes) => bytes,
+        }
+    }
+}
+
+/// Map the APK read-only instead of copying it into the Rust heap. Large
+/// packages are only paged in as tools scan them, and the mapping is released
+/// when the tool returns.
+fn read_package_bytes(path: &str, args: &Value) -> Result<PackageBytes, String> {
     let path = file_arg(args).map(|_| path.to_string())?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let file = std::fs::File::open(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let len = file
+        .metadata()
+        .map_err(|e| format!("cannot read '{path}': {e}"))?
+        .len();
+    if len == 0 {
+        return Ok(PackageBytes::Owned(Vec::new()));
+    }
+    // Safety: the file is opened read-only and only read from the mapping.
+    let map = unsafe { memmap2::MmapOptions::new().map(&file) }
+        .map_err(|e| format!("cannot map '{path}': {e}"))?;
+    Ok(PackageBytes::Mapped(map))
+}
+
+fn read_package(path: &str, args: &Value) -> Result<(crate::apk::Package, PackageBytes), String> {
+    let path = file_arg(args).map(|_| path.to_string())?;
+    let bytes = read_package_bytes(&path, args)?;
     let package = crate::apk::open(&path, &bytes)?;
     Ok((package, bytes))
 }
@@ -2969,7 +3084,7 @@ fn tool_apk_extract(_host: &mut Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_info(_host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (_, bytes) = read_package(&path, args)?;
+    let bytes = read_package_bytes(&path, args)?;
     let mut summary = crate::apk::summarize(&path, &bytes)?;
     if !optional_bool(args, "libraries", true) {
         summary.libraries.clear();
@@ -2979,7 +3094,7 @@ fn tool_apk_info(_host: &mut Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_native_links(_host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (_, bytes) = read_package(&path, args)?;
+    let bytes = read_package_bytes(&path, args)?;
     let filter = optional_string(args, "filter");
     let missing_only = optional_bool(args, "missing_only", false);
     let limit = optional_usize(args, "limit", 500)?.min(5000);
@@ -4253,5 +4368,20 @@ mod tests {
             default_output_name("libpowerampcore.so"),
             "libpowerampcore_patched.so"
         );
+    }
+
+    #[test]
+    fn binary_cache_keeps_three_and_evicts_the_least_recently_used() {
+        let mut cache: LruCache<String, u32> = LruCache::new(MAX_CACHED_FILES);
+        for (key, value) in [("a", 1), ("b", 2), ("c", 3)] {
+            cache.insert(key.to_string(), value);
+        }
+        assert_eq!(cache.get(&"a".to_string()), Some(&1));
+        cache.insert("d".to_string(), 4);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.get(&"b".to_string()), None);
+        assert_eq!(cache.get(&"a".to_string()), Some(&1));
+        assert_eq!(cache.get(&"c".to_string()), Some(&3));
+        assert_eq!(cache.get(&"d".to_string()), Some(&4));
     }
 }

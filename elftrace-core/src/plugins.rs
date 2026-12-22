@@ -164,7 +164,6 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
     }
 
     let mut findings = Vec::new();
-    let mut cached_strings: Option<Vec<crate::model::SDataItem>> = None;
     // Shared truncation flag: set by rule loops that hit MAX_MATCHES_PER_RULE
     // and by the Rhai report()/report_patch() 256-cap. Surfaced in PluginReport
     // so the UI can render "showing first N" instead of silently dropping.
@@ -263,10 +262,8 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
                 }
             }
             "string" | "str" if !rule.pattern.is_empty() => {
-                if cached_strings.is_none() {
-                    cached_strings = ctx.extract_strings().ok().map(|s| s.data);
-                }
-                if let Some(ref strings) = cached_strings {
+                let mut matching: Vec<crate::model::SDataItem> = Vec::new();
+                let _ = ctx.with_strings(|strings| {
                     let mut count = 0;
                     for item in strings {
                         if count >= MAX_MATCHES_PER_RULE {
@@ -280,19 +277,24 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
                             &rule.match_mode,
                         );
                         if hit {
-                            findings.push(PluginFinding {
-                                rule_name: rule.name.clone(),
-                                rule_type: rule.rule_type.clone(),
-                                address: item.vaddr,
-                                offset: item.paddr,
-                                matched_value: item.string.clone(),
-                                severity: rule.severity.clone(),
-                                description: rule.description.clone(),
-                                symbol_name: None,
-                                patch: rule.patch.clone(),
-                            });
+                            matching.push(item.clone());
                             count += 1;
                         }
+                    }
+                });
+                if !matching.is_empty() {
+                    for item in &matching {
+                        findings.push(PluginFinding {
+                            rule_name: rule.name.clone(),
+                            rule_type: rule.rule_type.clone(),
+                            address: item.vaddr,
+                            offset: item.paddr,
+                            matched_value: item.string.clone(),
+                            severity: rule.severity.clone(),
+                            description: rule.description.clone(),
+                            symbol_name: None,
+                            patch: rule.patch.clone(),
+                        });
                     }
                 }
             }
@@ -376,6 +378,11 @@ fn execute_rhai_script(
 
     // Safety: `ctx` outlives `engine` within this synchronous function call.
     let ctx_ptr = ctx as *const ElfContext as usize;
+    // Repeated find_strings(needle) calls in one script reuse the first result
+    // instead of rescanning the whole string table and rebuilding its maps.
+    type StringMatch = (i64, i64, String);
+    let string_search_cache: Arc<Mutex<std::collections::HashMap<String, Vec<StringMatch>>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
 
     engine.register_fn("find_bytes", move |pattern: &str| -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
@@ -431,26 +438,35 @@ fn execute_rhai_script(
         out
     });
 
+    let search_cache = Arc::clone(&string_search_cache);
     engine.register_fn("find_strings", move |needle: &str| -> Array {
-        let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let q = needle.to_lowercase();
-        let mut out = Array::new();
         if q.is_empty() {
-            return out;
+            return Array::new();
         }
-        if let Ok(sdata) = ctx_ref.extract_strings() {
-            for item in sdata.data {
-                if out.len() >= MAX_MATCHES_PER_RULE {
-                    break;
-                }
-                if item.string.to_lowercase().contains(&q) {
-                    let mut m = Map::new();
-                    m.insert("address".into(), Dynamic::from(item.vaddr as i64));
-                    m.insert("offset".into(), Dynamic::from(item.paddr as i64));
-                    m.insert("value".into(), Dynamic::from(item.string));
-                    out.push(Dynamic::from(m));
-                }
+        if let Ok(cache) = search_cache.lock() {
+            if let Some(hit) = cache.get(&q) {
+                return string_matches_to_array(hit);
             }
+        }
+        let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        let matches = ctx_ref
+            .with_strings(|strings| {
+                let mut rows = Vec::new();
+                for item in strings {
+                    if rows.len() >= MAX_MATCHES_PER_RULE {
+                        break;
+                    }
+                    if item.string.to_lowercase().contains(&q) {
+                        rows.push((item.vaddr as i64, item.paddr as i64, item.string.clone()));
+                    }
+                }
+                rows
+            })
+            .unwrap_or_default();
+        let out = string_matches_to_array(&matches);
+        if let Ok(mut cache) = search_cache.lock() {
+            cache.insert(q, matches);
         }
         out
     });
@@ -1003,6 +1019,20 @@ fn scan_jni_native_methods(ctx: &ElfContext) -> Array {
         }
     }
 
+    out
+}
+
+type StringMatchRow = (i64, i64, String);
+
+fn string_matches_to_array(rows: &[StringMatchRow]) -> Array {
+    let mut out = Array::new();
+    for (vaddr, paddr, value) in rows {
+        let mut m = Map::new();
+        m.insert("address".into(), Dynamic::from(*vaddr));
+        m.insert("offset".into(), Dynamic::from(*paddr));
+        m.insert("value".into(), Dynamic::from(value.clone()));
+        out.push(Dynamic::from(m));
+    }
     out
 }
 

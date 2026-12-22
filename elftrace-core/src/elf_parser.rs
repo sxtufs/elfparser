@@ -410,6 +410,10 @@ pub struct ElfContext {
     /// Sorted (start, end, name) symbol bounds for O(log n) enclosing-symbol
     /// lookups. Built lazily on first use; invalidated together with info_cache.
     symbol_index: std::sync::RwLock<Option<Vec<(u64, u64, String)>>>,
+    /// Memoized `extract_strings()` result. Rhai `find_strings` and repeated
+    /// plugin string rules used to walk every section and segment per call;
+    /// cleared whenever the in-memory image changes.
+    strings_cache: std::sync::RwLock<Option<SData>>,
     /// LIFO undo log pushed before every in-place patch. `undo_last` restores
     /// the original bytes. Shared by every patch path (quick, assemble,
     /// plugin, propagation, hex) so a single Undo covers all.
@@ -456,6 +460,7 @@ impl ElfContext {
             syms_map: HashMap::new(),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            strings_cache: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
             got_imports: HashMap::new(),
             revision: 0,
@@ -941,6 +946,7 @@ impl ElfContext {
             syms_map,
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            strings_cache: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
             got_imports,
             revision: 1,
@@ -1545,6 +1551,46 @@ impl ElfContext {
     }
 
     pub fn extract_strings(&self) -> Result<SData, String> {
+        if let Ok(guard) = self.strings_cache.read() {
+            if let Some(cached) = guard.as_ref() {
+                return Ok(cached.clone());
+            }
+        }
+        let sdata = self.compute_strings()?;
+        self.store_strings(&sdata);
+        Ok(sdata)
+    }
+
+    /// Run `f` over the cached string table without cloning the whole `SData`
+    /// (a large library can hold tens of thousands of strings).
+    pub fn with_strings<R>(&self, f: impl FnOnce(&[SDataItem]) -> R) -> Result<R, String> {
+        let cached = match self.strings_cache.read() {
+            Ok(guard) => guard.is_some(),
+            Err(_) => false,
+        };
+        if !cached {
+            let sdata = self.compute_strings()?;
+            self.store_strings(&sdata);
+        }
+        let guard = self
+            .strings_cache
+            .read()
+            .map_err(|_| "string cache poisoned".to_string())?;
+        let sdata = guard
+            .as_ref()
+            .ok_or_else(|| "string cache empty".to_string())?;
+        Ok(f(&sdata.data))
+    }
+
+    fn store_strings(&self, sdata: &SData) {
+        if let Ok(mut guard) = self.strings_cache.write() {
+            if guard.is_none() {
+                *guard = Some(sdata.clone());
+            }
+        }
+    }
+
+    fn compute_strings(&self) -> Result<SData, String> {
         let obj_file =
             object::File::parse(&*self.raw).map_err(|e| format!("Failed to parse ELF: {}", e))?;
 
@@ -1625,6 +1671,12 @@ impl ElfContext {
         Ok(SData { data: items })
     }
 
+    fn invalidate_image_caches(&mut self) {
+        if let Ok(mut guard) = self.strings_cache.write() {
+            *guard = None;
+        }
+    }
+
     /// Snapshot of the undo log, oldest first. Used by `list_patches` to
     /// report what the next `save` would write, with each row's own before
     /// and after bytes so two patches of one address keep separate timelines.
@@ -1695,6 +1747,7 @@ impl ElfContext {
                 patched: patch.to_vec(),
             });
             self.revision = self.revision.wrapping_add(1);
+            self.invalidate_image_caches();
         }
         self.raw[offset..offset + patch.len()].copy_from_slice(patch);
         Ok(())
@@ -1714,6 +1767,7 @@ impl ElfContext {
             patched,
         });
         self.revision = self.revision.wrapping_add(1);
+        self.invalidate_image_caches();
     }
 
     /// Changes whenever the in-memory image changes (patch or undo).
@@ -1736,6 +1790,7 @@ impl ElfContext {
     pub fn undo_last(&mut self) -> Option<u64> {
         let entry = self.undo_stack.pop()?;
         self.revision = self.revision.wrapping_add(1);
+        self.invalidate_image_caches();
         let address = entry.address;
         let original = entry.original;
         let offset = self.vaddr_to_offset(address)? as usize;

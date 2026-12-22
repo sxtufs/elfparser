@@ -804,7 +804,7 @@ private fun RhaiEditorDialog(
 
                 // Template picker
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(RHAI_TEMPLATES.size) { idx ->
+                    items(RHAI_TEMPLATES.size, key = { idx -> "template:$idx" }) { idx ->
                         val t = RHAI_TEMPLATES[idx]
                         SelectableChip(
                             label = t.title,

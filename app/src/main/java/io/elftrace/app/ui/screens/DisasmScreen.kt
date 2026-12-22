@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -640,7 +641,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 flingBehavior = rememberMomentumFlingBehavior(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                items(xrefsList) { ref ->
+                                itemsIndexed(
+                                    xrefsList,
+                                    key = { idx, ref -> "${idx}:${ref.from_address}:${ref.kind}" }
+                                ) { _, ref ->
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = colors.card),
                                         shape = RoundedCornerShape(8.dp),
@@ -718,7 +722,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    items(callHierarchy.callers) { ref ->
+                                    itemsIndexed(
+                                        callHierarchy.callers,
+                                        key = { idx, ref -> "${idx}:${ref.from_address}:${ref.kind}" }
+                                    ) { _, ref ->
                                         val name = ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)
                                         FlatRow(
                                             onClick = {
@@ -771,7 +778,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     flingBehavior = momentumFling,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    items(callHierarchy.callees) { callee ->
+                                    itemsIndexed(
+                                        callHierarchy.callees,
+                                        key = { idx, callee -> "${idx}:${callee.target_address}:${callee.target_name}" }
+                                    ) { _, callee ->
                                         val jni = callee.target_name.startsWith("JNI:") ||
                                             callee.target_name.startsWith("JavaVM:")
                                         val reachable = callee.target_address != 0L
@@ -956,7 +966,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     flingBehavior = rememberMomentumFlingBehavior(),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    items(traceReport.steps) { step ->
+                                    itemsIndexed(
+                                        traceReport.steps,
+                                        key = { idx, step -> "${idx}:${step.address}:${step.role}" }
+                                    ) { _, step ->
                                         FlatRow(
                                             onClick = {
                                                 viewModel.selectFunction(
@@ -1452,7 +1465,10 @@ private fun PropagationReviewDialog(
                         )
                         Spacer(Modifier.height(6.dp))
                         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                            items(r.entries) { e ->
+                            itemsIndexed(
+                                r.entries,
+                                key = { idx, e -> "${idx}:${e.address}" }
+                            ) { _, e ->
                                 val isCandidate = e.status == "candidate"
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
