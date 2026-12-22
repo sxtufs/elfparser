@@ -447,7 +447,7 @@ impl Emulation {
             ArchKind::X86_64 => "rdi",
             ArchKind::X86_32 => "the first stack slot",
         };
-        Some(format!("{} (this/self) = 0x0; no arguments supplied", this))
+        Some(format!("{} this/self = 0x0; no arguments supplied", this))
     }
 }
 
