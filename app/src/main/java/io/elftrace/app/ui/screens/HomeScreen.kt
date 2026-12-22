@@ -1756,6 +1756,7 @@ internal fun NativeLinksSheet(
                             append(" native   ")
                             append(it.resolved)
                             append(" linked")
+                            if (it.registeredMatches > 0) append("   ${it.registeredMatches} registered")
                             if (it.unresolved > 0) append("   ${it.unresolved} missing")
                         }
                     } ?: label,
