@@ -524,8 +524,13 @@ fn http_server_supports_cli_options_with_bearer_token() {
     assert!(response.starts_with("HTTP/1.1 401"), "{response}");
 
     // With token: 200
-    let response =
-        post_with_auth(address, "/mcp", &body, "http://127.0.0.1", Some("cli-token-test"));
+    let response = post_with_auth(
+        address,
+        "/mcp",
+        &body,
+        "http://127.0.0.1",
+        Some("cli-token-test"),
+    );
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
 }
 

@@ -3233,8 +3233,8 @@ fn service_jni(
             if buf == 0 {
                 return Err("JNI GetStringRegion is not available: buf is null".into());
             }
-            let at = jni_string_ptr(calls, handle)
-                .map_err(|e| format!("GetStringRegion: {}", e))?;
+            let at =
+                jni_string_ptr(calls, handle).map_err(|e| format!("GetStringRegion: {}", e))?;
             let full_bytes = read_span(uc, at, c_str_len(uc, at));
             let text = String::from_utf8_lossy(&full_bytes);
             let units: Vec<u16> = text.encode_utf16().collect();
@@ -3264,8 +3264,8 @@ fn service_jni(
             if buf == 0 {
                 return Err("JNI GetStringUTFRegion is not available: buf is null".into());
             }
-            let at = jni_string_ptr(calls, handle)
-                .map_err(|e| format!("GetStringUTFRegion: {}", e))?;
+            let at =
+                jni_string_ptr(calls, handle).map_err(|e| format!("GetStringUTFRegion: {}", e))?;
             let full_bytes = read_span(uc, at, c_str_len(uc, at));
             let slice = if start < full_bytes.len() {
                 let end = (start + len).min(full_bytes.len());
@@ -3621,7 +3621,9 @@ fn service_jni(
                 .unwrap_or_else(|| "java/lang/Object".to_string());
             let index = calls.objects.len() as u64;
             if index > JNI_HANDLE_LIMIT {
-                return Err(format!("JNI {called} is not available: too many objects in one run"));
+                return Err(format!(
+                    "JNI {called} is not available: too many objects in one run"
+                ));
             }
             calls.objects.push(class.clone());
             (
@@ -3805,14 +3807,8 @@ fn service_jni(
             format!("UnregisterNatives ({:#x})", call_arg(uc, guest, 1)),
             0,
         ),
-        (JniTable::Env, 217) => (
-            format!("MonitorEnter ({:#x})", call_arg(uc, guest, 1)),
-            0,
-        ),
-        (JniTable::Env, 218) => (
-            format!("MonitorExit ({:#x})", call_arg(uc, guest, 1)),
-            0,
-        ),
+        (JniTable::Env, 217) => (format!("MonitorEnter ({:#x})", call_arg(uc, guest, 1)), 0),
+        (JniTable::Env, 218) => (format!("MonitorExit ({:#x})", call_arg(uc, guest, 1)), 0),
         (JniTable::Env, 226) => {
             let handle = call_arg(uc, guest, 1);
             (format!("NewWeakGlobalRef ({:#x})", handle), handle)
