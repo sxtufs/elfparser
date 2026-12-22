@@ -518,7 +518,7 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                             }
                         } else if ins.bytes() == [0xf3, 0x0f, 0x1e, 0xfa] // endbr64
                             || ins.bytes() == [0xf3, 0x0f, 0x1e, 0xfb]   // endbr32
-                            || (ins.bytes().len() >= 3 && &ins.bytes()[..3] == [0x48, 0x89, 0xe5])
+                            || (ins.bytes().len() >= 3 && ins.bytes()[..3] == [0x48, 0x89, 0xe5])
                         // mov rbp, rsp
                         {
                             out.insert(ins.address());
