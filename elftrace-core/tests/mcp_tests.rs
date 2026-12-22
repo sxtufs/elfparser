@@ -357,7 +357,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        50
+        mcp::TOOL_NAMES.len()
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -606,6 +606,7 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         "patch",
         "undo",
         "save",
+        "apply_hook",
         "hbc_patch_function",
         "hbc_patch_string",
         "hbc_save",
