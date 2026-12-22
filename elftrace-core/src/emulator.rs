@@ -44,6 +44,9 @@ const HEAP_ALIGN: u64 = 16;
 /// Receiver allocated for construct-then-call: one page of zeroed heap, the
 /// caller's allocation a C++ constructor expects in this/self.
 const CONSTRUCT_OBJECT_SIZE: u64 = 0x1000;
+/// Zeroed receiver handed to a C++ method whose class has no symbol-table
+/// constructor when `construct_this` asks for one.
+const SYNTHETIC_THIS_SIZE: u64 = 256;
 /// JNI dispatch tables, mapped right after the heap, in the real JNI shape: a
 /// `JavaVM*`/`JNIEnv*` is a handle whose first word points at the interface
 /// table, and each table entry is a pointer to a 16-byte `ret` stub. A call
@@ -1189,8 +1192,42 @@ enum AllocCall {
     /// saying so beats pretending to run a destructor.
     Cxa,
     /// Calls that succeed unconditionally in this single-threaded process
-    /// (mutex and attribute setup), returning 0.
+    /// (mutex, rwlock, once and attribute setup), returning 0.
     Succeeds,
+}
+
+/// Android bionic and libc imports answered with fixed, realistic values so a
+/// function that only probes the platform does not stop or report a missing stub.
+#[derive(Clone, Copy)]
+enum LibcCall {
+    SystemPropertyGet,
+    Sysconf,
+    ProcessId,
+    Prctl,
+    ClockGettime,
+    Gettimeofday,
+}
+
+fn libc_stub_import(name: &str) -> Option<LibcCall> {
+    Some(match name {
+        "__system_property_get" => LibcCall::SystemPropertyGet,
+        "sysconf" => LibcCall::Sysconf,
+        "getpid" | "gettid" | "getuid" | "geteuid" | "getgid" | "getegid" => LibcCall::ProcessId,
+        "prctl" => LibcCall::Prctl,
+        "clock_gettime" => LibcCall::ClockGettime,
+        "gettimeofday" => LibcCall::Gettimeofday,
+        _ => return None,
+    })
+}
+
+/// Android API level and device facts returned by `__system_property_get`.
+fn android_system_property(name: &str) -> &'static [u8] {
+    match name {
+        "ro.build.version.sdk" => b"34",
+        "ro.product.model" => b"Pixel 8",
+        "ro.build.type" => b"user",
+        _ => b"",
+    }
 }
 
 /// Upper bound on one serviced memory transfer: a garbage length must not turn
@@ -1249,7 +1286,11 @@ fn allocator_import(name: &str) -> Option<AllocCall> {
         | "pthread_cond_init"
         | "pthread_cond_destroy"
         | "pthread_cond_signal"
-        | "pthread_cond_broadcast" => AllocCall::Succeeds,
+        | "pthread_cond_broadcast"
+        | "pthread_once"
+        | "pthread_rwlock_rdlock"
+        | "pthread_rwlock_wrlock"
+        | "pthread_rwlock_unlock" => AllocCall::Succeeds,
         _ => return None,
     })
 }
@@ -2435,6 +2476,87 @@ fn service_allocator(
         AllocCall::Cxa => 0,
     };
     set_return(uc, guest, result);
+}
+
+fn service_libc_stub(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    call: LibcCall,
+    notes: &mut Vec<String>,
+) {
+    let result = match call {
+        LibcCall::SystemPropertyGet => {
+            let name_at = call_arg(uc, guest, 0);
+            let out_at = call_arg(uc, guest, 1);
+            let name_len = c_str_len(uc, name_at).min(256);
+            let name_bytes = read_span(uc, name_at, name_len);
+            let name = String::from_utf8_lossy(&name_bytes);
+            let value = android_system_property(&name);
+            if out_at != 0 {
+                let mut written = value.to_vec();
+                written.push(0);
+                if write_span(uc, out_at, &written) < written.len() as u64 {
+                    notes.push(format!(
+                        "__system_property_get: writing {} bytes to {:#x} failed",
+                        written.len(),
+                        out_at
+                    ));
+                }
+            }
+            value.len() as u64
+        }
+        LibcCall::Sysconf => match call_arg(uc, guest, 0) {
+            39 | 40 => 4096,
+            96 | 97 => 8,
+            _ => (-1i64) as u64,
+        },
+        LibcCall::ProcessId => 10001,
+        LibcCall::Prctl => 0,
+        LibcCall::ClockGettime => {
+            let ts = call_arg(uc, guest, 1);
+            if ts != 0 {
+                if let Err(e) = write_time_pair(uc, guest, ts, 1_700_000_000, 500_000) {
+                    notes.push(format!("clock_gettime: {e}"));
+                }
+            }
+            0
+        }
+        LibcCall::Gettimeofday => {
+            let tv = call_arg(uc, guest, 0);
+            if tv != 0 {
+                if let Err(e) = write_time_pair(uc, guest, tv, 1_700_000_000, 500_000) {
+                    notes.push(format!("gettimeofday: {e}"));
+                }
+            }
+            0
+        }
+    };
+    set_return(uc, guest, result);
+}
+
+/// Write a two-field time value (`timespec` / `timeval`) using the guest's
+/// pointer-width fields.
+fn write_time_pair(
+    uc: &mut Unicorn<'_, ()>,
+    guest: Guest,
+    addr: u64,
+    first: u64,
+    second: u64,
+) -> Result<(), String> {
+    let width = if guest.kind().is_32bit() { 4 } else { 8 };
+    let mut bytes = Vec::with_capacity(width * 2);
+    for value in [first, second] {
+        bytes.extend_from_slice(&value.to_le_bytes()[..width]);
+    }
+    if write_span(uc, addr, &bytes) == bytes.len() as u64 {
+        Ok(())
+    } else {
+        Err(format!(
+            "writing {} bytes to {:#x} failed",
+            bytes.len(),
+            addr
+        ))
+    }
 }
 
 fn note_capped(notes: &mut Vec<String>, what: &str, len: u64) -> u64 {
@@ -5242,6 +5364,8 @@ pub fn emulate_function(
             if let Some(call) = allocator_import(&name) {
                 let mut heap = heap.borrow_mut();
                 service_allocator(uc, guest, &mut heap, call, &mut st.notes);
+            } else if let Some(call) = libc_stub_import(&name) {
+                service_libc_stub(uc, guest, call, &mut st.notes);
             } else if let Some(call) = print_import(&name) {
                 service_print(uc, guest, &call, &mut st.notes);
             } else if matches!(
@@ -5590,6 +5714,30 @@ pub fn emulate_function(
             st.trace_seen.clear();
             st.trace_dropped = 0;
             st.last_block = 0;
+        } else if cpp_method_name(raw, target).is_some() {
+            // A C++ method whose class has no argument-less constructor in the
+            // symbol table still needs a receiver: give it zeroed heap memory
+            // instead of a null this/self that faults on the first field load.
+            let receiver = heap.borrow_mut().alloc(SYNTHETIC_THIS_SIZE);
+            let zeroed = receiver != 0
+                && emu
+                    .mem_write(receiver, &vec![0u8; SYNTHETIC_THIS_SIZE as usize])
+                    .is_ok();
+            if !zeroed {
+                construct_note = Some(format!(
+                    "construct_this: no zero-argument C++ constructor for {:#x} in the symbol table; \
+                     this/self = 0x0",
+                    target
+                ));
+            } else {
+                constructed = Some(receiver);
+                registers.insert(0, receiver);
+                construct_note = Some(format!(
+                    "construct_this: no zero-argument C++ constructor for {:#x} in the symbol table; \
+                     synthetic this/self = {:#x}",
+                    target, receiver
+                ));
+            }
         } else {
             construct_note = Some(format!(
                 "construct_this: no zero-argument C++ constructor for {:#x} in the symbol table; \
@@ -6007,11 +6155,9 @@ pub fn emulate_function(
     })
 }
 
-/// The argument-less constructor of the C++ class that owns `address`, found
-/// by mangled name: `_ZN7DiscordD1Ev` looks for `_ZN7DiscordC1Ev` (or `C2`).
-/// Returns `(address, symbol name)`, or `None` when the symbol table has no
-/// name for the address or the class has no constructor without arguments.
-pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
+/// The Itanium-C++ mangled name (`_ZN...`) of the function at `address`, when
+/// the symbol table names it as a class method.
+fn cpp_method_name(raw: &[u8], address: u64) -> Option<String> {
     use object::{Object, ObjectSymbol};
 
     use object::Architecture;
@@ -6022,12 +6168,27 @@ pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
     let arm32 = obj.architecture() == Architecture::Arm;
     let addresses_symbol =
         |sym: u64| sym == address || (arm32 && sym & !1 == address && sym & 1 == 1);
-    let target = obj
-        .symbols()
+    obj.symbols()
         .chain(obj.dynamic_symbols())
         .filter(|s| addresses_symbol(s.address()))
         .filter_map(|s| s.name().ok().map(str::to_string))
-        .find(|name| name.starts_with("_ZN"))?;
+        .find(|name| name.starts_with("_ZN"))
+}
+
+/// The argument-less constructor of the C++ class that owns `address`, found
+/// by mangled name: `_ZN7DiscordD1Ev` looks for `_ZN7DiscordC1Ev` (or `C2`).
+/// Returns `(address, symbol name)`, or `None` when the symbol table has no
+/// name for the address or the class has no constructor without arguments.
+pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
+    use object::{Object, ObjectSymbol};
+
+    use object::Architecture;
+
+    let target = cpp_method_name(raw, address)?;
+    let obj = object::File::parse(raw).ok()?;
+    // Only ARM32 puts the instruction set in bit 0 of `st_value` (Thumb); on
+    // x86 an odd address is just an odd address.
+    let arm32 = obj.architecture() == Architecture::Arm;
     let mut best: Option<(u64, String)> = None;
     for sym in obj.symbols().chain(obj.dynamic_symbols()) {
         let Ok(name) = sym.name() else { continue };
