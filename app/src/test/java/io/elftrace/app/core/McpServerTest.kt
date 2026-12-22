@@ -22,4 +22,15 @@ class McpServerTest {
         assertFalse(McpServer.tokenRequired(context))
         assertEquals("", McpServer.activeToken(context))
     }
+
+    @Test
+    fun lan_binding_is_off_until_the_user_enables_it() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        assertFalse(McpServer.allowLan(context))
+        assertEquals("127.0.0.1", McpServer.bindHost(context))
+
+        McpServer.setAllowLan(context, true)
+        assertTrue(McpServer.allowLan(context))
+        assertEquals("0.0.0.0", McpServer.bindHost(context))
+    }
 }

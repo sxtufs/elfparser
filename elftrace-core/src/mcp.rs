@@ -983,9 +983,19 @@ fn resolve_path(raw: &str, key: &str) -> Result<String, String> {
         return Ok(raw.to_string());
     }
     let Some(home) = home_dir() else {
-        // No home folder registered (desktop binary, tests): nothing to
-        // confine to, so only the shared-storage paths Android cannot open are
-        // refused here.
+        // No home folder registered (desktop binary, tests): relative paths
+        // stay relative to the working directory, but parent traversal is
+        // still refused so `../outside` cannot escape a caller's directory.
+        if !raw.starts_with('/')
+            && std::path::Path::new(raw)
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Err(format!(
+                "'{raw}' is outside the working directory: path traversal ('..') is not allowed"
+            ));
+        }
+        // Only the shared-storage paths Android cannot open are refused here.
         if is_shared_storage_path(raw) {
             return Err(format!(
                 "Android denies this app every path under /storage ({raw}) unless it lies \
@@ -1019,24 +1029,24 @@ fn resolve_path(raw: &str, key: &str) -> Result<String, String> {
 
 /// Follow symlinks so a link inside the home folder cannot point the tools at
 /// something outside it. An existing target is resolved whole; a target that
-/// does not exist yet (a save) is judged by its parent, so a symlinked
-/// directory cannot carry the write out either.
+/// does not exist yet (a save) is judged by its nearest existing ancestor, so
+/// a symlinked directory cannot carry the write out either. Any canonicalize
+/// failure fails closed.
 fn physically_within(path: &str, home: &str) -> bool {
     let Ok(home) = std::fs::canonicalize(home) else {
-        return true;
+        return false;
     };
     if let Ok(path) = std::fs::canonicalize(path) {
         return path.starts_with(&home);
     }
-    match std::path::Path::new(path).parent() {
-        Some(parent) => match std::fs::canonicalize(parent) {
-            Ok(parent) => parent.starts_with(&home),
-            // The parent does not exist yet either: it will be created inside
-            // the home folder, which the lexical check already confirmed.
-            Err(_) => true,
-        },
-        None => false,
+    let mut parent = std::path::Path::new(path).parent();
+    while let Some(ancestor) = parent {
+        match std::fs::canonicalize(ancestor) {
+            Ok(resolved) => return resolved.starts_with(&home),
+            Err(_) => parent = ancestor.parent(),
+        }
     }
+    false
 }
 
 /// The message a permission failure earns: the one grant that fixes it.
@@ -2234,13 +2244,13 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
                 run.output_address.map(hex).unwrap_or_else(|| "the requested address".to_string())
             )
         })?;
-        std::fs::write(target, bytes).map_err(|e| format!("cannot write {target}: {e}"))?;
+        let written = write_output(target, "output.bin", bytes)?;
         let sha256 = {
             use sha2::{Digest, Sha256};
             format!("{:x}", Sha256::digest(bytes))
         };
         file_note = json!({
-            "output_file": target,
+            "output_file": written,
             "output_bytes": bytes.len(),
             "output_sha256": sha256,
         });
@@ -2786,7 +2796,7 @@ fn tool_discover_functions(host: &mut Host, args: &Value) -> Result<String, Stri
 
 fn tool_list_plugins(args: &Value) -> Result<String, String> {
     let dir = match optional_string(args, "dir") {
-        Some(dir) => std::path::PathBuf::from(dir),
+        Some(_) => std::path::PathBuf::from(dir_arg(args, "dir")?),
         None => default_plugins_dir()?,
     };
     let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
@@ -3169,6 +3179,7 @@ fn tool_triage_constant(host: &mut Host, args: &Value) -> Result<String, String>
 
 fn tool_build_signatures(host: &mut Host, args: &Value) -> Result<String, String> {
     let reference = string_arg(args, "reference")?;
+    let reference = resolve_path(&reference, "reference")?;
     let limit = optional_usize(args, "limit", 20_000)?.min(crate::signatures::MAX_SIGNATURES);
     let file = {
         let ctx = host.context(&reference)?;
@@ -3200,8 +3211,9 @@ fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, Stri
     let text = if signature_arg.trim_start().starts_with('{') {
         signature_arg
     } else {
-        std::fs::read_to_string(&signature_arg)
-            .map_err(|e| format!("cannot read signatures '{signature_arg}': {e}"))?
+        let path = resolve_path(&signature_arg, "signatures")?;
+        std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read signatures '{path}': {e}"))?
     };
     let file = crate::signatures::from_json(&text)?;
     let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
@@ -3230,7 +3242,8 @@ fn tool_run_plugin(host: &mut Host, args: &Value) -> Result<String, String> {
     let manifest = if plugin.trim_start().starts_with('{') {
         plugin
     } else {
-        match std::fs::read_to_string(&plugin) {
+        let plugin_path = resolve_path(&plugin, "plugin")?;
+        match std::fs::read_to_string(&plugin_path) {
             Ok(text) => text,
             Err(read_error) => {
                 let text = plugin_manifest_by_id(&plugin).map_err(|lookup_error| {
@@ -3535,7 +3548,7 @@ fn write_output(raw: &str, default_name: &str, bytes: &[u8]) -> Result<String, S
         }
         std::path::PathBuf::from(path)
     } else {
-        std::path::PathBuf::from(name)
+        std::path::PathBuf::from(resolve_path(name, "output")?)
     };
     std::fs::write(&target, bytes).map_err(|e| write_failure(&target, &e))?;
     Ok(target.to_string_lossy().into_owned())
@@ -3718,21 +3731,29 @@ fn handle_connection(
         None => return Ok(()),
     };
 
+    // DNS-rebinding guard from the MCP spec: a browser-originated request from a
+    // foreign origin, or one whose Host names a foreign DNS name, must not
+    // reach this server. Loopback and private LAN hosts are allowed; the token
+    // is the actual gate.
+    let host_allowed = request.header("host").map_or(true, local_authority);
+    let origin = request.header("origin");
+    let origin_allowed = host_allowed && origin.map_or(true, origin_is_local);
+    let allowed_origin = origin.filter(|_| origin_allowed);
+
     // Token auth before anything else: the in-app server may listen on Wi-Fi,
     // where every neighbour could otherwise read the user's binaries.
     if let Some(expected) = token {
         if !request_has_token(&request, expected) {
-            return write_response(&mut stream, 401, "missing or invalid access token");
+            return write_response(
+                &mut stream,
+                401,
+                "missing or invalid access token",
+                allowed_origin,
+            );
         }
     }
-
-    // DNS-rebinding guard from the MCP spec: a browser-originated request from a
-    // foreign origin must not reach this server. Loopback and private LAN
-    // origins are allowed; the token is the actual gate.
-    if let Some(origin) = request.header("origin") {
-        if !origin_is_local(origin) {
-            return write_response(&mut stream, 403, "origin not allowed");
-        }
+    if !origin_allowed {
+        return write_response(&mut stream, 403, "origin not allowed", None);
     }
 
     match (request.method.as_str(), request.path.as_str()) {
@@ -3742,17 +3763,17 @@ fn handle_connection(
                 handle_message(&mut host, &request.body)
             };
             match response {
-                Some(text) => write_response(&mut stream, 200, &text),
-                None => write_response(&mut stream, 202, ""),
+                Some(text) => write_response(&mut stream, 200, &text, allowed_origin),
+                None => write_response(&mut stream, 202, "", allowed_origin),
             }
         }
         // The spec's other GET branch: hold the connection open as a server-sent
         // event stream. Clients probe GET before POST and treat 405 as "no
         // connection", so an idle stream is what keeps them talking to us.
-        ("GET", "/mcp") | ("GET", "/") => serve_sse_stream(&mut stream, stop),
-        ("DELETE", "/mcp") => write_response(&mut stream, 204, ""),
-        ("OPTIONS", _) => write_response(&mut stream, 204, ""),
-        _ => write_response(&mut stream, 404, "not found"),
+        ("GET", "/mcp") | ("GET", "/") => serve_sse_stream(&mut stream, stop, allowed_origin),
+        ("DELETE", "/mcp") => write_response(&mut stream, 204, "", allowed_origin),
+        ("OPTIONS", _) => write_response(&mut stream, 204, "", allowed_origin),
+        _ => write_response(&mut stream, 404, "not found", allowed_origin),
     }
 }
 
@@ -3788,29 +3809,75 @@ fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
 }
 
 fn origin_is_local(origin: &str) -> bool {
-    let host = origin
-        .split("://")
-        .nth(1)
-        .unwrap_or(origin)
-        .trim_end_matches('/');
-    let host = match host.strip_prefix('[') {
-        // IPv6 literal: [::1]:8080
-        Some(rest) => rest.split(']').next().unwrap_or(rest),
-        None => host.split(':').next().unwrap_or(host),
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
     };
-    if matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    local_authority(authority)
+}
+
+/// Whether a `Host` header or origin authority names this machine or its
+/// private LAN. Parsing is strict: malformed IPv4 such as
+/// `192.168.1.5.evil.com` must not be accepted by dropping the non-numeric
+/// tail.
+fn local_authority(authority: &str) -> bool {
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        || authority.contains(['@', '/', '?', '#', '\\'])
+    {
+        return false;
+    }
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(port) = tail.strip_prefix(':') {
+            Some(port)
+        } else {
+            return false;
+        };
+        (host, port)
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if port.contains(':') {
+            return false;
+        }
+        (host, Some(port))
+    } else {
+        (authority, None)
+    };
+    if let Some(port) = port {
+        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    let host = host.to_ascii_lowercase();
+    if matches!(host.as_str(), "localhost" | "::1" | "127.0.0.1" | "0.0.0.0") {
         return true;
     }
     // Private LAN ranges: the phone's own Wi-Fi clients (a browser on the same
     // network) send their address as the origin.
-    let octets: Vec<u8> = host
-        .split('.')
-        .filter_map(|part| part.parse::<u8>().ok())
-        .collect();
-    matches!(
-        octets.as_slice(),
-        [10, ..] | [192, 168, ..] | [172, 16..=31, ..]
-    )
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() != 4
+        || parts.iter().any(|part| {
+            part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return false;
+    }
+    let mut octets = [0u8; 4];
+    for (slot, part) in octets.iter_mut().zip(parts) {
+        match part.parse::<u8>() {
+            Ok(value) => *slot = value,
+            Err(_) => return false,
+        }
+    }
+    matches!(octets, [10, ..] | [192, 168, ..] | [172, 16..=31, ..])
 }
 
 fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
@@ -3888,12 +3955,20 @@ fn find_header_end(buffer: &[u8]) -> Option<usize> {
 /// spec expects for server-initiated messages. Nothing is queued on it yet, so
 /// it carries keep-alive comments only; the point is that a client probing GET
 /// sees a live stream instead of a 405.
-fn serve_sse_stream(stream: &mut TcpStream, stop: Option<&AtomicBool>) -> std::io::Result<()> {
-    let header = "HTTP/1.1 200 OK\r\n\
+fn serve_sse_stream(
+    stream: &mut TcpStream,
+    stop: Option<&AtomicBool>,
+    origin: Option<&str>,
+) -> std::io::Result<()> {
+    let cors = origin
+        .map(|origin| format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"))
+        .unwrap_or_default();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
          Content-Type: text/event-stream\r\n\
          Cache-Control: no-cache\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Connection: close\r\n\r\n";
+         {cors}Connection: close\r\n\r\n"
+    );
     stream.write_all(header.as_bytes())?;
     stream.write_all(b": stream open\n\n")?;
     stream.flush()?;
@@ -3914,7 +3989,12 @@ fn serve_sse_stream(stream: &mut TcpStream, stop: Option<&AtomicBool>) -> std::i
     }
 }
 
-fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+fn write_response(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &str,
+    origin: Option<&str>,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         202 => "Accepted",
@@ -3926,12 +4006,14 @@ fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> std::io::R
         413 => "Payload Too Large",
         _ => "OK",
     };
+    let cors = origin
+        .map(|origin| format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"))
+        .unwrap_or_default();
     let header = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: application/json\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n\
+         {cors}Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n\
          Access-Control-Allow-Headers: content-type, authorization, x-mcp-token, mcp-session-id, mcp-protocol-version\r\n\
          Access-Control-Expose-Headers: mcp-session-id\r\n\
          Connection: close\r\n\r\n",
