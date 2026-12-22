@@ -97,6 +97,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)
         @JvmStatic private external fun dartInfo0(handle: Long): String
+        @JvmStatic private external fun unpackTrace0(handle: Long): String
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long): String
@@ -312,20 +313,29 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
     /** Static branch decisions on the path from the function entry to [address]. */
     fun pathToOffset(address: Long): PathToOffsetReport {
-        val json = try {
-            pathToOffset0(handle, address)
-        } catch (e: Exception) {
-            return PathToOffsetReport(error = e.message ?: "Path lookup failed")
-        }
+        val json = pathToOffset0(handle, address)
         return try {
-            val report = gson.fromJson(json, PathToOffsetReport::class.java)
-                ?: return PathToOffsetReport(error = "Empty path response")
-            report.copy(
-                function_name = report.function_name.orEmpty(),
-                decision_points = report.decision_points.orEmpty()
-            )
-        } catch (e: Exception) {
-            PathToOffsetReport(error = e.message ?: "Bad path response")
+            Gson().fromJson(json, PathToOffsetReport::class.java)
+        } catch (_: Exception) {
+            PathToOffsetReport(error = json)
+        }
+    }
+
+    fun getDartInfo(): DartInfo? {
+        val json = dartInfo0(handle)
+        return try {
+            Gson().fromJson(json, DartInfo::class.java)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun unpackTrace(): UnpackReport {
+        val json = unpackTrace0(handle)
+        return try {
+            Gson().fromJson(json, UnpackReport::class.java) ?: UnpackReport()
+        } catch (_: Exception) {
+            UnpackReport(error = json)
         }
     }
 

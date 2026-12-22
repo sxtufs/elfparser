@@ -40,6 +40,7 @@ pub mod xref;
 pub use dart::{analyze_dart, DartInfo, DartSnapshotSection};
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
 pub use elf_parser::ElfContext;
+pub use emulator::{unpack_trace, DumpedPayload, UnpackReport};
 pub use il2cpp::{load_global_metadata, load_script_json};
 pub use jni_resolver::resolve_jni_offset;
 pub use model::{CodeIns, ElfInfo, SData};

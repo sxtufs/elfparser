@@ -213,6 +213,9 @@ unsafe fn handle_disasm(
                 let name = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
                 return Some(name.to_string());
             }
+            if let Some(dart) = crate::dart::resolve_dart_pool_offset(ctx, v) {
+                return Some(dart);
+            }
             ctx.get_string_at_vaddr(v)
                 .map(|s| crate::decompiler::c_string_literal(&s))
         };
@@ -355,6 +358,41 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dartInfo0(
                     .unwrap_or_else(|_| "{\"is_flutter\":false}".to_string())
             });
             let json = json.unwrap_or_else(|| "{\"is_flutter\":false}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_unpackTrace0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    if handle <= 0 {
+        return env
+            .new_string("{\"init_array_executed\":0,\"total_writes\":0,\"payloads\":[]}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    guard_jstring(
+        &mut env,
+        "{\"init_array_executed\":0,\"total_writes\":0,\"payloads\":[],\"error\":\"panic while tracing unpacker\"}",
+        |env| {
+            let json = with_ctx(handle, |ctx| {
+                let report = crate::emulator::unpack_trace(&ctx.raw, None)
+                    .unwrap_or_else(|e| crate::emulator::UnpackReport {
+                        init_array_executed: 0,
+                        jni_onload_executed: false,
+                        total_writes: 0,
+                        payloads: Vec::new(),
+                        summary: "Unpack trace failed".to_string(),
+                        error: Some(e),
+                    });
+                serde_json::to_string(&report)
+                    .unwrap_or_else(|_| "{\"init_array_executed\":0,\"payloads\":[]}".to_string())
+            });
+            let json = json.unwrap_or_else(|| "{\"init_array_executed\":0,\"payloads\":[]}".to_string());
             env.new_string(json).unwrap().as_raw() as jstring
         },
     )

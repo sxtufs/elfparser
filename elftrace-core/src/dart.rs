@@ -189,6 +189,52 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     info
 }
 
+/// Try to resolve a Dart Pool Pointer offset (e.g. from `ldr x0, [x27, #0x120]`)
+/// into a known symbol, package URI, or string literal.
+pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
+    let sec = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym == "_kDartIsolateSnapshotData" || s.sym == "kDartIsolateSnapshotData")?;
+
+    let base_offset = ctx.vaddr_to_offset(sec.value)?;
+    let target_offset = base_offset.checked_add(pool_offset)? as usize;
+    if target_offset + 8 > ctx.raw.len() {
+        return None;
+    }
+
+    let val = u64::from_le_bytes(ctx.raw[target_offset..target_offset + 8].try_into().ok()?);
+
+    if let Some(sym) = ctx.syms_map.get(&val) {
+        return Some(format!("sym:{}", sym.sym));
+    }
+
+    let untagged = if val & 1 == 1 {
+        val.wrapping_sub(1)
+    } else {
+        val
+    };
+    if let Some(sym) = ctx.syms_map.get(&untagged) {
+        return Some(format!("sym:{}", sym.sym));
+    }
+
+    if let Some(s) = ctx.strings_map.get(&untagged) {
+        return Some(format!("\"{}\"", s));
+    }
+
+    if let Ok(s) = std::str::from_utf8(&ctx.raw[target_offset..target_offset + 8]) {
+        let clean: String = s
+            .chars()
+            .filter(|c| c.is_ascii_graphic() || *c == ' ')
+            .collect();
+        if clean.len() >= 4 {
+            return Some(format!("\"{}\"", clean));
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

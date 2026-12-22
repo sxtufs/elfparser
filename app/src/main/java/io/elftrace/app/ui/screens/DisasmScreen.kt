@@ -177,6 +177,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val clipboardManager = LocalClipboardManager.current
     var showFridaDialog by remember { mutableStateOf(false) }
     var fridaCode by remember { mutableStateOf("") }
+    var dobbyCode by remember { mutableStateOf("") }
+    var hookDialogTab by remember { mutableIntStateOf(0) }
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember { mutableStateOf("") }
@@ -473,12 +475,19 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             showPropagateDialog = true
                             selectedInsn = null
                         },
-                        SheetAction("Frida", Icons.Default.Bolt, colors.primary) {
+                        SheetAction("Hook", Icons.Default.Bolt, colors.primary) {
+                            val modName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" }
                             fridaCode = generateFridaHook(
-                                moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
+                                moduleName = modName,
                                 funcName = symbolName,
                                 address = ins.address
                             )
+                            dobbyCode = generateDobbyHook(
+                                moduleName = modName,
+                                funcName = symbolName,
+                                address = ins.address
+                            )
+                            hookDialogTab = 0
                             showFridaDialog = true
                             selectedInsn = null
                         }
@@ -1036,8 +1045,27 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Frida Hook Script", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Hook & Trampoline", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilterChip(
+                                    selected = hookDialogTab == 0,
+                                    onClick = { hookDialogTab = 0 },
+                                    label = { Text("Frida (JS)", fontSize = 11.sp) }
+                                )
+                                FilterChip(
+                                    selected = hookDialogTab == 1,
+                                    onClick = { hookDialogTab = 1 },
+                                    label = { Text("Dobby (C)", fontSize = 11.sp) }
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
+                        val currentCode = if (hookDialogTab == 0) fridaCode else dobbyCode
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1048,7 +1076,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         ) {
                             SelectionContainer {
                                 Text(
-                                    text = fridaCode,
+                                    text = currentCode,
                                     color = colors.operands,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
@@ -1060,10 +1088,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             DialogSecondaryButton(label = "Close", onClick = { showFridaDialog = false })
                             Spacer(Modifier.width(8.dp))
                             DialogPrimaryButton(
-                                label = "Copy Script",
+                                label = if (hookDialogTab == 0) "Copy Frida" else "Copy C Template",
                                 onClick = {
-                                    clipboardManager.setText(AnnotatedString(fridaCode))
-                                    Toast.makeText(context, "Copied Frida script to clipboard", Toast.LENGTH_SHORT).show()
+                                    clipboardManager.setText(AnnotatedString(currentCode))
+                                    val label = if (hookDialogTab == 0) "Frida script" else "Dobby template"
+                                    Toast.makeText(context, "Copied $label to clipboard", Toast.LENGTH_SHORT).show()
                                     showFridaDialog = false
                                 }
                             )
@@ -1246,6 +1275,41 @@ if (base) {
     console.log("[*] Attached hook to $cleanName at " + target);
 } else {
     console.log("[-] Module " + module + " is not loaded yet.");
+}
+""".trimIndent()
+}
+
+private fun generateDobbyHook(moduleName: String, funcName: String, address: Long): String {
+    val cleanMod = if (moduleName.endsWith(".so")) moduleName else "$moduleName.so"
+    val cleanName = funcName.ifEmpty { "sub_${ "%08X".format(address) }" }
+    return """
+// ELFTrace Dobby / C Inline Hook Template: $cleanName
+#include "dobby.h"
+#include <dlfcn.h>
+#include <android/log.h>
+
+#define LOG_TAG "ELFTraceHook"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+
+static void* (*orig_$cleanName)(void* a0, void* a1) = NULL;
+
+static void* my_$cleanName(void* a0, void* a1) {
+    LOGI("[+] Intercepted $cleanName(a0=%p, a1=%p)", a0, a1);
+    void* ret = orig_$cleanName(a0, a1);
+    LOGI("[+] $cleanName returned %p", ret);
+    return ret;
+}
+
+__attribute__((constructor))
+static void install_hook() {
+    void* base = DobbySymbolResolver("$cleanMod", NULL);
+    if (!base) {
+        LOGI("[-] Module $cleanMod not found");
+        return;
+    }
+    void* target = (void*)((uintptr_t)base + 0x${"%X".format(address)});
+    DobbyHook(target, (dobby_dummy_func_t)my_$cleanName, (dobby_dummy_func_t*)&orig_$cleanName);
+    LOGI("[*] Installed DobbyHook at %p", target);
 }
 """.trimIndent()
 }
