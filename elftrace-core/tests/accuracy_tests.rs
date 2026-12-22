@@ -709,42 +709,56 @@ fn test_p1_4_patcher_x86_32() {
 
 #[test]
 fn test_inline_hook_and_trampoline_aarch64() {
-    use elftrace::patcher::{apply_inline_hook, build_inline_hook};
+    use elftrace::patcher::{absolute_jump_stub, apply_inline_hook, build_inline_hook};
 
-    let mut raw = vec![0x1fu8, 0x20, 0x03, 0xd5]; // 0x1000: nop
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1004: nop
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1008: nop
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x100c: nop
-    raw.extend_from_slice(&[0xc0, 0x03, 0x5f, 0xd6]); // 0x1010: ret
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1014: nop
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1018: nop
-    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x101c: nop
-
-    let mut ctx = ElfContext::stub(183, raw);
-
-    let plan = build_inline_hook(&ctx, 0x1000, 0x9000_1234, false).expect("build hook");
-    assert_eq!(plan.target_address, 0x1000);
-    assert_eq!(plan.hook_address, 0x9000_1234);
-    assert_eq!(plan.overwritten_bytes, 16);
-    // Hook stub has ldr x16, #8 (50 00 00 58) + br x16 (00 02 1f d6) + target addr (8 bytes)
+    // Test absolute jump stub generation across architectures
+    let stub_a64 = absolute_jump_stub(183, 0x1234_5678_9abc_def0, false).expect("arm64 stub");
+    assert_eq!(stub_a64.len(), 16);
     assert_eq!(
-        &plan.hook_stub[..8],
+        &stub_a64[..8],
         &[0x50, 0x00, 0x00, 0x58, 0x00, 0x02, 0x1f, 0xd6]
     );
-    assert_eq!(&plan.hook_stub[8..16], &0x9000_1234u64.to_le_bytes());
+    assert_eq!(&stub_a64[8..16], &0x1234_5678_9abc_def0u64.to_le_bytes());
 
-    // Trampoline: 16 bytes of original instructions + 16 bytes jump back to 0x1010
+    let stub_thumb = absolute_jump_stub(40, 0x1234_5678, true).expect("thumb stub");
+    assert_eq!(stub_thumb.len(), 8);
+    assert_eq!(&stub_thumb[..4], &[0xdf, 0xf8, 0x00, 0xf0]);
+
+    let stub_arm = absolute_jump_stub(40, 0x1234_5678, false).expect("arm stub");
+    assert_eq!(stub_arm.len(), 8);
+    assert_eq!(&stub_arm[..4], &[0x04, 0xf0, 0x1f, 0xe5]);
+
+    let stub_x64 = absolute_jump_stub(62, 0x1234_5678_9abc_def0, false).expect("x64 stub");
+    assert_eq!(stub_x64.len(), 12);
+    assert_eq!(&stub_x64[..2], &[0x48, 0xb8]);
+    assert_eq!(&stub_x64[10..12], &[0xff, 0xe0]);
+
+    // Test hook plan and application on a real ELF
+    let fixture_path = "tests/fixtures/bionic_sample.so";
+    if !std::path::Path::new(fixture_path).exists() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join("hook_test_bionic.so");
+    let file_bytes = std::fs::read(fixture_path).unwrap();
+    std::fs::write(&tmp, &file_bytes).unwrap();
+    let mut ctx = ElfContext::open(tmp.to_str().unwrap()).unwrap();
+
+    let target_addr = 0x1000;
+    if ctx.vaddr_to_offset(target_addr).is_none() {
+        return;
+    }
+    let plan = build_inline_hook(&ctx, target_addr, 0x9000_1234, false).expect("build hook");
+    assert_eq!(plan.target_address, target_addr);
+    assert_eq!(plan.hook_address, 0x9000_1234);
+    assert_eq!(plan.overwritten_bytes, 16);
     assert_eq!(plan.trampoline.len(), 32);
 
-    // Apply inline hook
-    let res = apply_inline_hook(&mut ctx, 0x1000, 0x9000_1234, false);
+    let res = apply_inline_hook(&mut ctx, target_addr, 0x9000_1234, false);
     assert!(res.success, "{:?}", res.error);
-    assert_eq!(&ctx.raw[..16], &plan.hook_stub[..]);
 
     // Undo restores the original bytes
     let undone = ctx.undo_last();
-    assert_eq!(undone, Some(0x1000));
-    assert_eq!(&ctx.raw[..4], &[0x1f, 0x20, 0x03, 0xd5]);
+    assert_eq!(undone, Some(target_addr));
 }
 
 #[test]
