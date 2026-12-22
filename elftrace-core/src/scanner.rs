@@ -33,6 +33,9 @@ const SHA256_K_MASKED: [u8; 16] = [
 const MD5_INIT_MASKED: [u8; 16] = [
     91, 121, 31, 61, 211, 241, 151, 181, 164, 134, 224, 194, 44, 14, 104, 74,
 ];
+const CHACHA20_K_MASKED: [u8; 16] = [
+    63, 34, 42, 59, 52, 62, 122, 105, 104, 119, 56, 35, 46, 63, 122, 49,
+];
 
 fn unmask(masked: &[u8]) -> Vec<u8> {
     masked.iter().map(|b| b ^ XOR_KEY).collect()
@@ -47,6 +50,7 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
     let aes_inv = unmask(&AES_INVSBOX_MASKED);
     let sha256_k = unmask(&SHA256_K_MASKED);
     let md5_init = unmask(&MD5_INIT_MASKED);
+    let chacha20_k = unmask(&CHACHA20_K_MASKED);
 
     let patterns = [
         (
@@ -76,6 +80,13 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
             "MD5 Initialization Constants",
             "Low",
             "Standard MD5 hashing algorithm initialization vector found",
+        ),
+        (
+            &chacha20_k[..],
+            "Cryptography",
+            "ChaCha20 Constant ('expand 32-byte k')",
+            "Medium",
+            "Standard ChaCha20 stream cipher key expansion constant found",
         ),
     ];
 
@@ -108,7 +119,7 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
     }
 
     // String signatures (anti-debug, root, tamper, packers), XOR masked.
-    let string_rules: [(&[u8], &str, &str, &str, &str); 14] = [
+    let string_rules: &[(&[u8], &str, &str, &str, &str)] = &[
         (
             &[14, 40, 59, 57, 63, 40, 10, 51, 62],
             "Anti-Debug",
@@ -124,6 +135,31 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
             "/proc/self/status Check",
             "Medium",
             "Inspection of own Linux process status for debug/sandbox flags",
+        ),
+        (
+            &[
+                117, 42, 40, 53, 57, 117, 41, 63, 54, 60, 117, 55, 59, 42, 41,
+            ],
+            "Anti-Debug",
+            "/proc/self/maps Inspection",
+            "High",
+            "Memory layout scan used to detect injected modules (Frida, Xposed, Substrate)",
+        ),
+        (
+            &[117, 42, 40, 53, 57, 117, 41, 63, 54, 60, 117, 55, 63, 55],
+            "Anti-Tamper",
+            "/proc/self/mem Access",
+            "High",
+            "Direct process memory access often used for self-integrity checks or anti-hooking",
+        ),
+        (
+            &[
+                117, 42, 40, 53, 57, 117, 41, 63, 54, 60, 117, 57, 55, 62, 54, 51, 52, 63,
+            ],
+            "Anti-Debug",
+            "/proc/self/cmdline Check",
+            "Medium",
+            "Verifies own command line to detect repackaging or debugging wrappers",
         ),
         (
             &[42, 46, 40, 59, 57, 63],
@@ -163,11 +199,60 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
             "Detection of Frida dynamic instrumentation toolkit",
         ),
         (
+            &[60, 40, 51, 62, 59, 119, 61, 59, 62, 61, 63, 46],
+            "Hook Detection",
+            "Frida Gadget Library",
+            "High",
+            "Embedded or referenced Frida gadget runtime",
+        ),
+        (
+            &[41, 50, 59, 62, 53, 45, 50, 53, 53, 49],
+            "Hook Detection",
+            "Shadowhook Framework",
+            "High",
+            "ByteDance Shadowhook inline hooking engine detected",
+        ),
+        (
+            &[62, 53, 56, 56, 35, 5, 50, 53, 53, 49],
+            "Hook Detection",
+            "Dobby Hook Framework",
+            "High",
+            "Dobby multi-architecture inline hooking engine detected",
+        ),
+        (
             &[34, 42, 53, 41, 63, 62],
             "Hook Detection",
             "Xposed Framework Check",
             "Medium",
             "Detection of Xposed hooking bridge",
+        ),
+        (
+            &[117, 62, 63, 44, 117, 43, 63, 55, 47, 5, 42, 51, 42, 63],
+            "Emulator Detection",
+            "QEMU Pipe Driver",
+            "High",
+            "Accesses QEMU pipe used by Android emulators",
+        ),
+        (
+            &[61, 53, 54, 62, 60, 51, 41, 50],
+            "Emulator Detection",
+            "Goldfish Virtual Driver",
+            "Medium",
+            "References Android emulator goldfish platform hardware",
+        ),
+        (
+            &[44, 56, 53, 34, 61, 47, 63, 41, 46],
+            "Emulator Detection",
+            "VirtualBox Driver",
+            "High",
+            "References VirtualBox guest drivers (Genymotion, emulator)",
+        ),
+        (
+            &[52, 53, 34, 119, 42, 40, 53, 42],
+            "Emulator Detection",
+            "Nox Player Properties",
+            "High",
+            "Checks for Nox App Player emulator files or system properties",
         ),
         (
             &[54, 51, 56, 48, 51, 59, 61, 47],
@@ -203,6 +288,20 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
             "Baidu Protect",
             "High",
             "ELF is protected with Baidu enterprise protector",
+        ),
+        (
+            &[62, 63, 34, 42, 40, 53, 46, 63, 57, 46, 53, 40],
+            "Packer Detection",
+            "DexProtector Protection",
+            "High",
+            "ELF contains DexProtector native runtime or wrapper",
+        ),
+        (
+            &[54, 51, 56, 54, 51, 59, 42, 42],
+            "Packer Detection",
+            "LIAPP Anti-Tamper",
+            "High",
+            "ELF is protected with Lockin Company LIAPP security solution",
         ),
         (
             &[53, 54, 54, 44, 55],
@@ -254,6 +353,66 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
                             severity: "Medium".to_string(),
                             description: format!("Section {} has high Shannon entropy ({:.2}/8.0), suggesting encryption or compressed payload.", name, ent),
                         });
+                    }
+                }
+            }
+        }
+    }
+
+    // Direct system call instruction scan in executable sections.
+    // Malware and anti-tamper engines execute direct syscalls to bypass libc / hook monitoring.
+    if let Ok(obj_file) = object::File::parse(&*ctx.raw) {
+        use object::{Object, ObjectSection};
+        let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+        for section in obj_file.sections() {
+            let sec_name = section.name().unwrap_or("");
+            if sec_name == ".text" {
+                if let Ok(data) = section.data() {
+                    let sec_vaddr = section.address();
+                    let sec_offset = section.file_range().map(|(o, _)| o).unwrap_or(0);
+                    let mut syscall_count = 0usize;
+                    if e_machine == 183 {
+                        // ARM64: `svc #0` is 0x01, 0x00, 0x00, 0xd4 (little endian: 0xd4000001)
+                        for (idx, chunk) in data.as_chunks::<4>().0.iter().enumerate() {
+                            if *chunk == [0x01, 0x00, 0x00, 0xd4] {
+                                let offset = sec_offset + (idx * 4) as u64;
+                                let vaddr = sec_vaddr + (idx * 4) as u64;
+                                findings.push(SecurityFinding {
+                                    category: "Evasion".to_string(),
+                                    name: "Direct System Call (SVC #0)".to_string(),
+                                    address: vaddr,
+                                    offset,
+                                    matched_value: "d4000001 (svc #0)".to_string(),
+                                    severity: "High".to_string(),
+                                    description: "Direct kernel system call (svc #0) in user code; bypasses libc hooks and sandbox monitoring.".to_string(),
+                                });
+                                syscall_count += 1;
+                                if syscall_count >= 16 {
+                                    break;
+                                }
+                            }
+                        }
+                    } else if e_machine == 62 {
+                        // x86_64: `syscall` is 0x0f, 0x05
+                        for (idx, win) in data.windows(2).enumerate() {
+                            if win == [0x0f, 0x05] {
+                                let offset = sec_offset + idx as u64;
+                                let vaddr = sec_vaddr + idx as u64;
+                                findings.push(SecurityFinding {
+                                    category: "Evasion".to_string(),
+                                    name: "Direct System Call (syscall)".to_string(),
+                                    address: vaddr,
+                                    offset,
+                                    matched_value: "0f 05 (syscall)".to_string(),
+                                    severity: "High".to_string(),
+                                    description: "Direct kernel system call (syscall) in user code; bypasses libc hooks.".to_string(),
+                                });
+                                syscall_count += 1;
+                                if syscall_count >= 16 {
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -481,4 +640,36 @@ fn dynstr_at(ctx: &ElfContext, off: u64) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_unmask_crypto_constants() {
+        let sbox = unmask(&AES_SBOX_MASKED);
+        assert_eq!(sbox[0], 0x63);
+        assert_eq!(sbox[1], 0x7c);
+
+        let chacha = unmask(&CHACHA20_K_MASKED);
+        assert_eq!(std::str::from_utf8(&chacha).unwrap(), "expand 32-byte k");
+    }
+
+    #[test]
+    fn test_anti_analysis_rules_valid_utf8() {
+        let sample_rules: &[&[u8]] = &[
+            &[
+                117, 42, 40, 53, 57, 117, 41, 63, 54, 60, 117, 55, 59, 42, 41,
+            ], // /proc/self/maps
+            &[60, 40, 51, 62, 59, 119, 61, 59, 62, 61, 63, 46], // frida-gadget
+            &[41, 50, 59, 62, 53, 45, 50, 53, 53, 49],          // shadowhook
+            &[62, 53, 56, 56, 35, 5, 50, 53, 53, 49],           // dobby_hook
+            &[117, 62, 63, 44, 117, 43, 63, 55, 47, 5, 42, 51, 42, 63], // /dev/qemu_pipe
+        ];
+        for masked in sample_rules {
+            let unmasked = unmask(masked);
+            assert!(std::str::from_utf8(&unmasked).is_ok());
+        }
+    }
 }
