@@ -1764,8 +1764,9 @@ fn test_batch_e_cpp_demangle_fallback() {
     }
 }
 
-/// End-to-end: `assemblePatch` decompiled output must not contain any of the
-/// three compile-blocking patterns (`v0.2d`, bare `xN()` calls, C++ demangle).
+/// End-to-end: `assemblePatch` decompiled C must not contain any of the
+/// compile-blocking patterns (`v0.2d`, bare `xN()` calls, C++ demangle).
+/// Vector operands are valid inside `__asm__("...")`, so those lines are excluded.
 #[test]
 fn test_batch_e_assemble_patch_compiles_clean() {
     use elftrace::decompiler::decompile_to_c_in_house;
@@ -1797,14 +1798,19 @@ fn test_batch_e_assemble_patch_compiles_clean() {
         }
     };
     let c = decompile_to_c_in_house(&ctx, addr);
+    let code: String = c
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("__asm__("))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     assert!(
-        !c.contains("v0.2d"),
+        !code.contains("v0.2d"),
         "SIMD lane identifier leaked into output:\n{}",
         c
     );
     assert!(
-        !c.contains("v0.4s"),
+        !code.contains("v0.4s"),
         "SIMD lane identifier leaked into output:\n{}",
         c
     );
