@@ -398,6 +398,17 @@ fn structure_sequence_d(
                 let fallthrough = i + 1;
                 let join_idx = ipdom[i];
 
+                // Redundant branch directly to fallthrough target: drop branch and continue.
+                if tgt_idx == fallthrough {
+                    let mut b = curr_block.clone();
+                    b.stmts.pop();
+                    if !b.stmts.is_empty() {
+                        nodes.push(StructuredNode::Block(b));
+                    }
+                    i += 1;
+                    continue;
+                }
+
                 let mut prefix_stmts = curr_block.stmts.clone();
                 prefix_stmts.pop();
                 if !prefix_stmts.is_empty() {
