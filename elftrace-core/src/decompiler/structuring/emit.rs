@@ -460,6 +460,22 @@ fn emit_if_chain(
         func.base_stack_offset,
         func.inferred_params.len(),
     );
+    if then.is_empty() && !otherwise.is_empty() {
+        out.push_str(&format!("{}if (!({})) {{\n", prefix_ind, cond_str));
+        emit_node_list(
+            otherwise,
+            indent + 1,
+            out,
+            codegen,
+            func,
+            param_map,
+            jump_targets,
+            emitted_labels,
+        );
+        out.push_str(&format!("{}}}\n", ind_str));
+        return;
+    }
+
     out.push_str(&format!("{}if ({}) {{\n", prefix_ind, cond_str));
     emit_node_list(
         then,
@@ -472,8 +488,6 @@ fn emit_if_chain(
         emitted_labels,
     );
     if otherwise.is_empty() {
-        out.push_str(&format!("{}}}\n", ind_str));
-    } else if then.is_empty() {
         out.push_str(&format!("{}}}\n", ind_str));
     } else if otherwise.len() == 1 {
         if let StructuredNode::If {

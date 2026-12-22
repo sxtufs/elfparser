@@ -414,6 +414,8 @@ pub const TOOL_NAMES: &[&str] = &[
     "patch",
     "undo",
     "save",
+    "generate_hook",
+    "apply_hook",
     "emulate_function",
     "path_to_offset",
     "build_signatures",
@@ -441,10 +443,11 @@ pub const TOOL_NAMES: &[&str] = &[
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 6] = [
+pub const WRITE_TOOLS: [&str; 7] = [
     "patch",
     "undo",
     "save",
+    "apply_hook",
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
@@ -675,6 +678,26 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honoured only inside the home folder")
             }), &["path"])
+        },
+        {
+            "name": "generate_hook",
+            "description": "Generate an inline hook stub, return trampoline, Frida script and C Dobby hooking template to redirect execution of a function.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "target_address": address_prop("Address in the binary to hook"),
+                "hook_address": address_prop("Destination address to branch to"),
+                "thumb": bool_prop("For ARM32: true if the target is Thumb mode")
+            }), &["path", "target_address", "hook_address"])
+        },
+        {
+            "name": "apply_hook",
+            "description": "Apply an inline hook directly to the binary's in-memory image, redirecting target_address to hook_address. Records an undo entry.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "target_address": address_prop("Address in the binary to hook"),
+                "hook_address": address_prop("Destination address to branch to"),
+                "thumb": bool_prop("For ARM32: true if the target is Thumb mode")
+            }), &["path", "target_address", "hook_address"])
         },
         {
             "name": "emulate_function",
@@ -1288,6 +1311,8 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
+        "generate_hook" => tool_generate_hook(host, args),
+        "apply_hook" => tool_apply_hook(host, args),
         "emulate_function" => tool_emulate_function(host, args),
         "path_to_offset" => tool_path_to_offset(host, args),
         "build_signatures" => tool_build_signatures(host, args),
@@ -1843,6 +1868,37 @@ fn tool_save(host: &mut Host, args: &Value) -> Result<String, String> {
     let ctx = host.context(&path)?;
     let output = optional_string(args, "output").unwrap_or_default();
     save_output(&path, &ctx.raw, &output)
+}
+
+fn tool_generate_hook(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let target = address_arg(args, "target_address")?;
+    let hook = address_arg(args, "hook_address")?;
+    let is_thumb = optional_bool(args, "thumb", false);
+    let plan = crate::patcher::build_inline_hook(ctx, target, hook, is_thumb)?;
+    let hook_stub_hex: String = plan.hook_stub.iter().map(|b| format!("{b:02X}")).collect();
+    let trampoline_hex: String = plan.trampoline.iter().map(|b| format!("{b:02X}")).collect();
+    Ok(json!({
+        "target_address": format!("0x{:08X}", plan.target_address),
+        "hook_address": format!("0x{:08X}", plan.hook_address),
+        "overwritten_bytes": plan.overwritten_bytes,
+        "hook_stub_hex": hook_stub_hex,
+        "trampoline_hex": trampoline_hex,
+        "frida_snippet": plan.frida_snippet,
+        "c_snippet": plan.c_snippet,
+    })
+    .to_string())
+}
+
+fn tool_apply_hook(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let target = address_arg(args, "target_address")?;
+    let hook = address_arg(args, "hook_address")?;
+    let is_thumb = optional_bool(args, "thumb", false);
+    let ctx = host.context_mut(&path)?;
+    let result = crate::patcher::apply_inline_hook(ctx, target, hook, is_thumb);
+    serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared

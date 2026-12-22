@@ -453,7 +453,7 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                     if s != 0 {
                         imm |= !0x01FF_FFFF;
                     }
-                    out.insert((from + 4).wrapping_add(imm as u64) | 1);
+                    out.insert((from + 4).wrapping_add(imm as u64));
                 }
                 // ARM-mode instructions are 4-byte aligned; decoding them on the
                 // 2-byte halfword walk would read misaligned garbage.
