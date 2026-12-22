@@ -398,6 +398,33 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_unpackTrace0(
     )
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_generateBypass0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    if handle <= 0 {
+        return env
+            .new_string("{\"total_hooks\":0,\"hooks\":[],\"quick_patches\":[],\"frida_script\":\"\",\"dobby_source\":\"\",\"summary\":\"\"}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    guard_jstring(
+        &mut env,
+        "{\"total_hooks\":0,\"hooks\":[],\"quick_patches\":[],\"frida_script\":\"\",\"dobby_source\":\"\",\"summary\":\"panic while synthesizing bypass\"}",
+        |env| {
+            let json = with_ctx(handle, |ctx| {
+                let report = crate::bypass::synthesize_bypass(ctx);
+                serde_json::to_string(&report)
+                    .unwrap_or_else(|_| "{\"total_hooks\":0,\"hooks\":[]}".to_string())
+            });
+            let json = json.unwrap_or_else(|| "{\"total_hooks\":0,\"hooks\":[]}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
 // JNI exports for io.elftrace.app.core.JNIBridge.
 
 #[no_mangle]

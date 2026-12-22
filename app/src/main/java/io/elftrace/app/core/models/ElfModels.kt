@@ -476,3 +476,26 @@ data class UnpackReport(
     val summary: String = "",
     val error: String? = null
 )
+
+data class BypassHook(
+    val name: String = "",
+    val category: String = "",
+    val address: Long = 0,
+    val description: String = "",
+    val action: String = ""
+)
+
+data class BypassQuickPatch(
+    val address: Long = 0,
+    val name: String = "",
+    val patch_type: String = ""
+)
+
+data class BypassReport(
+    @SerializedName("total_hooks") val totalHooks: Int = 0,
+    val hooks: List<BypassHook> = emptyList(),
+    @SerializedName("quick_patches") val quickPatches: List<BypassQuickPatch> = emptyList(),
+    @SerializedName("frida_script") val fridaScript: String = "",
+    @SerializedName("dobby_source") val dobbySource: String = "",
+    val summary: String = ""
+)

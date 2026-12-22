@@ -441,6 +441,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_save",
     "dart_info",
     "unpack_trace",
+    "generate_bypass",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -984,6 +985,13 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the packed ELF file")
             }), &["path"])
+        },
+        {
+            "name": "generate_bypass",
+            "description": "Synthesize tailored anti-analysis bypass scripts (Frida JS, C Dobby template, and binary quick-patches) directly from detected security audit findings.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
         }
     ]);
 
@@ -1354,6 +1362,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hbc_save" => tool_hbc_save(host, args),
         "dart_info" => tool_dart_info(host, args),
         "unpack_trace" => tool_unpack_trace(host, args),
+        "generate_bypass" => tool_generate_bypass(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2162,6 +2171,13 @@ fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
     let home = home_dir();
     let home_path = home.as_deref().map(std::path::Path::new);
     let report = crate::emulator::unpack_trace(&ctx.raw, home_path)?;
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+fn tool_generate_bypass(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let report = crate::bypass::synthesize_bypass(ctx);
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 

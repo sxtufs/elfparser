@@ -11,6 +11,7 @@ pub fn plural(count: u64, singular: &str, plural: &str) -> String {
 pub mod apk;
 pub mod axml;
 pub mod batch;
+pub mod bypass;
 pub mod cross;
 pub mod dart;
 pub mod dataflow;
@@ -37,6 +38,7 @@ pub mod signatures;
 pub mod triage;
 pub mod xref;
 
+pub use bypass::{synthesize_bypass, BypassHook, BypassQuickPatch, BypassReport};
 pub use dart::{analyze_dart, DartInfo, DartSnapshotSection};
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
 pub use elf_parser::ElfContext;
