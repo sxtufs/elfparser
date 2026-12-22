@@ -336,6 +336,30 @@ unsafe fn handle_finalize(handle: jlong) {
     write_handles().remove(&(handle as u64));
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dartInfo0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    if handle <= 0 {
+        return env.new_string("{\"is_flutter\":false}").unwrap().as_raw() as jstring;
+    }
+    guard_jstring(
+        &mut env,
+        "{\"is_flutter\":false,\"error\":\"panic while analyzing dart\"}",
+        |env| {
+            let json = with_ctx(handle, |ctx| {
+                let info = crate::dart::analyze_dart(ctx);
+                serde_json::to_string(&info)
+                    .unwrap_or_else(|_| "{\"is_flutter\":false}".to_string())
+            });
+            let json = json.unwrap_or_else(|| "{\"is_flutter\":false}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
 // JNI exports for io.elftrace.app.core.JNIBridge.
 
 #[no_mangle]

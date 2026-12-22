@@ -441,3 +441,21 @@ data class PathToOffsetReport(
     val decision_points: List<PathDecisionPoint> = emptyList(),
     val error: String? = null
 )
+
+data class DartSnapshotSection(
+    val symbol: String = "",
+    val address: Long = 0,
+    val offset: Long = 0,
+    val size: Long = 0
+)
+
+data class DartInfo(
+    @SerializedName("is_flutter") val isFlutter: Boolean = false,
+    val magic: String? = null,
+    @SerializedName("vm_hash") val vmHash: String? = null,
+    val features: String? = null,
+    val sections: List<DartSnapshotSection> = emptyList(),
+    @SerializedName("package_uris") val packageUris: List<String> = emptyList(),
+    @SerializedName("sample_strings") val sampleStrings: List<String> = emptyList(),
+    @SerializedName("total_strings") val totalStrings: Int = 0
+)
