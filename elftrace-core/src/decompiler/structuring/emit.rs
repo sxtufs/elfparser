@@ -331,63 +331,19 @@ fn emit_node_list(
                 then,
                 otherwise,
             } => {
-                let cond_str = codegen.format_expr(
+                emit_if_chain(
+                    &ind_str,
+                    indent,
                     cond,
+                    then,
+                    otherwise,
+                    out,
+                    codegen,
+                    func,
                     param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
+                    jump_targets,
+                    emitted_labels,
                 );
-                if otherwise.is_empty() {
-                    out.push_str(&format!("{}if ({}) {{\n", ind_str, cond_str));
-                    emit_node_list(
-                        then,
-                        indent + 1,
-                        out,
-                        codegen,
-                        func,
-                        param_map,
-                        jump_targets,
-                        emitted_labels,
-                    );
-                    out.push_str(&format!("{}}}\n", ind_str));
-                } else if then.is_empty() {
-                    out.push_str(&format!("{}if (!({})) {{\n", ind_str, cond_str));
-                    emit_node_list(
-                        otherwise,
-                        indent + 1,
-                        out,
-                        codegen,
-                        func,
-                        param_map,
-                        jump_targets,
-                        emitted_labels,
-                    );
-                    out.push_str(&format!("{}}}\n", ind_str));
-                } else {
-                    out.push_str(&format!("{}if ({}) {{\n", ind_str, cond_str));
-                    emit_node_list(
-                        then,
-                        indent + 1,
-                        out,
-                        codegen,
-                        func,
-                        param_map,
-                        jump_targets,
-                        emitted_labels,
-                    );
-                    out.push_str(&format!("{}}} else {{\n", ind_str));
-                    emit_node_list(
-                        otherwise,
-                        indent + 1,
-                        out,
-                        codegen,
-                        func,
-                        param_map,
-                        jump_targets,
-                        emitted_labels,
-                    );
-                    out.push_str(&format!("{}}}\n", ind_str));
-                }
             }
             StructuredNode::While { cond, body } => {
                 let cond_str = codegen.format_expr(
@@ -476,12 +432,97 @@ fn emit_node_list(
                 }
                 if let Some(d) = default {
                     out.push_str(&format!("{}    default: goto loc_{:08x};\n", ind_str, d));
-                } else {
-                    out.push_str(&format!("{}    default: break;\n", ind_str));
                 }
                 out.push_str(&format!("{}}}\n", ind_str));
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_if_chain(
+    prefix_ind: &str,
+    indent: usize,
+    cond: &IrExpr,
+    then: &[StructuredNode],
+    otherwise: &[StructuredNode],
+    out: &mut String,
+    codegen: &CodeGenerator,
+    func: &IrFunction,
+    param_map: &HashMap<String, String>,
+    jump_targets: &HashSet<u64>,
+    emitted_labels: &mut HashSet<u64>,
+) {
+    let ind_str = "    ".repeat(indent);
+    let cond_str = codegen.format_expr(
+        cond,
+        param_map,
+        func.base_stack_offset,
+        func.inferred_params.len(),
+    );
+    out.push_str(&format!("{}if ({}) {{\n", prefix_ind, cond_str));
+    emit_node_list(
+        then,
+        indent + 1,
+        out,
+        codegen,
+        func,
+        param_map,
+        jump_targets,
+        emitted_labels,
+    );
+    if otherwise.is_empty() {
+        out.push_str(&format!("{}}}\n", ind_str));
+    } else if then.is_empty() {
+        out.push_str(&format!("{}}}\n", ind_str));
+    } else if otherwise.len() == 1 {
+        if let StructuredNode::If {
+            cond: next_cond,
+            then: next_then,
+            otherwise: next_otherwise,
+        } = &otherwise[0]
+        {
+            out.push_str(&format!("{}}} else ", ind_str));
+            emit_if_chain(
+                "",
+                indent,
+                next_cond,
+                next_then,
+                next_otherwise,
+                out,
+                codegen,
+                func,
+                param_map,
+                jump_targets,
+                emitted_labels,
+            );
+            return;
+        }
+        out.push_str(&format!("{}}} else {{\n", ind_str));
+        emit_node_list(
+            otherwise,
+            indent + 1,
+            out,
+            codegen,
+            func,
+            param_map,
+            jump_targets,
+            emitted_labels,
+        );
+        out.push_str(&format!("{}}}\n", ind_str));
+    } else {
+        out.push_str(&format!("{}}} else {{\n", ind_str));
+        emit_node_list(
+            otherwise,
+            indent + 1,
+            out,
+            codegen,
+            func,
+            param_map,
+            jump_targets,
+            emitted_labels,
+        );
+        out.push_str(&format!("{}}}\n", ind_str));
     }
 }
 
