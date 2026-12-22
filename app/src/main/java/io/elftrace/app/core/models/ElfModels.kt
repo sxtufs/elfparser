@@ -499,3 +499,19 @@ data class BypassReport(
     @SerializedName("dobby_source") val dobbySource: String = "",
     val summary: String = ""
 )
+
+data class Il2CppClassDump(
+    val namespace: String = "",
+    val name: String = "",
+    val methods: List<String> = emptyList(),
+    val fields: List<String> = emptyList()
+)
+
+data class Il2CppDumpReport(
+    @SerializedName("total_classes") val totalClasses: Int = 0,
+    @SerializedName("total_methods") val totalMethods: Int = 0,
+    val assemblies: List<String> = emptyList(),
+    @SerializedName("sample_classes") val sampleClasses: List<Il2CppClassDump> = emptyList(),
+    @SerializedName("cs_source") val csSource: String = "",
+    val summary: String = ""
+)

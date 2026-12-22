@@ -425,6 +425,43 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_generateBypass0(
     )
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_il2cppDumpCs0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    metadata_path: JString,
+) -> jstring {
+    if handle <= 0 {
+        return env
+            .new_string("{\"total_classes\":0,\"total_methods\":0,\"assemblies\":[],\"sample_classes\":[],\"cs_source\":\"\",\"summary\":\"\"}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    let dat_path = jstring_to_option(&mut env, metadata_path);
+    guard_jstring(
+        &mut env,
+        "{\"total_classes\":0,\"total_methods\":0,\"assemblies\":[],\"sample_classes\":[],\"cs_source\":\"\",\"summary\":\"panic while generating cs dump\"}",
+        |env| {
+            let json = with_ctx(handle, |ctx| {
+                let report = crate::il2cpp::generate_cs_dump(ctx, dat_path.as_deref())
+                    .unwrap_or_else(|e| crate::il2cpp::Il2CppDumpReport {
+                        total_classes: 0,
+                        total_methods: 0,
+                        assemblies: Vec::new(),
+                        sample_classes: Vec::new(),
+                        cs_source: String::new(),
+                        summary: format!("Failed: {e}"),
+                    });
+                serde_json::to_string(&report)
+                    .unwrap_or_else(|_| "{\"total_classes\":0}".to_string())
+            });
+            let json = json.unwrap_or_else(|| "{\"total_classes\":0}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
 // JNI exports for io.elftrace.app.core.JNIBridge.
 
 #[no_mangle]
