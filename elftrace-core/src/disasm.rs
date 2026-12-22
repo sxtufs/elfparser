@@ -270,7 +270,18 @@ pub fn disassemble_with_resolver(
                                 }
                             } else if let Some(off) = off_opt {
                                 let base_lower = base_reg.to_lowercase();
-                                if mnem == "ldr"
+                                if base_lower == "x27" || (e_machine == 183 && base_lower == "x26")
+                                {
+                                    if let Some(res) = resolver {
+                                        if let Some(desc) = res(off) {
+                                            comment = Some(format!("; Dart PP[#{off:#x}] {desc}"));
+                                        } else {
+                                            comment = Some(format!("; Dart PP[#{off:#x}]"));
+                                        }
+                                    } else {
+                                        comment = Some(format!("; Dart PP[#{off:#x}]"));
+                                    }
+                                } else if mnem == "ldr"
                                     && base_lower != "sp"
                                     && base_lower != "x29"
                                     && is_jni_function

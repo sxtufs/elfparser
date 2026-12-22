@@ -6412,6 +6412,171 @@ pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
     best
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DumpedPayload {
+    pub name: String,
+    pub kind: String,
+    pub address: u64,
+    pub size: usize,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnpackReport {
+    pub init_array_executed: usize,
+    pub jni_onload_executed: bool,
+    pub total_writes: usize,
+    pub payloads: Vec<DumpedPayload>,
+    pub summary: String,
+    pub error: Option<String>,
+}
+
+/// Emulate library initialization (.init_array constructors and JNI_OnLoad)
+/// to trace native unpackers and dump decrypted in-memory DEX/ELF payloads.
+pub fn unpack_trace(
+    raw: &[u8],
+    dump_dir: Option<&std::path::Path>,
+) -> Result<UnpackReport, String> {
+    let ctx = match crate::elf_parser::ElfContext::new(raw) {
+        Ok(c) => c,
+        Err(_) => return Err("Failed to parse ELF binary for unpack tracing".to_string()),
+    };
+
+    let mut ctors: Vec<u64> = ctx
+        .syms_map
+        .values()
+        .filter(|s| s.sym.starts_with("init_array_") || s.sym.contains("ctor"))
+        .map(|s| s.value)
+        .collect();
+    ctors.sort_unstable();
+    ctors.dedup();
+
+    let jni_onload = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym == "JNI_OnLoad")
+        .map(|s| s.value);
+
+    let mut report = UnpackReport {
+        init_array_executed: 0,
+        jni_onload_executed: false,
+        total_writes: 0,
+        payloads: Vec::new(),
+        summary: String::new(),
+        error: None,
+    };
+
+    let opts = EmulationOptions {
+        max_instructions: 30_000,
+        timeout_ms: 500,
+        write_cap: 10_000,
+        capture_strings: true,
+        output_from: None,
+        output_len: None,
+        ..Default::default()
+    };
+
+    let mut all_writes = Vec::new();
+
+    // 1. Execute constructors
+    for &ctor in &ctors {
+        if let Ok(emu) = emulate_function(raw, ctor, &opts) {
+            report.init_array_executed += 1;
+            report.total_writes += emu.writes.len();
+            for w in emu.writes {
+                all_writes.push(w);
+            }
+        }
+    }
+
+    // 2. Execute JNI_OnLoad
+    if let Some(on_load_addr) = jni_onload {
+        let mut jni_opts = opts.clone();
+        jni_opts.jni = Some("env".to_string());
+        if let Ok(emu) = emulate_function(raw, on_load_addr, &jni_opts) {
+            report.jni_onload_executed = true;
+            report.total_writes += emu.writes.len();
+            for w in emu.writes {
+                all_writes.push(w);
+            }
+        }
+    }
+
+    // 3. Scan memory write destinations for unpacked payloads
+    let mut scanned_addrs = std::collections::HashSet::new();
+    for w in &all_writes {
+        if !scanned_addrs.insert(w.address) {
+            continue;
+        }
+
+        let check_opts = EmulationOptions {
+            max_instructions: 1,
+            timeout_ms: 50,
+            output_from: Some((w.address, 112)),
+            ..Default::default()
+        };
+        if let Ok(emu) = emulate_function(raw, ctors.first().copied().unwrap_or(0), &check_opts) {
+            if let Some(bytes) = emu.output_bytes {
+                if bytes.len() >= 0x70 && bytes.starts_with(b"dex\n") && bytes.get(7) == Some(&0) {
+                    let file_size =
+                        u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap_or([0; 4])) as usize;
+                    if file_size >= 0x70 && file_size <= 64 * 1024 * 1024 {
+                        let fname = format!("unpacked_{:#x}.dex", w.address);
+                        let dumped_path = if let Some(dir) = dump_dir {
+                            let p = dir.join(&fname);
+                            let full_opts = EmulationOptions {
+                                max_instructions: 1,
+                                timeout_ms: 100,
+                                output_from: Some((w.address, file_size.min(16 * 1024 * 1024))),
+                                ..Default::default()
+                            };
+                            if let Ok(full_emu) = emulate_function(
+                                raw,
+                                ctors.first().copied().unwrap_or(0),
+                                &full_opts,
+                            ) {
+                                if let Some(payload_bytes) = full_emu.output_bytes {
+                                    let _ = std::fs::write(&p, payload_bytes);
+                                }
+                            }
+                            Some(p.to_string_lossy().into_owned())
+                        } else {
+                            None
+                        };
+
+                        report.payloads.push(DumpedPayload {
+                            name: fname,
+                            kind: "dex".to_string(),
+                            address: w.address,
+                            size: file_size,
+                            path: dumped_path,
+                        });
+                    }
+                } else if bytes.len() >= 0x40 && bytes.starts_with(b"\x7fELF") {
+                    let fname = format!("unpacked_{:#x}.so", w.address);
+                    report.payloads.push(DumpedPayload {
+                        name: fname,
+                        kind: "elf".to_string(),
+                        address: w.address,
+                        size: bytes.len(),
+                        path: None,
+                    });
+                }
+            }
+        }
+    }
+
+    report.summary = format!(
+        "Executed {} init_array constructor(s), JNI_OnLoad executed: {}. Recorded {} memory write(s), found {} unpacked payload(s).",
+        report.init_array_executed,
+        report.jni_onload_executed,
+        report.total_writes,
+        report.payloads.len()
+    );
+
+    Ok(report)
+}
+
 #[cfg(test)]
 mod sectionless_tests {
     use super::*;

@@ -440,11 +440,12 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_patch_string",
     "hbc_save",
     "dart_info",
+    "unpack_trace",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
 /// read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 7] = [
+pub const WRITE_TOOLS: [&str; 8] = [
     "patch",
     "undo",
     "save",
@@ -452,6 +453,7 @@ pub const WRITE_TOOLS: [&str; 7] = [
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
+    "unpack_trace",
 ];
 
 fn tool_definitions() -> Value {
@@ -976,6 +978,13 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file (e.g. libapp.so)")
             }), &["path"])
+        },
+        {
+            "name": "unpack_trace",
+            "description": "Emulate library initialization (.init_array constructors and JNI_OnLoad) to trace native unpackers and dump decrypted in-memory DEX/ELF payloads.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the packed ELF file")
+            }), &["path"])
         }
     ]);
 
@@ -1345,6 +1354,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hbc_patch_string" => tool_hbc_patch_string(host, args),
         "hbc_save" => tool_hbc_save(host, args),
         "dart_info" => tool_dart_info(host, args),
+        "unpack_trace" => tool_unpack_trace(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2147,6 +2157,14 @@ fn tool_dart_info(host: &mut Host, args: &Value) -> Result<String, String> {
     serde_json::to_string(&info).map_err(|e| e.to_string())
 }
 
+fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let home = home_dir();
+    let report = crate::emulator::unpack_trace(&ctx.raw, home.as_deref())?;
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
 /// Run one function in the emulator. This is the only tool that executes the
 /// image, so the parsed bytes are handed over read-only and every limit comes
 /// from the caller (or the emulator's own caps).
@@ -2644,6 +2662,9 @@ fn disassemble_at(
     let resolver = |v: u64| {
         if let Some(sym) = ctx.syms_map.get(&v) {
             return Some(sym.demangled.clone().unwrap_or_else(|| sym.sym.clone()));
+        }
+        if let Some(dart) = crate::dart::resolve_dart_pool_offset(ctx, v) {
+            return Some(dart);
         }
         ctx.get_string_at_vaddr(v)
             .map(|s| crate::decompiler::c_string_literal(&s))

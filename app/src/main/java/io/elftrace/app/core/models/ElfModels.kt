@@ -459,3 +459,20 @@ data class DartInfo(
     @SerializedName("sample_strings") val sampleStrings: List<String> = emptyList(),
     @SerializedName("total_strings") val totalStrings: Int = 0
 )
+
+data class DumpedPayload(
+    val name: String = "",
+    val kind: String = "",
+    val address: Long = 0,
+    val size: Int = 0,
+    val path: String? = null
+)
+
+data class UnpackReport(
+    @SerializedName("init_array_executed") val initArrayExecuted: Int = 0,
+    @SerializedName("jni_onload_executed") val jniOnloadExecuted: Boolean = false,
+    @SerializedName("total_writes") val totalWrites: Int = 0,
+    val payloads: List<DumpedPayload> = emptyList(),
+    val summary: String = "",
+    val error: String? = null
+)
