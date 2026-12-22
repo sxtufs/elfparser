@@ -1,0 +1,209 @@
+//! Dart / Flutter AOT snapshot analyzer.
+//!
+//! Flutter compiles Dart source into native AOT shared libraries (`libapp.so`).
+//! The binary holds two main components:
+//! - VM Snapshot (`_kDartVmSnapshotData`, `_kDartVmSnapshotInstructions`): core VM objects and stubs.
+//! - Isolate Snapshot (`_kDartIsolateSnapshotData`, `_kDartIsolateSnapshotInstructions`): application code, libraries, and strings.
+//!
+//! This module analyzes the snapshot sections, extracts metadata (features, VM hash),
+//! and recovers Dart string literals, package URIs, and code boundaries.
+
+use crate::elf_parser::ElfContext;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+const DART_SNAPSHOT_MAGIC_LE: u32 = 0xdcdc_f5f5;
+const DART_SNAPSHOT_MAGIC_BE: u32 = 0xf5f5_dcdc;
+
+const KNOWN_DART_SYMBOLS: [&str; 4] = [
+    "_kDartVmSnapshotData",
+    "_kDartVmSnapshotInstructions",
+    "_kDartIsolateSnapshotData",
+    "_kDartIsolateSnapshotInstructions",
+];
+
+const MAX_STRING_SAMPLES: usize = 200;
+const MAX_SCAN_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DartSnapshotSection {
+    pub symbol: String,
+    pub address: u64,
+    pub offset: u64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DartInfo {
+    pub is_flutter: bool,
+    pub magic: Option<String>,
+    pub vm_hash: Option<String>,
+    pub features: Option<String>,
+    pub sections: Vec<DartSnapshotSection>,
+    pub package_uris: Vec<String>,
+    pub sample_strings: Vec<String>,
+    pub total_strings: usize,
+}
+
+/// Analyze an open ELF binary for embedded Dart AOT snapshots.
+pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
+    let mut info = DartInfo::default();
+    let mut sections = Vec::new();
+
+    // 1. Check symbols in syms_map for Dart snapshot markers.
+    for (&address, sym) in &ctx.syms_map {
+        let name = sym.sym.as_str();
+        for &target in &KNOWN_DART_SYMBOLS {
+            if name == target || name.strip_prefix('_') == Some(target.strip_prefix('_').unwrap()) {
+                let offset = ctx.vaddr_to_offset(address).unwrap_or(0);
+                sections.push(DartSnapshotSection {
+                    symbol: name.to_string(),
+                    address,
+                    offset,
+                    size: sym.size,
+                });
+            }
+        }
+    }
+
+    // 2. Also check ELF section names in case symbols were stripped.
+    if let Ok(obj) = object::File::parse(&*ctx.raw) {
+        use object::{Object, ObjectSection};
+        for sec in obj.sections() {
+            let name = sec.name().unwrap_or("");
+            if name == ".dart_snapshot_data"
+                || name == ".dart_snapshot_instr"
+                || name.contains("dart_snapshot")
+            {
+                let address = sec.address();
+                let offset = sec.file_range().map(|(o, _)| o).unwrap_or(0);
+                if !sections.iter().any(|s| s.address == address) {
+                    sections.push(DartSnapshotSection {
+                        symbol: name.to_string(),
+                        address,
+                        offset,
+                        size: sec.size(),
+                    });
+                }
+            }
+        }
+    }
+
+    if sections.is_empty() {
+        return info;
+    }
+
+    info.is_flutter = true;
+    sections.sort_by_key(|s| s.address);
+    info.sections = sections;
+
+    // 3. Inspect the data snapshot headers for magic, VM hash, and features.
+    let mut package_uris = BTreeSet::new();
+    let mut sample_strings = Vec::new();
+    let mut total_strings = 0usize;
+
+    for sec in &info.sections {
+        if !sec.symbol.contains("SnapshotData") && !sec.symbol.contains("snapshot_data") {
+            continue;
+        }
+
+        let start = sec.offset as usize;
+        if start >= ctx.raw.len() {
+            continue;
+        }
+
+        let len = if sec.size > 0 {
+            (sec.size as usize).min(ctx.raw.len() - start)
+        } else {
+            (ctx.raw.len() - start).min(MAX_SCAN_BYTES)
+        };
+        let data = &ctx.raw[start..start + len];
+
+        // Check 4-byte magic at the section start or within the first 64 bytes.
+        if info.magic.is_none() && data.len() >= 4 {
+            for win in data.windows(4).take(64) {
+                let magic = u32::from_le_bytes([win[0], win[1], win[2], win[3]]);
+                if magic == DART_SNAPSHOT_MAGIC_LE || magic == DART_SNAPSHOT_MAGIC_BE {
+                    info.magic = Some(format!("0x{:08x}", DART_SNAPSHOT_MAGIC_LE));
+                    break;
+                }
+            }
+        }
+
+        // Scan the snapshot payload for strings, package URIs, and features.
+        let mut i = 0usize;
+        while i < data.len() {
+            let b = data[i];
+            if (0x20..=0x7e).contains(&b) {
+                let str_start = i;
+                while i < data.len() && (0x20..=0x7e).contains(&data[i]) {
+                    i += 1;
+                }
+                let str_len = i - str_start;
+                if str_len >= 4 {
+                    if let Ok(text) = std::str::from_utf8(&data[str_start..i]) {
+                        total_strings += 1;
+
+                        // Check for Dart feature flags string (e.g. "null-safety arm64-sysv...")
+                        if info.features.is_none()
+                            && (text.contains("null-safety")
+                                || text.contains("arm64-sysv")
+                                || text.contains("no-type-checks")
+                                || text.contains("compressed-pointers"))
+                        {
+                            info.features = Some(text.to_string());
+                        }
+
+                        // Check for 32-character hex VM version hash
+                        if info.vm_hash.is_none()
+                            && str_len == 32
+                            && text.chars().all(|c| c.is_ascii_hexdigit())
+                        {
+                            info.vm_hash = Some(text.to_string());
+                        }
+
+                        // Check for package or dart library URIs
+                        if text.starts_with("package:") || text.starts_with("dart:") {
+                            package_uris.insert(text.to_string());
+                        } else if sample_strings.len() < MAX_STRING_SAMPLES
+                            && (text.starts_with("http://")
+                                || text.starts_with("https://")
+                                || text.starts_with('/')
+                                || text.contains("Flutter")
+                                || str_len >= 6)
+                        {
+                            sample_strings.push(text.to_string());
+                        }
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    info.package_uris = package_uris.into_iter().collect();
+    info.sample_strings = sample_strings;
+    info.total_strings = total_strings;
+
+    info
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_non_flutter_binary_reports_false() {
+        let ctx = ElfContext::stub();
+        let info = analyze_dart(&ctx);
+        assert!(!info.is_flutter);
+        assert!(info.sections.is_empty());
+    }
+
+    #[test]
+    fn test_dart_magic_detection() {
+        let magic_bytes = DART_SNAPSHOT_MAGIC_LE.to_le_bytes();
+        assert_eq!(magic_bytes, [0xf5, 0xf5, 0xdc, 0xdc]);
+    }
+}

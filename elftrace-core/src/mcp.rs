@@ -963,11 +963,18 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_save",
-            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "description": "Write the current in-memory Hermes bundle (with all function and string patches applied) to a new file. Never overwrites the input. Returns {output, patches, bytes}.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .hbc / index.android.bundle"),
-                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honoured only inside the home folder")
-            }), &[])
+                "path": string_prop("Path to the Hermes bundle"),
+                "output": string_prop("Optional destination file name saved into the MCP home folder (default <input>_patched.bundle)")
+            }), &["path"])
+        },
+        {
+            "name": "dart_info",
+            "description": "Analyze an ELF library for embedded Flutter/Dart AOT snapshots. Extracts snapshot magic, VM hash, feature flags, package URIs, and string literals.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file (e.g. libapp.so)")
+            }), &["path"])
         }
     ]);
 
@@ -1336,6 +1343,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hbc_patch_function" => tool_hbc_patch_function(host, args),
         "hbc_patch_string" => tool_hbc_patch_string(host, args),
         "hbc_save" => tool_hbc_save(host, args),
+        "dart_info" => tool_dart_info(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2129,6 +2137,13 @@ fn tool_hbc_save(host: &mut Host, args: &Value) -> Result<String, String> {
         .map_err(|e| format!("internal: save result is not JSON: {e}"))?;
     saved["patches"] = json!(patches);
     Ok(saved.to_string())
+}
+
+fn tool_dart_info(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let info = crate::dart::analyze_dart(ctx);
+    serde_json::to_string(&info).map_err(|e| e.to_string())
 }
 
 /// Run one function in the emulator. This is the only tool that executes the

@@ -12,6 +12,7 @@ pub mod apk;
 pub mod axml;
 pub mod batch;
 pub mod cross;
+pub mod dart;
 pub mod dataflow;
 pub mod decompiler;
 pub mod disasm;
@@ -36,6 +37,7 @@ pub mod signatures;
 pub mod triage;
 pub mod xref;
 
+pub use dart::{analyze_dart, DartInfo, DartSnapshotSection};
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
 pub use elf_parser::ElfContext;
 pub use il2cpp::{load_global_metadata, load_script_json};
