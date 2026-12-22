@@ -149,6 +149,37 @@ fn test_scan_aarch64_bl_is_collected() {
 }
 
 #[test]
+fn test_scan_aarch64_prologues_collected() {
+    let mut out = HashSet::new();
+    let mut code = Vec::new();
+    // paciasp (0xD503233F) at 0x1000
+    code.extend_from_slice(&0xd503_233fu32.to_le_bytes());
+    // stp x29, x30, [sp, #-16]! (0xA9BF7BFD) at 0x1004
+    code.extend_from_slice(&0xa9bf_7bfdu32.to_le_bytes());
+    // bti c (0xD503245F) at 0x1008
+    code.extend_from_slice(&0xd503_245fu32.to_le_bytes());
+    scan_region_for_calls(183, 0x1000, &code, &mut out);
+    assert!(out.contains(&0x1000));
+    assert!(out.contains(&0x1004));
+    assert!(out.contains(&0x1008));
+}
+
+#[test]
+fn test_scan_thumb_and_arm_prologues_collected() {
+    let mut out_thumb = HashSet::new();
+    // push {r4-r7, lr} -> 0xb5f0
+    let code_thumb = [0xf0u8, 0xb5, 0x00, 0xbf];
+    scan_region_for_calls(40, 0x2000, &code_thumb, &mut out_thumb);
+    assert!(out_thumb.contains(&0x2001)); // with thumb bit
+
+    let mut out_arm = HashSet::new();
+    // push {r4, lr} (stmdb sp!, {r4, lr}) -> 0xe92d4010
+    let code_arm = [0x10u8, 0x40, 0x2d, 0xe9];
+    scan_region_for_calls(40, 0x3000, &code_arm, &mut out_arm);
+    assert!(out_arm.contains(&0x3000));
+}
+
+#[test]
 fn test_scan_thumb_bl_is_collected() {
     let mut out = HashSet::new();
     // bl 0x2100 from 0x2000 (thumb target bit set on the branch)

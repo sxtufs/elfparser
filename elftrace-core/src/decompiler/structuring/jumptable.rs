@@ -386,8 +386,13 @@ pub fn recover(
         }
 
         // Conditional branch right after the bounds check = default edge.
-        if mnem.starts_with("b.") && default_target.is_none() {
-            if let (Some(b_addr), Some(imm)) = (bound_addr, parse_imm(ops.trim())) {
+        if (mnem.starts_with("b.") || mnem == "cbnz" || mnem == "cbz") && default_target.is_none() {
+            let target_str = if mnem == "cbnz" || mnem == "cbz" {
+                ops.split(',').nth(1).unwrap_or(ops).trim()
+            } else {
+                ops.trim()
+            };
+            if let (Some(b_addr), Some(imm)) = (bound_addr, parse_imm(target_str)) {
                 if ins.address <= b_addr.saturating_add(8) {
                     let tgt = imm as u64;
                     if valid_target(ctx, tgt, func_start, func_end) {
