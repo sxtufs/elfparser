@@ -166,6 +166,26 @@ pub fn is_aarch64_fp_prologue(word: u32) -> bool {
     rt == 29 && rt2 == 30 && rn == 31 && (opc == 0b10 || opc == 0b01)
 }
 
+/// PAC and BTI function entry points on modern AArch64 (Android 12+):
+/// `paciasp` (0xd503233f), `pacibsp` (0xd503237f), `bti c` (0xd503245f),
+/// `bti j` (0xd503249f), `bti jc` (0xd50324df).
+pub fn is_aarch64_pac_bti_prologue(word: u32) -> bool {
+    matches!(
+        word,
+        0xD503_233F | 0xD503_237F | 0xD503_245F | 0xD503_249F | 0xD503_24DF
+    )
+}
+
+/// Detect an ARM32 Thumb function prologue: `push {..., lr}` (`0xb500..=0xb5ff`).
+pub fn is_thumb_prologue(hw: u16) -> bool {
+    (hw & 0xFF00) == 0xB500
+}
+
+/// Detect an ARM32 ARM-mode function prologue: `stmdb sp!, {..., lr}` (`push {..., lr}`).
+pub fn is_arm_prologue(word: u32) -> bool {
+    (word & 0x0FFF_0000) == 0x092D_0000 && (word & (1 << 14)) != 0
+}
+
 /// Bound the function that starts at `start`: scan forward to the first `ret`
 /// (D65F03C0) at instruction granularity, never past `next_start`. Returns
 /// the end address (exclusive), or `None` when no `ret` appears first.
@@ -403,6 +423,8 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                         if kind == "Call" {
                             out.insert(to);
                         }
+                    } else if is_aarch64_fp_prologue(word) || is_aarch64_pac_bti_prologue(word) {
+                        out.insert(base + i as u64);
                     }
                 }
                 i += 4;
@@ -414,6 +436,9 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
             while i + 4 <= data.len() {
                 let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
                 let hw2 = u16::from_le_bytes(data[i + 2..i + 4].try_into().unwrap());
+                if is_thumb_prologue(hw1) {
+                    out.insert((base + i as u64) | 1);
+                }
                 if (hw1 & 0xF800) == 0xF000 && (hw2 & 0xC000) == 0xC000 {
                     let from = base + i as u64;
                     let s = ((hw1 >> 10) & 1) as i64;
@@ -428,11 +453,14 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                     if s != 0 {
                         imm |= !0x01FF_FFFF;
                     }
-                    out.insert((from + 4).wrapping_add(imm as u64));
+                    out.insert((from + 4).wrapping_add(imm as u64) | 1);
                 }
                 // ARM-mode instructions are 4-byte aligned; decoding them on the
                 // 2-byte halfword walk would read misaligned garbage.
                 let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+                if is_arm_prologue(word) && i.is_multiple_of(4) {
+                    out.insert(base + i as u64);
+                }
                 let is_bl =
                     (word & 0x0F00_0000) == 0x0B00_0000 && (word & 0xF000_0000) != 0xF000_0000;
                 let is_blx = (word & 0xFE00_0000) == 0xFA00_0000;
@@ -478,16 +506,22 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                 let chunk = &data[off..end];
                 if let Ok(insns) = cs.disasm_all(chunk, base + off as u64) {
                     for ins in insns.iter() {
-                        if ins.mnemonic() != Some("call") {
-                            continue;
-                        }
-                        let Some(ops) = ins.op_str() else { continue };
-                        let ops = ops.trim();
-                        let imm = ops.strip_prefix('#').unwrap_or(ops);
-                        if let Some(hex) = imm.strip_prefix("0x") {
-                            if let Ok(target) = u64::from_str_radix(hex, 16) {
-                                out.insert(target);
+                        let mnem = ins.mnemonic().unwrap_or("");
+                        if mnem == "call" {
+                            let Some(ops) = ins.op_str() else { continue };
+                            let ops = ops.trim();
+                            let imm = ops.strip_prefix('#').unwrap_or(ops);
+                            if let Some(hex) = imm.strip_prefix("0x") {
+                                if let Ok(target) = u64::from_str_radix(hex, 16) {
+                                    out.insert(target);
+                                }
                             }
+                        } else if ins.bytes() == [0xf3, 0x0f, 0x1e, 0xfa] // endbr64
+                            || ins.bytes() == [0xf3, 0x0f, 0x1e, 0xfb]   // endbr32
+                            || (ins.bytes().len() >= 3 && &ins.bytes()[..3] == [0x48, 0x89, 0xe5])
+                        // mov rbp, rsp
+                        {
+                            out.insert(ins.address());
                         }
                     }
                 }
