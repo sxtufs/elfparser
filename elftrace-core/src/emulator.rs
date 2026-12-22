@@ -6412,7 +6412,7 @@ pub fn constructor_for(raw: &[u8], address: u64) -> Option<(u64, String)> {
     best
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DumpedPayload {
     pub name: String,
     pub kind: String,
@@ -6421,7 +6421,7 @@ pub struct DumpedPayload {
     pub path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UnpackReport {
     pub init_array_executed: usize,
     pub jni_onload_executed: bool,
@@ -6437,7 +6437,7 @@ pub fn unpack_trace(
     raw: &[u8],
     dump_dir: Option<&std::path::Path>,
 ) -> Result<UnpackReport, String> {
-    let ctx = match crate::elf_parser::ElfContext::new(raw) {
+    let ctx = match crate::elf_parser::ElfContext::from_bytes(raw.to_vec()) {
         Ok(c) => c,
         Err(_) => return Err("Failed to parse ELF binary for unpack tracing".to_string()),
     };
@@ -6467,13 +6467,22 @@ pub fn unpack_trace(
     };
 
     let opts = EmulationOptions {
+        args: Vec::new(),
+        stack_string: None,
+        input_buffer: None,
+        output_len: None,
+        output_from: None,
         max_instructions: 30_000,
         timeout_ms: 500,
-        write_cap: 10_000,
-        capture_strings: true,
-        output_from: None,
-        output_len: None,
-        ..Default::default()
+        capture_writes: true,
+        construct_this: false,
+        synthetic_this: false,
+        string_args: Vec::new(),
+        object_args: Vec::new(),
+        java_env: None,
+        stop_at: None,
+        setup: None,
+        jni: None,
     };
 
     let mut all_writes = Vec::new();
@@ -6510,10 +6519,22 @@ pub fn unpack_trace(
         }
 
         let check_opts = EmulationOptions {
+            args: Vec::new(),
+            stack_string: None,
+            input_buffer: None,
+            output_len: None,
+            output_from: Some((w.address, 112)),
             max_instructions: 1,
             timeout_ms: 50,
-            output_from: Some((w.address, 112)),
-            ..Default::default()
+            capture_writes: false,
+            construct_this: false,
+            synthetic_this: false,
+            string_args: Vec::new(),
+            object_args: Vec::new(),
+            java_env: None,
+            stop_at: None,
+            setup: None,
+            jni: None,
         };
         if let Ok(emu) = emulate_function(raw, ctors.first().copied().unwrap_or(0), &check_opts) {
             if let Some(bytes) = emu.output_bytes {
@@ -6525,10 +6546,22 @@ pub fn unpack_trace(
                         let dumped_path = if let Some(dir) = dump_dir {
                             let p = dir.join(&fname);
                             let full_opts = EmulationOptions {
+                                args: Vec::new(),
+                                stack_string: None,
+                                input_buffer: None,
+                                output_len: None,
+                                output_from: Some((w.address, file_size.min(16 * 1024 * 1024))),
                                 max_instructions: 1,
                                 timeout_ms: 100,
-                                output_from: Some((w.address, file_size.min(16 * 1024 * 1024))),
-                                ..Default::default()
+                                capture_writes: false,
+                                construct_this: false,
+                                synthetic_this: false,
+                                string_args: Vec::new(),
+                                object_args: Vec::new(),
+                                java_env: None,
+                                stop_at: None,
+                                setup: None,
+                                jni: None,
                             };
                             if let Ok(full_emu) = emulate_function(
                                 raw,
