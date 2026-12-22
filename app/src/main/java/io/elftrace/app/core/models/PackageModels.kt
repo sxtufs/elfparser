@@ -93,6 +93,7 @@ data class NativeLinksReport(
     val declared: Int = 0,
     val resolved: Int = 0,
     val unresolved: Int = 0,
+    @SerializedName("registered_matches") val registeredMatches: Int = 0,
     val abis: List<String> = emptyList(),
     val links: List<NativeLinkRow> = emptyList(),
     val errors: List<String> = emptyList(),
