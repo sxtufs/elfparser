@@ -76,6 +76,8 @@ pub struct Links {
     pub resolved: usize,
     /// Declared methods with no implementation anywhere in the APK.
     pub unresolved: usize,
+    /// Declared methods that matched at least one RegisterNatives candidate.
+    pub registered_matches: usize,
     pub abis: Vec<String>,
     pub methods: Vec<MethodLink>,
     /// Implementations no DEX in the APK declares: `Java_*` exports and
@@ -476,6 +478,8 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
         };
         if !found.is_empty() {
             report.resolved += 1;
+        } else if !registered.is_empty() {
+            report.registered_matches += 1;
         }
         methods.push(MethodLink {
             class: method.class.clone(),
@@ -564,6 +568,7 @@ pub fn apk_native_links(bytes: &[u8]) -> Result<serde_json::Value, String> {
         "declared": report.declared,
         "resolved": report.resolved,
         "unresolved": report.unresolved,
+        "registered_matches": report.registered_matches,
         "abis": report.abis,
         "links": native_link_rows(&report),
         "errors": report.errors,
@@ -633,18 +638,22 @@ fn match_method(
     for abi in abis {
         let mut hit: Option<Found> = None;
         if let Some(libs) = libraries.get(abi) {
-            'exports: for (library, jni) in libs {
-                for (address, symbol) in &jni.exports {
-                    if symbols.iter().any(|candidate| candidate == symbol) {
-                        hit = Some(Found {
-                            abi: abi.clone(),
-                            library: library.clone(),
-                            via: "export",
-                            symbol: symbol.clone(),
-                            address: *address,
-                        });
-                        used.insert((abi.clone(), library.clone(), symbol.clone()), ());
-                        break 'exports;
+            'exports: for candidate in &symbols {
+                for (library, jni) in libs {
+                    for (address, symbol) in &jni.exports {
+                        if symbol == candidate
+                            && !used.contains_key(&(abi.clone(), library.clone(), symbol.clone()))
+                        {
+                            hit = Some(Found {
+                                abi: abi.clone(),
+                                library: library.clone(),
+                                via: "export",
+                                symbol: symbol.clone(),
+                                address: *address,
+                            });
+                            used.insert((abi.clone(), library.clone(), symbol.clone()), ());
+                            break 'exports;
+                        }
                     }
                 }
             }
@@ -787,6 +796,26 @@ mod tests {
         let mut used = BTreeMap::new();
         let (found, missing, _) = match_method(&method(), &["arm64-v8a".into()], &libs, &mut used);
         assert_eq!(missing, Vec::<String>::new());
+        assert_eq!(found[0].address, 0x2000);
+    }
+
+    #[test]
+    fn prefers_long_overloaded_symbol_over_base_short_symbol() {
+        let libs = one(&[(
+            "libfoo.so",
+            lib(
+                &[
+                    ("Java_com_example_Foo_bar", 0x1000),
+                    ("Java_com_example_Foo_bar__I", 0x2000),
+                ],
+                &[],
+            ),
+        )]);
+        let mut used = BTreeMap::new();
+        let (found, missing, _) = match_method(&method(), &["arm64-v8a".into()], &libs, &mut used);
+        assert_eq!(missing, Vec::<String>::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].symbol, "Java_com_example_Foo_bar__I");
         assert_eq!(found[0].address, 0x2000);
     }
 
