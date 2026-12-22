@@ -36,7 +36,6 @@ object McpServer {
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN_REQUIRED = "token_required"
     private const val KEY_HOME_FOLDER = "home_folder"
-    private const val KEY_ALLOW_LAN = "allow_lan"
 
     fun token(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -61,10 +60,10 @@ object McpServer {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_PORT, DEFAULT_PORT)
 
-    /** False only when the user turned the barrier off in the dialog's settings. */
+    /** False by default; true when the user turned the barrier on in settings. */
     fun tokenRequired(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_TOKEN_REQUIRED, true)
+            .getBoolean(KEY_TOKEN_REQUIRED, false)
 
     fun setTokenRequired(context: Context, required: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -77,18 +76,8 @@ object McpServer {
             .edit().putInt(KEY_PORT, port).apply()
     }
 
-    /** True only when the user explicitly enabled LAN access in settings. */
-    fun allowLan(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ALLOW_LAN, false)
-
-    fun setAllowLan(context: Context, allow: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ALLOW_LAN, allow).apply()
-    }
-
-    /** Address the native listener publishes in its URL. */
-    fun bindHost(context: Context): String = if (allowLan(context)) "0.0.0.0" else "127.0.0.1"
+    /** Address the native listener binds to: listens on all interfaces. */
+    fun bindHost(context: Context): String = "0.0.0.0"
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
 

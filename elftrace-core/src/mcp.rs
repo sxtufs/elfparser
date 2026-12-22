@@ -3448,16 +3448,30 @@ pub fn serve_stdio() -> std::io::Result<()> {
 /// in-app server passes one unless the user turns auth off, and then may listen
 /// on the LAN.
 pub fn serve_http(addr: &str) -> std::io::Result<()> {
+    serve_http_with_options(addr, None)
+}
+
+/// Serve MCP over Streamable HTTP with an optional bearer auth token.
+pub fn serve_http_with_options(addr: &str, token: Option<&str>) -> std::io::Result<()> {
     let listener = TcpListener::bind(addr)?;
     let bound = listener.local_addr()?;
     eprintln!("elftrace-mcp: listening on http://{bound}/mcp");
-    serve_http_listener(listener)
+    serve_http_listener_with_token(listener, token)
 }
 
 /// Accept loop split out from [`serve_http`] so tests can bind port 0 and keep
 /// the listener that was actually bound.
 pub fn serve_http_listener(listener: TcpListener) -> std::io::Result<()> {
     serve_listener(listener, None, None)
+}
+
+/// Accept loop with an optional bearer auth token.
+pub fn serve_http_listener_with_token(
+    listener: TcpListener,
+    token: Option<&str>,
+) -> std::io::Result<()> {
+    let token = token.map(|t| Arc::new(t.to_string()));
+    serve_listener(listener, token, None)
 }
 
 /// Shared accept loop. `token` turns on bearer auth; `stop` switches the
@@ -3850,7 +3864,7 @@ fn handle_connection(
     // foreign origin, or one whose Host names a foreign DNS name, must not
     // reach this server. Loopback and private LAN hosts are allowed; the token
     // is the actual gate.
-    let host_allowed = request.header("host").is_none_or(local_authority);
+    let host_allowed = request.header("host").map_or(false, local_authority);
     let origin = request.header("origin");
     let origin_allowed = host_allowed && origin.is_none_or(origin_is_local);
     let allowed_origin = origin.filter(|_| origin_allowed);

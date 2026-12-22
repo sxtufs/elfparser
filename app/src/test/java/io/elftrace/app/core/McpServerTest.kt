@@ -13,24 +13,19 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class McpServerTest {
     @Test
-    fun the_token_is_required_until_the_user_turns_it_off() {
+    fun the_token_is_off_by_default_until_the_user_enables_it() {
         val context: Context = RuntimeEnvironment.getApplication()
-        assertTrue(McpServer.tokenRequired(context))
-        assertNotEquals("", McpServer.activeToken(context))
-
-        McpServer.setTokenRequired(context, false)
         assertFalse(McpServer.tokenRequired(context))
         assertEquals("", McpServer.activeToken(context))
+
+        McpServer.setTokenRequired(context, true)
+        assertTrue(McpServer.tokenRequired(context))
+        assertNotEquals("", McpServer.activeToken(context))
     }
 
     @Test
-    fun lan_binding_is_off_until_the_user_enables_it() {
+    fun server_binds_all_interfaces_by_default() {
         val context: Context = RuntimeEnvironment.getApplication()
-        assertFalse(McpServer.allowLan(context))
-        assertEquals("127.0.0.1", McpServer.bindHost(context))
-
-        McpServer.setAllowLan(context, true)
-        assertTrue(McpServer.allowLan(context))
         assertEquals("0.0.0.0", McpServer.bindHost(context))
     }
 }

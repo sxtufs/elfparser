@@ -2975,6 +2975,9 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 25) => "NewLocalRef",
         (JniTable::Env, 26) => "EnsureLocalCapacity",
         (JniTable::Env, 27) => "AllocObject",
+        (JniTable::Env, 28) => "NewObject",
+        (JniTable::Env, 29) => "NewObjectA",
+        (JniTable::Env, 30) => "NewObjectV",
         (JniTable::Env, 31) => "GetObjectClass",
         (JniTable::Env, 33) => "GetMethodID",
         (JniTable::Env, 34) => "CallObjectMethod",
@@ -2983,8 +2986,13 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 52) => "CallLongMethod",
         (JniTable::Env, 61) => "CallVoidMethod",
         (JniTable::Env, 94) => "GetFieldID",
+        (JniTable::Env, 95) => "GetObjectField",
         (JniTable::Env, 100) => "GetIntField",
         (JniTable::Env, 114) => "CallStaticObjectMethod",
+        (JniTable::Env, 117) => "CallStaticBooleanMethod",
+        (JniTable::Env, 129) => "CallStaticIntMethod",
+        (JniTable::Env, 132) => "CallStaticLongMethod",
+        (JniTable::Env, 141) => "CallStaticVoidMethod",
         (JniTable::Env, 163) => "NewString",
         (JniTable::Env, 164) => "GetStringLength",
         (JniTable::Env, 167) => "NewStringUTF",
@@ -2993,11 +3001,19 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 170) => "ReleaseStringUTFChars",
         (JniTable::Env, 171) => "GetArrayLength",
         (JniTable::Env, 184) => "GetByteArrayElements",
+        (JniTable::Env, 215) => "RegisterNatives",
+        (JniTable::Env, 216) => "UnregisterNatives",
+        (JniTable::Env, 217) => "MonitorEnter",
+        (JniTable::Env, 218) => "MonitorExit",
         (JniTable::Env, 219) => "GetJavaVM",
+        (JniTable::Env, 220) => "GetStringRegion",
+        (JniTable::Env, 221) => "GetStringUTFRegion",
         (JniTable::Env, 222) => "GetPrimitiveArrayCritical",
         (JniTable::Env, 223) => "ReleasePrimitiveArrayCritical",
         (JniTable::Env, 224) => "GetStringCritical",
         (JniTable::Env, 225) => "ReleaseStringCritical",
+        (JniTable::Env, 226) => "NewWeakGlobalRef",
+        (JniTable::Env, 227) => "DeleteWeakGlobalRef",
         (JniTable::Env, 228) => "ExceptionCheck",
         (JniTable::Env, 230) => "GetDirectBufferAddress",
         (JniTable::Vm, 3) => "DestroyJavaVM",
@@ -3111,6 +3127,22 @@ fn service_jni(
             "ExceptionCheck".to_string(),
             u64::from(calls.pending_exception.is_some()),
         ),
+        // jni.h slot 163: NewString from UTF-16 jchar buffer.
+        (JniTable::Env, 163) => {
+            let at = call_arg(uc, guest, 1);
+            let len = call_arg(uc, guest, 2) as usize;
+            if at == 0 && len > 0 {
+                return Err("JNI NewString is not available: chars argument is null".into());
+            }
+            let raw_bytes = read_span(uc, at, (len * 2) as u64);
+            let units: Vec<u16> = raw_bytes
+                .chunks_exact(2)
+                .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+                .collect();
+            let text = String::from_utf16_lossy(&units);
+            let handle = jni_new_string(calls, uc, &text, "NewString")?;
+            (format!("NewString ({} chars)", len), handle)
+        }
         // jni.h slot 167: the string stays the guest's own bytes, so the handle
         // is opaque and the characters are never copied into a host object.
         (JniTable::Env, 167) => {
@@ -3193,6 +3225,63 @@ fn service_jni(
             "ReleaseStringCritical (nothing to free: the pointer is an arena copy)".to_string(),
             0,
         ),
+        (JniTable::Env, 220) => {
+            let handle = call_arg(uc, guest, 1);
+            let start = call_arg(uc, guest, 2) as usize;
+            let len = call_arg(uc, guest, 3) as usize;
+            let buf = call_arg(uc, guest, 4);
+            if buf == 0 {
+                return Err("JNI GetStringRegion is not available: buf is null".into());
+            }
+            let at = jni_string_ptr(calls, handle)
+                .map_err(|e| format!("GetStringRegion: {}", e))?;
+            let full_bytes = read_span(uc, at, c_str_len(uc, at));
+            let text = String::from_utf8_lossy(&full_bytes);
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let slice: Vec<u8> = if start < units.len() {
+                let end = (start + len).min(units.len());
+                units[start..end]
+                    .iter()
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !slice.is_empty() && write_span(uc, buf, &slice) < slice.len() as u64 {
+                return Err(format!(
+                    "JNI GetStringRegion: failed to write {} bytes to {:#x}",
+                    slice.len(),
+                    buf
+                ));
+            }
+            (format!("GetStringRegion ({}+{})", start, len), 0)
+        }
+        (JniTable::Env, 221) => {
+            let handle = call_arg(uc, guest, 1);
+            let start = call_arg(uc, guest, 2) as usize;
+            let len = call_arg(uc, guest, 3) as usize;
+            let buf = call_arg(uc, guest, 4);
+            if buf == 0 {
+                return Err("JNI GetStringUTFRegion is not available: buf is null".into());
+            }
+            let at = jni_string_ptr(calls, handle)
+                .map_err(|e| format!("GetStringUTFRegion: {}", e))?;
+            let full_bytes = read_span(uc, at, c_str_len(uc, at));
+            let slice = if start < full_bytes.len() {
+                let end = (start + len).min(full_bytes.len());
+                &full_bytes[start..end]
+            } else {
+                &[]
+            };
+            if !slice.is_empty() && write_span(uc, buf, slice) < slice.len() as u64 {
+                return Err(format!(
+                    "JNI GetStringUTFRegion: failed to write {} bytes to {:#x}",
+                    slice.len(),
+                    buf
+                ));
+            }
+            (format!("GetStringUTFRegion ({}+{})", start, len), 0)
+        }
         // Arrays live in a zeroed arena mapped at load. Elements are the guest's
         // own memory, so a write through `Get<Type>ArrayElements` is visible to
         // the array without a copy-back, and no values are invented.
@@ -3520,6 +3609,26 @@ fn service_jni(
                 JNI_OBJECT_HANDLE_BASE | index,
             )
         }
+        (JniTable::Env, 28..=30) => {
+            let called = match slot {
+                28 => "NewObject",
+                29 => "NewObjectA",
+                _ => "NewObjectV",
+            };
+            let class_at = call_arg(uc, guest, 1);
+            let class = handle_index(class_at, JNI_CLASS_HANDLE_BASE)
+                .and_then(|index| calls.classes.get(index).cloned())
+                .unwrap_or_else(|| "java/lang/Object".to_string());
+            let index = calls.objects.len() as u64;
+            if index > JNI_HANDLE_LIMIT {
+                return Err(format!("JNI {called} is not available: too many objects in one run"));
+            }
+            calls.objects.push(class.clone());
+            (
+                format!("{called} ({})", class),
+                JNI_OBJECT_HANDLE_BASE | index,
+            )
+        }
         (JniTable::Env, 222) => {
             let array = jni_array(calls, call_arg(uc, guest, 1))?;
             if call_arg(uc, guest, 2) != 0 {
@@ -3616,6 +3725,26 @@ fn service_jni(
             ));
             (format!("GetStaticIntField ({})", member), value)
         }
+        (JniTable::Env, 95) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("GetObjectField ({})", member), 0)
+        }
+        (JniTable::Env, 96..=99) | (JniTable::Env, 101..=103) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("GetField ({})", member), 0)
+        }
         (JniTable::Env, 100) => {
             let handle = call_arg(uc, guest, 2);
             let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
@@ -3629,6 +3758,69 @@ fn service_jni(
                 .push(format!("GetIntField {} -> 0 (assumed value)", member));
             (format!("GetIntField ({})", member), 0)
         }
+        (JniTable::Env, 104..=112) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("SetField ({})", member), 0)
+        }
+        (JniTable::Env, 117) | (JniTable::Env, 129) | (JniTable::Env, 132) => {
+            let member_at = call_arg(uc, guest, 2);
+            let called = match slot {
+                117 => "CallStaticBooleanMethod",
+                129 => "CallStaticIntMethod",
+                _ => "CallStaticLongMethod",
+            };
+            let member = calls
+                .members
+                .get(member_at.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("{called} ({})", member), 0)
+        }
+        (JniTable::Env, 141) => {
+            let member_at = call_arg(uc, guest, 2);
+            let member = calls
+                .members
+                .get(member_at.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("CallStaticVoidMethod ({})", member), 0)
+        }
+        (JniTable::Env, 154..=162) => {
+            let handle = call_arg(uc, guest, 2);
+            let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member = calls
+                .members
+                .get(index)
+                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
+                .unwrap_or_default();
+            (format!("SetStaticField ({})", member), 0)
+        }
+        (JniTable::Env, 216) => (
+            format!("UnregisterNatives ({:#x})", call_arg(uc, guest, 1)),
+            0,
+        ),
+        (JniTable::Env, 217) => (
+            format!("MonitorEnter ({:#x})", call_arg(uc, guest, 1)),
+            0,
+        ),
+        (JniTable::Env, 218) => (
+            format!("MonitorExit ({:#x})", call_arg(uc, guest, 1)),
+            0,
+        ),
+        (JniTable::Env, 226) => {
+            let handle = call_arg(uc, guest, 1);
+            (format!("NewWeakGlobalRef ({:#x})", handle), handle)
+        }
+        (JniTable::Env, 227) => (
+            format!("DeleteWeakGlobalRef ({:#x})", call_arg(uc, guest, 1)),
+            0,
+        ),
         (JniTable::Env, 215) => {
             let methods = call_arg(uc, guest, 2);
             let count = call_arg(uc, guest, 3);

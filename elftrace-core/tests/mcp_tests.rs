@@ -504,6 +504,63 @@ fn in_app_server_requires_the_token_and_stops_on_request() {
 }
 
 #[test]
+fn http_server_supports_cli_options_with_bearer_token() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test port");
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let _ = mcp::serve_http_listener_with_token(listener, Some("cli-token-test"));
+    });
+
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {},
+    })
+    .to_string();
+
+    // Without token: 401
+    let response = post(address, "/mcp", &body);
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+
+    // With token: 200
+    let response =
+        post_with_auth(address, "/mcp", &body, "http://127.0.0.1", Some("cli-token-test"));
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+}
+
+#[test]
+fn http_rejects_request_lacking_host_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test port");
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let _ = mcp::serve_http_listener(listener);
+    });
+
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {},
+    })
+    .to_string();
+
+    let mut stream = TcpStream::connect(address).expect("connect");
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).expect("write request");
+    stream.flush().unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read response");
+    assert!(
+        response.starts_with("HTTP/1.1 403"),
+        "missing Host must be rejected: {response}"
+    );
+}
+
+#[test]
 fn get_on_mcp_opens_a_server_sent_event_stream() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind test port");
     let address = listener.local_addr().unwrap();
