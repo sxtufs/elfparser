@@ -104,9 +104,7 @@ class McpServerService : Service() {
             ""
         }
         val text = if (url.isNotEmpty()) {
-            // 0.0.0.0 is a bind address no client can use: show the loopback
-            // URL, or the LAN URL only when the user enabled LAN mode.
-            if (McpServer.allowLan(this)) {
+            if (McpServer.lanAddress() != null) {
                 McpServer.clientUrl(this).removeSuffix("/mcp")
             } else {
                 McpServer.localUrl(this).removeSuffix("/mcp")
