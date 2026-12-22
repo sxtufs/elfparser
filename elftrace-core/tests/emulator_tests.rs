@@ -2008,3 +2008,173 @@ fn unmodelled_void_method_is_refused_by_name() {
         );
     }
 }
+
+#[test]
+fn bionic_and_libc_stubs_answer_without_unmodelled_notes() {
+    for file in ["bionic_sample.so", "bionic_sample_x64.so"] {
+        let with_string = |name: &str, value: &str| {
+            heap_run(
+                file,
+                name,
+                EmulationOptions {
+                    stack_string: Some(value.to_string()),
+                    ..EmulationOptions::default()
+                },
+            )
+        };
+        let cases = [
+            ("ro.build.version.sdk", 2, 51, 103),
+            ("ro.product.model", 7, 'P' as u64, 602),
+            ("ro.build.type", 4, 'u' as u64, 447),
+            ("ro.unknown.property", 0, 0, 0),
+        ];
+        for (name, want_len, want_first, want_sum) in cases {
+            let len = with_string("emu_prop_len", name);
+            assert!(len.returned, "{file} {name}: stop {}", len.stop_reason);
+            assert_eq!(len.return_value, want_len, "{file} {name} length");
+            assert!(
+                len.stub_notes.is_empty(),
+                "{file} {name}: {:?}",
+                len.stub_notes
+            );
+            assert!(
+                len.imports_called
+                    .iter()
+                    .any(|(called, _)| called == "__system_property_get"),
+                "{file} {name}: {:?}",
+                len.imports_called
+            );
+
+            let first = with_string("emu_prop_first", name);
+            assert_eq!(first.return_value, want_first, "{file} {name} first byte");
+
+            let sum = with_string("emu_prop_sum", name);
+            assert_eq!(sum.return_value, want_sum, "{file} {name} bytes");
+        }
+
+        for (name, want) in [(39u64, 4096u64), (40, 4096), (96, 8), (97, 8)] {
+            let run = heap_run(file, "emu_sysconf", args(&[name]));
+            assert!(
+                run.returned,
+                "{file} sysconf({name}): stop {}",
+                run.stop_reason
+            );
+            assert_eq!(run.return_value, want, "{file} sysconf({name})");
+            assert!(run.stub_notes.is_empty(), "{file}: {:?}", run.stub_notes);
+        }
+
+        for which in 0..6u64 {
+            let run = heap_run(file, "emu_process_id", args(&[which]));
+            assert!(run.returned, "{file} id {which}: stop {}", run.stop_reason);
+            assert_eq!(run.return_value, 10001, "{file} id {which}");
+            assert!(run.stub_notes.is_empty(), "{file}: {:?}", run.stub_notes);
+        }
+
+        let prctl = heap_run(file, "emu_prctl_zero", EmulationOptions::default());
+        assert!(prctl.returned, "{file} prctl: stop {}", prctl.stop_reason);
+        assert_eq!(prctl.return_value, 0, "{file} prctl");
+        assert!(
+            prctl.stub_notes.is_empty(),
+            "{file}: {:?}",
+            prctl.stub_notes
+        );
+
+        let clock = heap_run(file, "emu_clock_test", EmulationOptions::default());
+        assert!(
+            clock.returned,
+            "{file} clock_gettime: stop {}",
+            clock.stop_reason
+        );
+        assert_eq!(clock.return_value, 1, "{file} clock_gettime");
+        assert!(
+            clock.stub_notes.is_empty(),
+            "{file}: {:?}",
+            clock.stub_notes
+        );
+
+        let timeval = heap_run(file, "emu_timeofday_test", EmulationOptions::default());
+        assert!(
+            timeval.returned,
+            "{file} gettimeofday: stop {}",
+            timeval.stop_reason
+        );
+        assert_eq!(timeval.return_value, 1, "{file} gettimeofday");
+        assert!(
+            timeval.stub_notes.is_empty(),
+            "{file}: {:?}",
+            timeval.stub_notes
+        );
+
+        let thread = heap_run(file, "emu_thread_stubs_zero", EmulationOptions::default());
+        assert!(
+            thread.returned,
+            "{file} thread stubs: stop {}",
+            thread.stop_reason
+        );
+        assert_eq!(thread.return_value, 0, "{file} thread stubs");
+        assert!(
+            thread.stub_notes.is_empty(),
+            "{file}: {:?}",
+            thread.stub_notes
+        );
+        for wanted in [
+            "pthread_mutex_init",
+            "pthread_mutex_lock",
+            "pthread_mutex_unlock",
+            "pthread_mutex_destroy",
+            "pthread_once",
+            "pthread_rwlock_rdlock",
+            "pthread_rwlock_wrlock",
+            "pthread_rwlock_unlock",
+        ] {
+            assert!(
+                thread
+                    .imports_called
+                    .iter()
+                    .any(|(called, _)| called == wanted),
+                "{file}: {wanted} not served: {:?}",
+                thread.imports_called
+            );
+        }
+    }
+}
+
+#[test]
+fn construct_this_falls_back_to_a_zeroed_receiver_without_a_constructor() {
+    const METHOD: &str = "_ZN9EmuOrphan5valueEv";
+    for file in ["bionic_sample.so", "bionic_sample_x64.so"] {
+        let plain = heap_run(file, METHOD, EmulationOptions::default());
+        assert!(
+            !plain.returned,
+            "{file}: a null this/self must fault its field load ({})",
+            plain.stop_reason
+        );
+
+        let run = heap_run(
+            file,
+            METHOD,
+            EmulationOptions {
+                construct_this: true,
+                ..EmulationOptions::default()
+            },
+        );
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?})",
+            run.stop_reason, run.fault
+        );
+        assert_eq!(run.return_value, 0, "{file}: the receiver is zeroed");
+        let receiver = run
+            .constructed
+            .unwrap_or_else(|| panic!("{file}: no receiver ({:?})", run.construct_note));
+        assert_ne!(receiver, 0, "{file}: the receiver is heap memory");
+        assert!(
+            run.construct_note
+                .as_deref()
+                .unwrap_or("")
+                .contains("synthetic this/self"),
+            "{file}: {:?}",
+            run.construct_note
+        );
+    }
+}

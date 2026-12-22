@@ -692,7 +692,7 @@ fn tool_definitions() -> Value {
                 "max_instructions": int_prop("Instruction budget, default 1000000, at most 20000000"),
                 "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
                 "capture_writes": bool_prop("Record the memory the function writes (default true)"),
-                "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
+                "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self; when no constructor exists in the symbol table, a C++ method gets a 256-byte zeroed heap receiver instead of null (default false; ignored when args or stack_string are given)"),
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
                 "string_args": {
