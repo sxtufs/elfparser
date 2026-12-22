@@ -708,6 +708,46 @@ fn test_p1_4_patcher_x86_32() {
 }
 
 #[test]
+fn test_inline_hook_and_trampoline_aarch64() {
+    use elftrace::patcher::{apply_inline_hook, build_inline_hook};
+
+    let mut raw = vec![0x1fu8, 0x20, 0x03, 0xd5]; // 0x1000: nop
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1004: nop
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1008: nop
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x100c: nop
+    raw.extend_from_slice(&[0xc0, 0x03, 0x5f, 0xd6]); // 0x1010: ret
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1014: nop
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x1018: nop
+    raw.extend_from_slice(&[0x1f, 0x20, 0x03, 0xd5]); // 0x101c: nop
+
+    let mut ctx = ElfContext::stub(183, raw);
+
+    let plan = build_inline_hook(&ctx, 0x1000, 0x9000_1234, false).expect("build hook");
+    assert_eq!(plan.target_address, 0x1000);
+    assert_eq!(plan.hook_address, 0x9000_1234);
+    assert_eq!(plan.overwritten_bytes, 16);
+    // Hook stub has ldr x16, #8 (50 00 00 58) + br x16 (00 02 1f d6) + target addr (8 bytes)
+    assert_eq!(
+        &plan.hook_stub[..8],
+        &[0x50, 0x00, 0x00, 0x58, 0x00, 0x02, 0x1f, 0xd6]
+    );
+    assert_eq!(&plan.hook_stub[8..16], &0x9000_1234u64.to_le_bytes());
+
+    // Trampoline: 16 bytes of original instructions + 16 bytes jump back to 0x1010
+    assert_eq!(plan.trampoline.len(), 32);
+
+    // Apply inline hook
+    let res = apply_inline_hook(&mut ctx, 0x1000, 0x9000_1234, false);
+    assert!(res.success, "{:?}", res.error);
+    assert_eq!(&ctx.raw[..16], &plan.hook_stub[..]);
+
+    // Undo restores the original bytes
+    let undone = ctx.undo_last();
+    assert_eq!(undone, Some(0x1000));
+    assert_eq!(&ctx.raw[..4], &[0x1f, 0x20, 0x03, 0xd5]);
+}
+
+#[test]
 fn test_p1_2_arm32_scaled_index() {
     use elftrace::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType};
     use elftrace::decompiler::lifters::arm32::Arm32Lifter;

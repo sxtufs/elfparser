@@ -413,3 +413,197 @@ fn parse_reg(s: &str) -> Result<(u32, bool), String> {
         Err(format!("Expected register X0-X30 or W0-W30, got: {}", s))
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrampolineHook {
+    pub target_address: u64,
+    pub hook_address: u64,
+    pub hook_stub: Vec<u8>,
+    pub trampoline: Vec<u8>,
+    pub overwritten_bytes: usize,
+    pub frida_snippet: String,
+    pub c_snippet: String,
+}
+
+/// Generate an absolute jump / branch stub that redirects execution to `target`.
+/// Does not depend on PC-relative branch limits (+/- 128 MB on ARM64).
+pub fn absolute_jump_stub(e_machine: u32, target: u64, is_thumb: bool) -> Result<Vec<u8>, String> {
+    match e_machine {
+        183 => {
+            // AArch64:
+            //   ldr x16, #8
+            //   br  x16
+            //   .quad target
+            let mut stub = vec![
+                0x50, 0x00, 0x00, 0x58, // ldr x16, #8
+                0x00, 0x02, 0x1f, 0xd6, // br x16
+            ];
+            stub.extend_from_slice(&target.to_le_bytes());
+            Ok(stub)
+        }
+        40 if is_thumb => {
+            // ARM32 Thumb-2:
+            //   ldr.w pc, [pc]
+            //   .word target
+            let mut stub = vec![
+                0xdf, 0xf8, 0x00, 0xf0, // ldr.w pc, [pc]
+            ];
+            stub.extend_from_slice(&(target as u32).to_le_bytes());
+            Ok(stub)
+        }
+        40 => {
+            // ARM32 ARM mode:
+            //   ldr pc, [pc, #-4]
+            //   .word target
+            let mut stub = vec![
+                0x04, 0xf0, 0x1f, 0xe5, // ldr pc, [pc, #-4]
+            ];
+            stub.extend_from_slice(&(target as u32).to_le_bytes());
+            Ok(stub)
+        }
+        62 => {
+            // x86_64:
+            //   movabs rax, target
+            //   jmp rax
+            let mut stub = vec![0x48, 0xb8]; // movabs rax, imm64
+            stub.extend_from_slice(&target.to_le_bytes());
+            stub.extend_from_slice(&[0xff, 0xe0]); // jmp rax
+            Ok(stub)
+        }
+        3 => {
+            // x86 (32-bit):
+            //   push target; ret
+            let mut stub = vec![0x68]; // push imm32
+            stub.extend_from_slice(&(target as u32).to_le_bytes());
+            stub.push(0xc3); // ret
+            Ok(stub)
+        }
+        _ => Err(format!("Unsupported e_machine: {e_machine}")),
+    }
+}
+
+/// Construct an inline hook and bridge trampoline.
+pub fn build_inline_hook(
+    ctx: &ElfContext,
+    target_address: u64,
+    hook_address: u64,
+    is_thumb: bool,
+) -> Result<TrampolineHook, String> {
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let hook_stub = absolute_jump_stub(e_machine, hook_address, is_thumb)?;
+    let stub_len = hook_stub.len();
+
+    let offset = ctx
+        .vaddr_to_offset(target_address)
+        .ok_or_else(|| format!("Target address 0x{target_address:08x} not mapped in ELF"))?
+        as usize;
+
+    validate_patch_target(ctx, target_address, offset, &hook_stub)?;
+
+    if offset + stub_len > ctx.raw.len() {
+        return Err("Hook stub exceeds binary file size".to_string());
+    }
+
+    let original_bytes = ctx.raw[offset..offset + stub_len].to_vec();
+
+    // The trampoline executes the displaced original instructions, then
+    // branches back to resume execution at `target_address + stub_len`.
+    let resume_address = target_address + stub_len as u64;
+    let resume_stub = absolute_jump_stub(e_machine, resume_address, is_thumb)?;
+
+    let mut trampoline = original_bytes;
+    trampoline.extend_from_slice(&resume_stub);
+
+    let frida_snippet = format!(
+        "// ELFTrace Frida Hook for 0x{target_address:08X}\n\
+var base = Module.findBaseAddress(\"libtarget.so\");\n\
+if (base) {{\n    \
+    var target = base.add(0x{target_address:X});\n    \
+    Interceptor.attach(target, {{\n        \
+        onEnter: function(args) {{\n            \
+            console.log(\"[+] Called function at \" + target);\n        \
+        }},\n        \
+        onLeave: function(retval) {{\n            \
+            console.log(\"[*] Returned: \" + retval);\n        \
+        }}\n    \
+    }});\n\
+}}"
+    );
+
+    let c_snippet = format!(
+        "// Inline hook for 0x{target_address:08X}\n\
+typedef int64_t (*fn_target_0x{target_address:x}_t)(int64_t, int64_t, int64_t, int64_t);\n\
+static fn_target_0x{target_address:x}_t orig_0x{target_address:x} = (fn_target_0x{target_address:x}_t)0x{target_address:x};\n\n\
+static int64_t hook_0x{target_address:x}(int64_t a0, int64_t a1, int64_t a2, int64_t a3) {{\n    \
+    // Pre-call hook logic\n    \
+    int64_t result = orig_0x{target_address:x}(a0, a1, a2, a3);\n    \
+    // Post-call hook logic\n    \
+    return result;\n\
+}}\n\n\
+void install_hook_0x{target_address:x}(void* base) {{\n    \
+    void* target = (void*)((uintptr_t)base + 0x{target_address:x});\n    \
+    DobbyHook(target, (void*)hook_0x{target_address:x}, (void**)&orig_0x{target_address:x});\n\
+}}"
+    );
+
+    Ok(TrampolineHook {
+        target_address,
+        hook_address,
+        hook_stub,
+        trampoline,
+        overwritten_bytes: stub_len,
+        frida_snippet,
+        c_snippet,
+    })
+}
+
+/// Apply an inline hook directly to the binary's memory image, redirecting
+/// `target_address` to `hook_address` and saving an undo record.
+pub fn apply_inline_hook(
+    ctx: &mut ElfContext,
+    target_address: u64,
+    hook_address: u64,
+    is_thumb: bool,
+) -> PatchResult {
+    let plan = match build_inline_hook(ctx, target_address, hook_address, is_thumb) {
+        Ok(p) => p,
+        Err(e) => {
+            return PatchResult {
+                address: target_address,
+                original_bytes: vec![],
+                patched_bytes: vec![],
+                patch_type: "InlineHook".to_string(),
+                success: false,
+                error: Some(e),
+            };
+        }
+    };
+
+    let offset = match ctx.vaddr_to_offset(target_address) {
+        Some(off) => off as usize,
+        None => {
+            return PatchResult {
+                address: target_address,
+                original_bytes: vec![],
+                patched_bytes: vec![],
+                patch_type: "InlineHook".to_string(),
+                success: false,
+                error: Some(format!("Target 0x{target_address:08X} not mapped in ELF")),
+            };
+        }
+    };
+    let stub_len = plan.hook_stub.len();
+    let original = ctx.raw[offset..offset + stub_len].to_vec();
+
+    ctx.push_undo(target_address, original.clone(), plan.hook_stub.clone());
+    ctx.raw[offset..offset + stub_len].copy_from_slice(&plan.hook_stub);
+
+    PatchResult {
+        address: target_address,
+        original_bytes: original,
+        patched_bytes: plan.hook_stub,
+        patch_type: format!("InlineHook -> 0x{:08X}", hook_address),
+        success: true,
+        error: None,
+    }
+}
