@@ -1024,6 +1024,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         "fault": run.fault.as_ref().map(|fault| serde_json::json!({
                             "access": fault.access,
                             "address": fault.address,
+                            "pc": fault.pc,
                         })),
                         "return_value": run.return_value,
                         "arg_registers": run.arg_registers,

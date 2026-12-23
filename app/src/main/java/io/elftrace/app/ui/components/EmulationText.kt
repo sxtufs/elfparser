@@ -29,10 +29,15 @@ internal fun prettyStopReason(reason: String): String {
  * run touched memory. The engine reports that address separately from the
  * reason, and the warning that used to repeat it is gone.
  */
-internal fun stopLine(reason: String, faultAddress: Long?): String {
+internal fun stopLine(reason: String, faultAddress: Long?, faultPc: Long? = null): String {
     val text = prettyStopReason(reason)
     if (faultAddress == null || !isFaultStop(reason)) return text
-    return "$text at 0x${faultAddress.toString(16).uppercase()}"
+    val at = "0x${faultAddress.toString(16).uppercase()}"
+    return if (faultPc != null && faultPc != 0L) {
+        "$text at $at (pc: 0x${"%08X".format(faultPc)})"
+    } else {
+        "$text at $at"
+    }
 }
 
 /**

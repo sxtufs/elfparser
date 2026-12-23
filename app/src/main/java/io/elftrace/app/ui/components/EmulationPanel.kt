@@ -423,7 +423,7 @@ private fun EmuResultBody(
             fontSize = 11.sp
         )
     } else {
-        EmuStopLine(current.stop_reason, current.fault?.address, colors)
+        EmuStopLine(current.stop_reason, current.fault?.address, current.fault?.pc, colors)
         Spacer(Modifier.height(4.dp))
         EmuResultRow("Return", "${arch.returnRegister} = 0x${"%08X".format(current.return_value)} (${current.return_value})", colors)
         current.constructed?.let {
@@ -688,9 +688,9 @@ private fun EmuActionButton(
 
 /** The stop reason as a short human sentence. */
 @Composable
-private fun EmuStopLine(reason: String, faultAddress: Long?, colors: ELFTraceColors) {
+private fun EmuStopLine(reason: String, faultAddress: Long?, faultPc: Long?, colors: ELFTraceColors) {
     Text(
-        text = stopLine(reason, faultAddress),
+        text = stopLine(reason, faultAddress, faultPc),
         color = if (isFaultStop(reason)) colors.fault else colors.textPrimary,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium
