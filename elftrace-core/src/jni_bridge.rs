@@ -167,16 +167,26 @@ unsafe fn handle_disasm(
             raw_vaddr
         };
 
-        let offset = match ctx.vaddr_to_offset(vaddr) {
-            Some(off) => off as usize,
-            None => return "{\"data\":[]}".to_string(),
+        let dynamic_storage;
+        let (code_slice, max_available) = match ctx.vaddr_to_offset(vaddr) {
+            Some(off) => {
+                let off = off as usize;
+                if off >= ctx.raw.len() {
+                    return "{\"data\":[]}".to_string();
+                }
+                (&ctx.raw[off..], (ctx.raw.len() - off) as u64)
+            }
+            None => {
+                if let Some(dyn_bytes) = ctx.get_dynamic_bytes(vaddr) {
+                    dynamic_storage = dyn_bytes;
+                    let avail = dynamic_storage.len() as u64;
+                    (&dynamic_storage[..], avail)
+                } else {
+                    return "{\"data\":[]}".to_string();
+                }
+            }
         };
 
-        if offset >= ctx.raw.len() {
-            return "{\"data\":[]}".to_string();
-        }
-
-        let code_slice = &ctx.raw[offset..];
         // Resolve the enclosing function once: we need its `thumb` flag and its
         // extent. Computing it once avoids a second O(n) symbol scan and lets us
         // clamp the requested size so disassembly cannot overrun into the next
@@ -189,7 +199,6 @@ unsafe fn handle_disasm(
         };
         // Clamp: never disassemble more than the remaining file, nor past the end
         // of the resolved function (with a small floor for symbols lacking size).
-        let max_available = (ctx.raw.len() - offset) as u64;
         let requested = if size > 0 { size as u64 } else { 256 };
         let fn_remaining = if fn_range.size > 0 {
             fn_range
@@ -887,7 +896,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
         Err(_) => String::new(),
     };
     guard_jstring(&mut env, "{\"error\":\"panic while emulating\"}", |env| {
-        let json = with_ctx(handle, |ctx| {
+        let json = with_ctx_mut(handle, |ctx| {
             let args_json: serde_json::Value =
                 serde_json::from_str(&args_text).unwrap_or(serde_json::Value::Null);
             // Register values arrive as numbers or "0x..." strings.
@@ -957,6 +966,31 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 &options,
             ) {
                 Ok(run) => {
+                    for (addr, bytes) in &run.carved_code {
+                        ctx.insert_dynamic_bytes(*addr, bytes.clone());
+                    }
+                    for reg in &run.registered_natives {
+                        let clean_addr = reg.address & !1;
+                        let display = if let Some(ref cls) = reg.class {
+                            let clean_cls = cls.replace('/', ".");
+                            format!("[JNI] {}.{}{}", clean_cls, reg.name, reg.signature)
+                        } else {
+                            format!("[JNI] {}{}", reg.name, reg.signature)
+                        };
+                        ctx.syms_map.insert(
+                            clean_addr,
+                            crate::model::SymsDTO {
+                                sym: display.clone(),
+                                value: clean_addr,
+                                size: 512,
+                                thumb: (reg.address & 1) != 0,
+                                demangled: Some(display),
+                                jni_class: reg.class.clone(),
+                                jni_method: Some(reg.name.clone()),
+                                json: Some(reg.signature.clone()),
+                            },
+                        );
+                    }
                     let mut warnings: Vec<serde_json::Value> = Vec::new();
                     if run.stop_reason == "instruction_limit" {
                         warnings.push(serde_json::json!(
