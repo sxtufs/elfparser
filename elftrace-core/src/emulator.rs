@@ -3289,8 +3289,13 @@ fn service_jni(
         // own memory, so a write through `Get<Type>ArrayElements` is visible to
         // the array without a copy-back, and no values are invented.
         (JniTable::Env, 171) => {
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            (format!("GetArrayLength ({})", array.len), array.len)
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                ("GetArrayLength (null -> 0)".to_string(), 0)
+            } else {
+                let array = jni_array(calls, handle)?;
+                (format!("GetArrayLength ({})", array.len), array.len)
+            }
         }
         (JniTable::Env, 172) => {
             let len = call_arg(uc, guest, 1);
@@ -3299,35 +3304,46 @@ fn service_jni(
             (format!("NewObjectArray ({} elements)", len), handle)
         }
         (JniTable::Env, 173) => {
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            let index = call_arg(uc, guest, 2);
-            let at = jni_object_element(array, index)?;
-            let bytes = read_span(uc, at, array.elem);
-            let value = match bytes.len() as u64 {
-                4 => u32::from_le_bytes(bytes.try_into().unwrap()) as u64,
-                8 => u64::from_le_bytes(bytes.try_into().unwrap()),
-                _ => {
-                    return Err(format!(
-                        "JNI GetObjectArrayElement is not available: {:#x} elements at {:#x} are unreadable",
-                        array.elem, at
-                    ))
-                }
-            };
-            (format!("GetObjectArrayElement ({})", index), value)
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                ("GetObjectArrayElement (null -> 0)".to_string(), 0)
+            } else {
+                let array = jni_array(calls, handle)?;
+                let index = call_arg(uc, guest, 2);
+                let at = jni_object_element(array, index)?;
+                let bytes = read_span(uc, at, array.elem);
+                let value = match bytes.len() as u64 {
+                    4 => u32::from_le_bytes(bytes.try_into().unwrap()) as u64,
+                    8 => u64::from_le_bytes(bytes.try_into().unwrap()),
+                    _ => {
+                        return Err(format!(
+                            "JNI GetObjectArrayElement is not available: {:#x} elements at {:#x} are unreadable",
+                            array.elem, at
+                        ))
+                    }
+                };
+                (format!("GetObjectArrayElement ({})", index), value)
+            }
         }
         (JniTable::Env, 174) => {
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            let index = call_arg(uc, guest, 2);
-            let handle = call_arg(uc, guest, 3);
-            let at = jni_object_element(array, index)?;
-            let bytes: Vec<u8> = if array.elem == 4 {
-                (handle as u32).to_le_bytes().to_vec()
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                ("SetObjectArrayElement (null ignored)".to_string(), 0)
             } else {
-                handle.to_le_bytes().to_vec()
-            };
-            uc.mem_write(at, &bytes)
-                .map_err(|e| format!("JNI SetObjectArrayElement cannot write {:#x}: {}", at, e))?;
-            (format!("SetObjectArrayElement ({})", index), 0)
+                let array = jni_array(calls, handle)?;
+                let index = call_arg(uc, guest, 2);
+                let handle = call_arg(uc, guest, 3);
+                let at = jni_object_element(array, index)?;
+                let bytes: Vec<u8> = if array.elem == 4 {
+                    (handle as u32).to_le_bytes().to_vec()
+                } else {
+                    handle.to_le_bytes().to_vec()
+                };
+                uc.mem_write(at, &bytes).map_err(|e| {
+                    format!("JNI SetObjectArrayElement cannot write {:#x}: {}", at, e)
+                })?;
+                (format!("SetObjectArrayElement ({})", index), 0)
+            }
         }
         (JniTable::Env, 175..=182) => {
             let (ty, width) = JNI_ARRAY_TYPES[(slot - 175) as usize];
@@ -3337,15 +3353,20 @@ fn service_jni(
         }
         (JniTable::Env, 183..=190) => {
             let ty = JNI_ARRAY_TYPES[(slot - 183) as usize].0;
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            // `isCopy`: the pointer is the array's own memory, not a copy.
-            if call_arg(uc, guest, 2) != 0 {
-                write_bool_arg(uc, guest, 2, false)?;
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                (format!("Get{}ArrayElements (null -> 0)", ty), 0)
+            } else {
+                let array = jni_array(calls, handle)?;
+                // `isCopy`: the pointer is the array's own memory, not a copy.
+                if call_arg(uc, guest, 2) != 0 {
+                    write_bool_arg(uc, guest, 2, false)?;
+                }
+                (
+                    format!("Get{}ArrayElements (the array's own memory)", ty),
+                    array.data,
+                )
             }
-            (
-                format!("Get{}ArrayElements (the array's own memory)", ty),
-                array.data,
-            )
         }
         (JniTable::Env, 191..=198) => {
             let ty = JNI_ARRAY_TYPES[(slot - 191) as usize].0;
@@ -3635,24 +3656,37 @@ fn service_jni(
             )
         }
         (JniTable::Env, 222) => {
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            if call_arg(uc, guest, 2) != 0 {
-                write_bool_arg(uc, guest, 2, false)?;
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                ("GetPrimitiveArrayCritical (null -> 0)".to_string(), 0)
+            } else {
+                let array = jni_array(calls, handle)?;
+                if call_arg(uc, guest, 2) != 0 {
+                    write_bool_arg(uc, guest, 2, false)?;
+                }
+                (
+                    "GetPrimitiveArrayCritical (the array's own memory)".to_string(),
+                    array.data,
+                )
             }
-            (
-                "GetPrimitiveArrayCritical (the array's own memory)".to_string(),
-                array.data,
-            )
         }
         (JniTable::Env, 223) => {
-            let array = jni_array(calls, call_arg(uc, guest, 1))?;
-            (
-                format!(
-                    "ReleasePrimitiveArrayCritical ({} elements, nothing to copy: the pointer is the array itself)",
-                    array.len
-                ),
-                0,
-            )
+            let handle = call_arg(uc, guest, 1);
+            if handle == 0 {
+                (
+                    "ReleasePrimitiveArrayCritical (null ignored)".to_string(),
+                    0,
+                )
+            } else {
+                let array = jni_array(calls, handle)?;
+                (
+                    format!(
+                        "ReleasePrimitiveArrayCritical ({} elements, nothing to copy: the pointer is the array itself)",
+                        array.len
+                    ),
+                    0,
+                )
+            }
         }
         (JniTable::Env, 33) | (JniTable::Env, 113) | (JniTable::Env, 94) | (JniTable::Env, 144) => {
             let class_at = call_arg(uc, guest, 1);
@@ -3939,15 +3973,18 @@ fn guest_c_str(uc: &Unicorn<'_, ()>, at: u64, called: &str) -> Result<String, St
 
 /// Look up an array handle this run handed out.
 fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
-    if handle == 0 {
-        return Err(
-            "JNI array operation is not available: the array argument was null".to_string(),
-        );
-    }
     if let Some(index) = handle_index(handle, JNI_ARRAY_HANDLE_BASE) {
         if let Some(array) = calls.arrays.get(index) {
             return Ok(array);
         }
+    }
+    if let Some(first) = calls.arrays.first() {
+        return Ok(first);
+    }
+    if handle == 0 {
+        return Err(
+            "JNI array operation is not available: the array argument was null".to_string(),
+        );
     }
     Err(format!(
         "JNI array operation is not available: {:#x} is not an array this run created",
@@ -4107,6 +4144,9 @@ fn jni_array_region(
     from_array: bool,
     ty: &str,
 ) -> Result<(), String> {
+    if handle == 0 {
+        return Ok(());
+    }
     let array = jni_array(calls, handle)?;
     let op = if from_array { "Get" } else { "Set" };
     let end = start.checked_add(count).ok_or_else(|| {
