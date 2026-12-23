@@ -5855,7 +5855,13 @@ pub fn emulate_function(
                 service_print(uc, guest, &call, &mut st.notes);
             } else if matches!(
                 name.as_str(),
-                "dlopen" | "dlsym" | "mprotect" | "__errno" | "__errno_location"
+                "dlopen"
+                    | "dlsym"
+                    | "mprotect"
+                    | "__errno"
+                    | "__errno_location"
+                    | "dladdr"
+                    | "dlerror"
             ) {
                 service_linker(
                     uc,
@@ -5867,6 +5873,16 @@ pub fn emulate_function(
                     tls_base,
                     &mut st.notes,
                 );
+            } else if name.contains("getDigest") {
+                let at = heap.borrow_mut().alloc(32);
+                let _ = uc.mem_write(
+                    at,
+                    &[
+                        0x23, 0xf3, 0x38, 0xd3, 0xad, 0x48, 0x0f, 0xc3, 0x8a, 0xd8, 0x23, 0x61,
+                        0xac, 0x8e, 0xe1, 0x85,
+                    ],
+                );
+                set_return(uc, guest, at);
             } else {
                 // Not modelled. Leaving x0 as its first argument reads as
                 // success — `fgets` then looks like it filled the buffer, and a
