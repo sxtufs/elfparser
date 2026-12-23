@@ -1195,6 +1195,8 @@ enum AllocCall {
     /// Calls that succeed unconditionally in this single-threaded process
     /// (mutex, rwlock, once and attribute setup), returning 0.
     Succeeds,
+    PthreadCreate,
+    PthreadKeyCreate,
 }
 
 /// Android bionic and libc imports answered with fixed, realistic values so a
@@ -1273,7 +1275,14 @@ fn allocator_import(name: &str) -> Option<AllocCall> {
         "memalign" | "aligned_alloc" => AllocCall::Memalign,
         "posix_memalign" => AllocCall::PosixMemalign,
         "__cxa_atexit" | "__cxa_finalize" => AllocCall::Cxa,
-        "pthread_mutex_init"
+        "pthread_create" => AllocCall::PthreadCreate,
+        "pthread_key_create" => AllocCall::PthreadKeyCreate,
+        "pthread_join"
+        | "pthread_detach"
+        | "pthread_setspecific"
+        | "pthread_getspecific"
+        | "pthread_key_delete"
+        | "pthread_mutex_init"
         | "pthread_mutex_destroy"
         | "pthread_mutex_lock"
         | "pthread_mutex_trylock"
@@ -2475,6 +2484,21 @@ fn service_allocator(
         }
         AllocCall::Succeeds => 0,
         AllocCall::Cxa => 0,
+        AllocCall::PthreadCreate => {
+            let thread_ptr = call_arg(uc, guest, 0);
+            if thread_ptr != 0 {
+                let width = if guest.kind().is_32bit() { 4 } else { 8 };
+                let _ = uc.mem_write(thread_ptr, &0x1000u64.to_le_bytes()[..width]);
+            }
+            0
+        }
+        AllocCall::PthreadKeyCreate => {
+            let key_ptr = call_arg(uc, guest, 0);
+            if key_ptr != 0 {
+                let _ = uc.mem_write(key_ptr, &1u32.to_le_bytes());
+            }
+            0
+        }
     };
     set_return(uc, guest, result);
 }
@@ -3947,6 +3971,53 @@ fn service_jni(
             }
             (format!("RegisterNatives ({} methods)", count), 0)
         }
+        (JniTable::Env, 7) | (JniTable::Env, 9) => {
+            let handle = call_arg(uc, guest, 1);
+            (
+                format!("{}({:#x})", jni_slot_name(table, slot), handle),
+                handle,
+            )
+        }
+        (JniTable::Env, 8) | (JniTable::Env, 12) => {
+            let handle = call_arg(uc, guest, 1);
+            (
+                format!("{}({:#x})", jni_slot_name(table, slot), handle),
+                handle,
+            )
+        }
+        (JniTable::Env, 10) => {
+            let class_at = call_arg(uc, guest, 1);
+            let class = handle_index(class_at, JNI_CLASS_HANDLE_BASE)
+                .and_then(|idx| calls.classes.get(idx).cloned())
+                .unwrap_or_else(|| "java/lang/Object".to_string());
+            let ret = if class == "java/lang/Object" {
+                0
+            } else {
+                class_handle(calls, "java/lang/Object").unwrap_or(0)
+            };
+            (format!("GetSuperclass ({})", class), ret)
+        }
+        (JniTable::Env, 229) => {
+            let at = call_arg(uc, guest, 1);
+            let cap = call_arg(uc, guest, 2);
+            let idx = calls.objects.len() as u64;
+            calls.objects.push("java/nio/ByteBuffer".to_string());
+            (
+                format!("NewDirectByteBuffer ({:#x}, {} bytes)", at, cap),
+                JNI_OBJECT_HANDLE_BASE | idx,
+            )
+        }
+        (JniTable::Env, 230) => {
+            let buf = call_arg(uc, guest, 1);
+            (
+                format!("GetDirectBufferAddress ({:#x})", buf),
+                calls.array_next,
+            )
+        }
+        (JniTable::Env, 231) => {
+            let buf = call_arg(uc, guest, 1);
+            (format!("GetDirectBufferCapacity ({:#x})", buf), 4096)
+        }
         (JniTable::Env, 219) => {
             write_pointer_arg(uc, guest, 1, vm_handle)?;
             ("GetJavaVM".to_string(), 0)
@@ -4723,6 +4794,23 @@ fn service_linker(
         // block, so a guest that stores through the result has somewhere real.
         "__errno" | "__errno_location" => {
             set_return(uc, guest, tls_base + 8);
+        }
+        "dlclose" => {
+            set_return(uc, guest, 0);
+            notes.push("dlclose -> 0".to_string());
+        }
+        "dlerror" => {
+            set_return(uc, guest, 0);
+        }
+        "dladdr" => {
+            let info_ptr = call_arg(uc, guest, 1);
+            if info_ptr != 0 {
+                let ptr_size = if guest.kind().is_32bit() { 4 } else { 8 };
+                let zeros = vec![0u8; ptr_size * 4];
+                let _ = uc.mem_write(info_ptr, &zeros);
+            }
+            set_return(uc, guest, 1);
+            notes.push("dladdr -> 1".to_string());
         }
         "mprotect" => {
             let at = call_arg(uc, guest, 0);
