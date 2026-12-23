@@ -401,6 +401,8 @@ pub struct Emulation {
     pub jni: Option<JniDispatch>,
     /// Methods the run registered through `RegisterNatives`, in call order.
     pub registered_natives: Vec<RegisteredNative>,
+    /// Dynamically carved/unpacked executable memory captured during emulation.
+    pub carved_code: Vec<(u64, Vec<u8>)>,
 }
 
 /// One method a `RegisterNatives` call bound to a guest address.
@@ -6453,6 +6455,17 @@ pub fn emulate_function(
         dispatch
     });
     let registered_natives = jni_calls.borrow().registered.clone();
+    let mut carved_code: Vec<(u64, Vec<u8>)> = Vec::new();
+    for reg in &registered_natives {
+        let addr = reg.address & !1;
+        if !runs.iter().any(|(s, e, _)| addr >= *s && addr < *e) {
+            if let Ok(bytes) = emu.mem_read_as_vec(addr, 2048) {
+                if bytes.iter().any(|&b| b != 0) {
+                    carved_code.push((addr, bytes));
+                }
+            }
+        }
+    }
     let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
 
     let (stop_reason, returned, stop_note) = match result {
@@ -6561,6 +6574,7 @@ pub fn emulate_function(
             .then(|| "waited for the emulation lock; wait time excluded".to_string()),
         jni,
         registered_natives,
+        carved_code,
     })
 }
 

@@ -400,6 +400,8 @@ pub struct ElfContext {
     pub path: String,
     pub raw: RawImage,
     pub syms_map: HashMap<u64, SymsDTO>,
+    /// Dynamically unpacked/carved memory regions (e.g. heap code written by unpackers)
+    pub dynamic_memory: std::sync::RwLock<std::collections::BTreeMap<u64, Vec<u8>>>,
     /// Memoized result of `get_info()`. `get_info` re-parses the whole ELF and
     /// rebuilds the symbol/section/segment tables on every call; the UI used to
     /// trigger 4+ of these per function selection. A RwLock-backed Option makes it
@@ -463,8 +465,27 @@ impl ElfContext {
             strings_cache: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
             got_imports: HashMap::new(),
+            dynamic_memory: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             revision: 0,
             image_id: 0,
+        }
+    }
+
+    pub fn get_dynamic_bytes(&self, vaddr: u64) -> Option<Vec<u8>> {
+        if let Ok(guard) = self.dynamic_memory.read() {
+            for (&base, bytes) in guard.iter().rev() {
+                if vaddr >= base && vaddr < base + bytes.len() as u64 {
+                    let offset = (vaddr - base) as usize;
+                    return Some(bytes[offset..].to_vec());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn insert_dynamic_bytes(&self, vaddr: u64, bytes: Vec<u8>) {
+        if let Ok(mut guard) = self.dynamic_memory.write() {
+            guard.insert(vaddr, bytes);
         }
     }
 
@@ -944,6 +965,7 @@ impl ElfContext {
             path: path.to_string(),
             raw,
             syms_map,
+            dynamic_memory: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
             strings_cache: std::sync::RwLock::new(None),
@@ -1526,6 +1548,9 @@ impl ElfContext {
             };
 
             if let Ok(emu) = crate::emulator::emulate_function(&self.raw, addr, &opts) {
+                for (carved_addr, bytes) in &emu.carved_code {
+                    self.insert_dynamic_bytes(*carved_addr, bytes.clone());
+                }
                 for reg in emu.registered_natives {
                     let clean_addr = reg.address & !1;
                     let display = if let Some(ref cls) = reg.class {
