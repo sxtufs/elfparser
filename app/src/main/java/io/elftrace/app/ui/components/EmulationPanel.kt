@@ -550,10 +550,24 @@ private fun EmuResultBody(
             PanelLabel("REGISTERED NATIVES · ${registered.size}", colors)
             var nativesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNatives = if (nativesExpanded) registered else registered.take(NATIVE_PREVIEW_ROWS)
-            shownNatives.forEach { native ->
-                EmuNativeRow(native, colors, onOpenNative = { addr, nName ->
-                    onOpenTrace?.invoke(addr, nName)
-                })
+            val grouped = shownNatives.groupBy { it.class_name }
+            grouped.forEach { (className, methods) ->
+                if (!className.isNullOrEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = className.replace('/', '.'),
+                        color = colors.primary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 1.dp)
+                    )
+                }
+                methods.forEach { native ->
+                    EmuNativeRow(native, colors, onOpenNative = { addr, nName ->
+                        onOpenTrace?.invoke(addr, nName)
+                    })
+                }
             }
             if (registered.size > NATIVE_PREVIEW_ROWS) {
                 EmuShowToggle(
@@ -577,18 +591,18 @@ private fun EmuNativeRow(
         Modifier
             .fillMaxWidth()
             .clickable { onOpenNative(native.address, native.name) }
-            .padding(vertical = 5.dp)
+            .padding(vertical = 4.dp)
     } else {
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp)
+            .padding(vertical = 4.dp)
     }
     Row(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = native.displayName,
+            text = native.name,
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
