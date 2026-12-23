@@ -515,3 +515,17 @@ data class Il2CppDumpReport(
     @SerializedName("cs_source") val csSource: String = "",
     val summary: String = ""
 )
+
+data class DecryptedString(
+    val address: Long = 0,
+    @SerializedName("function_address") val functionAddress: Long = 0,
+    val string: String = "",
+    val method: String = ""
+)
+
+data class DecryptReport(
+    @SerializedName("total_functions_scanned") val totalFunctionsScanned: Int = 0,
+    @SerializedName("total_decrypted_strings") val totalDecryptedStrings: Int = 0,
+    val strings: List<DecryptedString> = emptyList(),
+    val summary: String = ""
+)

@@ -42,7 +42,9 @@ pub use bypass::{synthesize_bypass, BypassHook, BypassQuickPatch, BypassReport};
 pub use dart::{analyze_dart, DartInfo, DartSnapshotSection};
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
 pub use elf_parser::ElfContext;
-pub use emulator::{unpack_trace, DumpedPayload, UnpackReport};
+pub use emulator::{
+    decrypt_strings, unpack_trace, DecryptReport, DecryptedString, DumpedPayload, UnpackReport,
+};
 pub use il2cpp::{
     generate_cs_dump, load_global_metadata, load_script_json, Il2CppClassDump, Il2CppDumpReport,
 };

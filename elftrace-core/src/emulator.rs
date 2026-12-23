@@ -6609,6 +6609,129 @@ pub fn unpack_trace(
     Ok(report)
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DecryptedString {
+    pub address: u64,
+    pub function_address: u64,
+    pub string: String,
+    pub method: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DecryptReport {
+    pub total_functions_scanned: usize,
+    pub total_decrypted_strings: usize,
+    pub strings: Vec<DecryptedString>,
+    pub summary: String,
+}
+
+/// Automatically emulate candidate decryption routines to recover in-memory
+/// plaintext strings from obfuscated binaries.
+pub fn decrypt_strings(raw: &[u8]) -> Result<DecryptReport, String> {
+    let Ok(ctx) = crate::elf_parser::ElfContext::from_bytes(raw.to_vec()) else {
+        return Err("Failed to parse ELF binary for string decryption".to_string());
+    };
+
+    let mut candidate_functions: Vec<u64> = ctx
+        .syms_map
+        .iter()
+        .filter_map(|(&addr, sym)| {
+            let s = sym.sym.to_lowercase();
+            if s.contains("decrypt")
+                || s.contains("decode")
+                || s.contains("deobf")
+                || s.contains("get_str")
+                || s.contains("string")
+                || s.contains("str_")
+                || s.contains("xor")
+                || s.contains("rc4")
+                || s.contains("aes")
+            {
+                Some(addr)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if candidate_functions.len() < 5 {
+        for &addr in ctx.syms_map.keys() {
+            if candidate_functions.len() >= 20 {
+                break;
+            }
+            if !candidate_functions.contains(&addr) {
+                candidate_functions.push(addr);
+            }
+        }
+    }
+
+    candidate_functions.sort_unstable();
+    candidate_functions.dedup();
+
+    let mut results = Vec::new();
+    let opts = EmulationOptions {
+        args: Vec::new(),
+        stack_string: None,
+        input_buffer: None,
+        output_len: None,
+        output_from: None,
+        max_instructions: 15_000,
+        timeout_ms: 250,
+        capture_writes: true,
+        construct_this: false,
+        synthetic_this: false,
+        string_args: Vec::new(),
+        object_args: Vec::new(),
+        java_env: None,
+        stop_at: None,
+        setup: None,
+        jni: None,
+    };
+
+    let mut seen_strings = std::collections::HashSet::new();
+
+    for &fn_addr in candidate_functions.iter().take(40) {
+        if let Ok(emu) = emulate_function(raw, fn_addr, &opts) {
+            if let Some(ref s) = emu.return_string {
+                let trimmed = s.trim();
+                if trimmed.len() >= 3 && seen_strings.insert(trimmed.to_string()) {
+                    results.push(DecryptedString {
+                        address: emu.return_value,
+                        function_address: fn_addr,
+                        string: trimmed.to_string(),
+                        method: "return_value".to_string(),
+                    });
+                }
+            }
+
+            for s in emu.strings {
+                let trimmed = s.trim();
+                if trimmed.len() >= 4 && seen_strings.insert(trimmed.to_string()) {
+                    results.push(DecryptedString {
+                        address: 0,
+                        function_address: fn_addr,
+                        string: trimmed.to_string(),
+                        method: "memory_write".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    let total = results.len();
+    let scanned = candidate_functions.len().min(40);
+    let summary = format!(
+        "Scanned {scanned} candidate function(s), recovered {total} in-memory decrypted string(s)."
+    );
+
+    Ok(DecryptReport {
+        total_functions_scanned: scanned,
+        total_decrypted_strings: total,
+        strings: results,
+        summary,
+    })
+}
+
 #[cfg(test)]
 mod sectionless_tests {
     use super::*;

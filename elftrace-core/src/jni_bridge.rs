@@ -468,6 +468,39 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_il2cppDumpCs0(
     )
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_decryptStrings0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    if handle <= 0 {
+        return env
+            .new_string("{\"total_functions_scanned\":0,\"total_decrypted_strings\":0,\"strings\":[],\"summary\":\"\"}")
+            .unwrap()
+            .as_raw() as jstring;
+    }
+    guard_jstring(
+        &mut env,
+        "{\"total_functions_scanned\":0,\"total_decrypted_strings\":0,\"strings\":[],\"summary\":\"panic while decrypting strings\"}",
+        |env| {
+            let json = with_ctx(handle, |ctx| {
+                let report = crate::emulator::decrypt_strings(&ctx.raw)
+                    .unwrap_or_else(|e| crate::emulator::DecryptReport {
+                        total_functions_scanned: 0,
+                        total_decrypted_strings: 0,
+                        strings: Vec::new(),
+                        summary: format!("Failed: {e}"),
+                    });
+                serde_json::to_string(&report)
+                    .unwrap_or_else(|_| "{\"total_decrypted_strings\":0}".to_string())
+            });
+            let json = json.unwrap_or_else(|| "{\"total_decrypted_strings\":0}".to_string());
+            env.new_string(json).unwrap().as_raw() as jstring
+        },
+    )
+}
+
 // JNI exports for io.elftrace.app.core.JNIBridge.
 
 #[no_mangle]
