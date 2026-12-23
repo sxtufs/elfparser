@@ -2881,6 +2881,7 @@ enum JniTable {
 /// What the dispatch tables answered during one run.
 #[derive(Default)]
 struct JniCalls {
+    bias: u64,
     served: BTreeMap<String, u64>,
     refused: Option<String>,
     /// Guest addresses handed out for `NewStringUTF`, indexed by handle.
@@ -4146,13 +4147,18 @@ fn service_jni(
                         continue;
                     };
                     let at = read_ptr(entry + 2 * ptr);
+                    let rel_addr = if calls.bias > 0 && at >= calls.bias {
+                        at - calls.bias
+                    } else {
+                        at
+                    };
                     calls
                         .notes
-                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, at));
+                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, rel_addr));
                     calls.registered.push(RegisteredNative {
                         name,
                         signature: sig,
-                        address: at,
+                        address: rel_addr,
                         class: class_name.clone(),
                     });
                 }
@@ -5976,12 +5982,13 @@ pub fn emulate_function(
     // asks for and the `JNIEnv` a `Java_*` native is handed, so the interface
     // calls they make are answered instead of faulting at null.
     let jni_calls = Rc::new(RefCell::new(JniCalls {
+        bias,
         array_next: array_base + arg_string_bytes,
         array_end: array_base + JNI_ARRAY_ARENA,
         strings: arg_strings,
         objects: arg_objects,
         java_env: opts.java_env.clone(),
-        ..JniCalls::default()
+        ..Default::default()
     }));
     {
         let jni_calls = Rc::clone(&jni_calls);
