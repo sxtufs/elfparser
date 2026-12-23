@@ -3551,6 +3551,13 @@ fn service_jni(
                         JNI_OBJECT_HANDLE_BASE | idx,
                     )
                 }
+                ("toByteArray", _ty) => {
+                    let arr_handle = jni_new_array(calls, 256, 1, "toByteArray")?;
+                    (
+                        format!("{called} {}.toByteArray() -> byte[256]", class),
+                        arr_handle,
+                    )
+                }
                 ("getApplication", _ty) | ("currentApplication", _ty) => {
                     let idx = calls.objects.len() as u64;
                     calls.objects.push("android/app/Application".to_string());
@@ -3906,12 +3913,51 @@ fn service_jni(
         (JniTable::Env, 95) => {
             let handle = call_arg(uc, guest, 2);
             let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
-            let member = calls
+            let (class, field, signature) = calls
                 .members
                 .get(index)
-                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
-                .unwrap_or_default();
-            (format!("GetObjectField ({})", member), 0)
+                .cloned()
+                .unwrap_or_else(|| (String::new(), String::new(), String::new()));
+            let member = format!("{class}.{field}{signature}");
+            if signature.starts_with('[') {
+                let width = if guest.kind().is_32bit() { 4 } else { 8 };
+                let arr_handle = jni_new_array(calls, 1, width, "GetObjectField(Array)")?;
+                let sig_obj = calls.objects.len() as u64;
+                let elem_type = signature.strip_prefix('[').unwrap_or(&signature);
+                let clean_elem = elem_type
+                    .strip_prefix('L')
+                    .and_then(|s| s.strip_suffix(';'))
+                    .unwrap_or(elem_type);
+                calls.objects.push(clean_elem.to_string());
+                let sig_handle = JNI_OBJECT_HANDLE_BASE | sig_obj;
+                if let Ok(arr) = jni_array(calls, arr_handle) {
+                    let bytes = if width == 4 {
+                        (sig_handle as u32).to_le_bytes().to_vec()
+                    } else {
+                        sig_handle.to_le_bytes().to_vec()
+                    };
+                    let _ = uc.mem_write(arr.data, &bytes);
+                }
+                (format!("GetObjectField ({member}) -> Array[1]"), arr_handle)
+            } else if signature == "Ljava/lang/String;" {
+                let text = format!("{field}_val");
+                let str_handle = jni_new_string(calls, uc, &text, "GetObjectField")?;
+                (
+                    format!("GetObjectField ({member}) = \"{text}\""),
+                    str_handle,
+                )
+            } else {
+                let sig_type = signature
+                    .strip_prefix('L')
+                    .and_then(|s| s.strip_suffix(';'))
+                    .unwrap_or(&signature);
+                let obj_idx = calls.objects.len() as u64;
+                calls.objects.push(sig_type.to_string());
+                (
+                    format!("GetObjectField ({member}) -> object({sig_type})"),
+                    JNI_OBJECT_HANDLE_BASE | obj_idx,
+                )
+            }
         }
         (JniTable::Env, 96..=99) | (JniTable::Env, 101..=103) => {
             let handle = call_arg(uc, guest, 2);
@@ -6448,6 +6494,12 @@ pub fn emulate_function(
             strings.insert(0, text.clone());
         }
     }
+    strings.retain(|s| {
+        s != "com.example.app"
+            && !s.contains("/com.example.app/")
+            && !s.starts_with("param_")
+            && !s.ends_with("_val")
+    });
 
     let mut jni_notes: Vec<String> = Vec::new();
     let jni = jni.map(|mut dispatch| {
