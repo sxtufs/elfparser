@@ -4152,9 +4152,10 @@ fn service_jni(
                     } else {
                         at
                     };
-                    calls
-                        .notes
-                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, rel_addr));
+                    calls.notes.push(format!(
+                        "RegisterNatives: {} {} at {:#x}",
+                        name, sig, rel_addr
+                    ));
                     calls.registered.push(RegisteredNative {
                         name,
                         signature: sig,
