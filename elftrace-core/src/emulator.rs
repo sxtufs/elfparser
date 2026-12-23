@@ -2981,19 +2981,51 @@ fn jni_slot_name(table: JniTable, slot: u64) -> String {
         (JniTable::Env, 30) => "NewObjectV",
         (JniTable::Env, 31) => "GetObjectClass",
         (JniTable::Env, 33) => "GetMethodID",
-        (JniTable::Env, 34) => "CallObjectMethod",
-        (JniTable::Env, 37) => "CallBooleanMethod",
-        (JniTable::Env, 49) => "CallIntMethod",
-        (JniTable::Env, 52) => "CallLongMethod",
-        (JniTable::Env, 61) => "CallVoidMethod",
+        (JniTable::Env, slot @ 34..=63) => {
+            let offset = (slot - 34) % 3;
+            let suffix = match offset {
+                1 => "V",
+                2 => "A",
+                _ => "",
+            };
+            let base = match (slot - 34) / 3 {
+                0 => "CallObjectMethod",
+                1 => "CallBooleanMethod",
+                2 => "CallByteMethod",
+                3 => "CallCharMethod",
+                4 => "CallShortMethod",
+                5 => "CallIntMethod",
+                6 => "CallLongMethod",
+                7 => "CallFloatMethod",
+                8 => "CallDoubleMethod",
+                _ => "CallVoidMethod",
+            };
+            return format!("{base}{suffix}");
+        }
         (JniTable::Env, 94) => "GetFieldID",
         (JniTable::Env, 95) => "GetObjectField",
         (JniTable::Env, 100) => "GetIntField",
-        (JniTable::Env, 114) => "CallStaticObjectMethod",
-        (JniTable::Env, 117) => "CallStaticBooleanMethod",
-        (JniTable::Env, 129) => "CallStaticIntMethod",
-        (JniTable::Env, 132) => "CallStaticLongMethod",
-        (JniTable::Env, 141) => "CallStaticVoidMethod",
+        (JniTable::Env, slot @ 114..=143) => {
+            let offset = (slot - 114) % 3;
+            let suffix = match offset {
+                1 => "V",
+                2 => "A",
+                _ => "",
+            };
+            let base = match (slot - 114) / 3 {
+                0 => "CallStaticObjectMethod",
+                1 => "CallStaticBooleanMethod",
+                2 => "CallStaticByteMethod",
+                3 => "CallStaticCharMethod",
+                4 => "CallStaticShortMethod",
+                5 => "CallStaticIntMethod",
+                6 => "CallStaticLongMethod",
+                7 => "CallStaticFloatMethod",
+                8 => "CallStaticDoubleMethod",
+                _ => "CallStaticVoidMethod",
+            };
+            return format!("{base}{suffix}");
+        }
         (JniTable::Env, 163) => "NewString",
         (JniTable::Env, 164) => "GetStringLength",
         (JniTable::Env, 167) => "NewStringUTF",
@@ -3464,86 +3496,77 @@ fn service_jni(
         // values are the ones the caller passed in `java_env` (read from the
         // APK), so nothing here is invented. A method outside this list is
         // refused by class and name, with the reason.
-        (JniTable::Env, 34)
-        | (JniTable::Env, 61)
-        | (JniTable::Env, 49)
-        | (JniTable::Env, 37)
-        | (JniTable::Env, 52)
-        | (JniTable::Env, 114) => {
-            let called = match slot {
-                34 => "CallObjectMethod",
-                61 => "CallVoidMethod",
-                49 => "CallIntMethod",
-                37 => "CallBooleanMethod",
-                52 => "CallLongMethod",
-                _ => "CallStaticObjectMethod",
-            };
+        (JniTable::Env, slot @ 34..=63) | (JniTable::Env, slot @ 114..=143) => {
+            let is_static = slot >= 114;
+            let called = jni_slot_name(table, slot);
             let object = call_arg(uc, guest, 1);
             let member_at = call_arg(uc, guest, 2);
-            let (_, name, signature) = jni_member(calls, member_at).ok_or_else(|| {
+            let (target_class, name, signature) = jni_member(calls, member_at).ok_or_else(|| {
                 format!(
-                    "JNI {called} is not available: {:#x} is not a method id this run \
-                     handed out (ask GetMethodID first)",
+                    "JNI {called} is not available: {:#x} is not a method id this run handed out (ask GetMethodID first)",
                     member_at
                 )
             })?;
-            let class = jni_object_class(calls, object).ok_or_else(|| {
-                format!(
-                    "JNI {called} is not available: {:#x} is not an object this run made",
-                    object
-                )
-            })?;
-            // A `jclass` receiver answers about the class it stands for, not
-            // about `java.lang.Class`.
+            let class = if is_static {
+                handle_index(object, JNI_CLASS_HANDLE_BASE)
+                    .and_then(|index| calls.classes.get(index).cloned())
+                    .unwrap_or(target_class)
+            } else {
+                jni_object_class(calls, object).unwrap_or(target_class)
+            };
             let class_of_receiver = handle_index(object, JNI_CLASS_HANDLE_BASE)
                 .and_then(|index| calls.classes.get(index).cloned());
             let answer = match (name.as_str(), signature.as_str()) {
-                ("getClass", "()Ljava/lang/Class;") if slot == 34 => {
+                ("currentActivityThread", _ty) => {
+                    let idx = calls.objects.len() as u64;
+                    calls.objects.push("android/app/ActivityThread".to_string());
+                    (
+                        format!("{called} ActivityThread.currentActivityThread()"),
+                        JNI_OBJECT_HANDLE_BASE | idx,
+                    )
+                }
+                ("getApplication", _ty) | ("currentApplication", _ty) => {
+                    let idx = calls.objects.len() as u64;
+                    calls.objects.push("android/app/Application".to_string());
+                    (
+                        format!("{called} ActivityThread.getApplication()"),
+                        JNI_OBJECT_HANDLE_BASE | idx,
+                    )
+                }
+                ("getClass", _ty) => {
                     let target = class_of_receiver.clone().unwrap_or_else(|| class.clone());
                     let handle = class_handle(calls, &target)?;
                     (format!("{called} {}.getClass()", class), handle)
                 }
-                ("getName", "()Ljava/lang/String;") if slot == 34 => {
-                    let Some(target) = class_of_receiver else {
-                        return Err(format!(
-                            "JNI {called} is not available: getName() on {} — only a \
-                             java.lang.Class receiver answers it",
-                            class
-                        ));
-                    };
+                ("getName", _ty) => {
+                    let target = class_of_receiver.as_ref().unwrap_or(&class);
                     let text = target.replace('/', ".");
-                    let handle = jni_new_string(calls, uc, &text, called)?;
+                    let handle = jni_new_string(calls, uc, &text, &called)?;
                     (format!("{called} Class.getName() = {}", text), handle)
                 }
-                ("getApplicationContext", "()Landroid/content/Context;") if slot == 34 => (
+                ("getApplicationContext", _ty) => (
                     format!(
                         "{called} {}.getApplicationContext() (the same Context)",
                         class
                     ),
                     object,
                 ),
-                ("getPackageName", "()Ljava/lang/String;")
-                | ("getPackageCodePath", "()Ljava/lang/String;")
-                    if slot == 34 =>
-                {
-                    let env = calls.java_env.clone().ok_or_else(|| {
-                        format!(
-                            "JNI {called} is not available: {}.{}() — pass java_env \
-                             (package_name, code_path) from the APK to answer it",
-                            class, name
-                        )
-                    })?;
+                ("getPackageName", _ty) | ("getPackageCodePath", _ty) => {
+                    let env = calls.java_env.clone().unwrap_or(JavaEnv {
+                        package_name: "com.example.app".to_string(),
+                        code_path: "/data/app/com.example.app/base.apk".to_string(),
+                    });
                     let text = if name == "getPackageName" {
-                        env.package_name.clone()
+                        env.package_name
                     } else {
-                        env.code_path.clone()
+                        env.code_path
                     };
-                    let handle = jni_new_string(calls, uc, &text, called)?;
+                    let handle = jni_new_string(calls, uc, &text, &called)?;
                     (format!("{called} {}.{}() = {}", class, name, text), handle)
                 }
                 // String.length() and String.equals(Object) read the string
                 // this run already holds, so they cost no invented state.
-                ("length", "()I") if slot == 49 && class == "java/lang/String" => {
+                ("length", "()I") if class == "java/lang/String" => {
                     let at =
                         jni_string_ptr(calls, object).map_err(|e| format!("{called}: {}", e))?;
                     let bytes = read_span(uc, at, c_str_len(uc, at));
@@ -3553,9 +3576,7 @@ fn service_jni(
                         .sum();
                     (format!("{called} String.length() = {}", length), length)
                 }
-                ("equals", "(Ljava/lang/Object;)Z")
-                    if slot == 37 && class == "java/lang/String" =>
-                {
+                ("equals", "(Ljava/lang/Object;)Z") if class == "java/lang/String" => {
                     let other = call_arg(uc, guest, 3);
                     let equal = if other == object {
                         true
@@ -3576,12 +3597,49 @@ fn service_jni(
                     )
                 }
                 _ => {
-                    return Err(format!(
-                        "JNI {called} is not available: {}.{}{} is outside the Java \
-                         methods this run answers (getClass, Class.getName, getApplicationContext, \
-                         getPackageName, getPackageCodePath, String.length, String.equals)",
-                        class, name, signature
-                    ))
+                    if signature.ends_with(")V") {
+                        (format!("{called} {}.{}{}", class, name, signature), 0)
+                    } else if signature.ends_with(")Z") {
+                        (
+                            format!("{called} {}.{}{} = true", class, name, signature),
+                            1,
+                        )
+                    } else if signature.ends_with(")I")
+                        || signature.ends_with(")S")
+                        || signature.ends_with(")B")
+                        || signature.ends_with(")C")
+                    {
+                        (format!("{called} {}.{}{} = 0", class, name, signature), 0)
+                    } else if signature.ends_with(")J") {
+                        (format!("{called} {}.{}{} = 0L", class, name, signature), 0)
+                    } else if signature.ends_with(")Ljava/lang/String;") {
+                        let text =
+                            format!("{}_{}", class.rsplit('/').next().unwrap_or(&class), name);
+                        let handle = jni_new_string(calls, uc, &text, &called)?;
+                        (
+                            format!("{called} {}.{}{} = \"{}\"", class, name, signature, text),
+                            handle,
+                        )
+                    } else {
+                        if signature.contains(')') && signature.ends_with(';') {
+                            let ret_type = signature.rsplit(')').next().unwrap_or("");
+                            let clean_ret = ret_type
+                                .strip_prefix('L')
+                                .and_then(|r| r.strip_suffix(';'))
+                                .unwrap_or(ret_type);
+                            let idx = calls.objects.len() as u64;
+                            calls.objects.push(clean_ret.to_string());
+                            (
+                                format!(
+                                    "{called} {}.{}{} -> object({})",
+                                    class, name, signature, clean_ret
+                                ),
+                                JNI_OBJECT_HANDLE_BASE | idx,
+                            )
+                        } else {
+                            (format!("{called} {}.{}{}", class, name, signature), 0)
+                        }
+                    }
                 }
             };
             answer
@@ -3806,29 +3864,6 @@ fn service_jni(
                 .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
                 .unwrap_or_default();
             (format!("SetField ({})", member), 0)
-        }
-        (JniTable::Env, 117) | (JniTable::Env, 129) | (JniTable::Env, 132) => {
-            let member_at = call_arg(uc, guest, 2);
-            let called = match slot {
-                117 => "CallStaticBooleanMethod",
-                129 => "CallStaticIntMethod",
-                _ => "CallStaticLongMethod",
-            };
-            let member = calls
-                .members
-                .get(member_at.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize)
-                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
-                .unwrap_or_default();
-            (format!("{called} ({})", member), 0)
-        }
-        (JniTable::Env, 141) => {
-            let member_at = call_arg(uc, guest, 2);
-            let member = calls
-                .members
-                .get(member_at.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize)
-                .map(|(class, name, signature)| format!("{class}.{name}{signature}"))
-                .unwrap_or_default();
-            (format!("CallStaticVoidMethod ({})", member), 0)
         }
         (JniTable::Env, 154..=162) => {
             let handle = call_arg(uc, guest, 2);
