@@ -1194,6 +1194,9 @@ enum AllocCall {
     /// `__cxa_atexit` / `__cxa_finalize`: nothing is ever registered, and
     /// saying so beats pretending to run a destructor.
     Cxa,
+    CxaGuardAcquire,
+    CxaGuardRelease,
+    CxaGuardAbort,
     /// Calls that succeed unconditionally in this single-threaded process
     /// (mutex, rwlock, once and attribute setup), returning 0.
     Succeeds,
@@ -1323,6 +1326,9 @@ fn allocator_import(name: &str) -> Option<AllocCall> {
         "memalign" | "aligned_alloc" => AllocCall::Memalign,
         "posix_memalign" => AllocCall::PosixMemalign,
         "__cxa_atexit" | "__cxa_finalize" => AllocCall::Cxa,
+        "__cxa_guard_acquire" => AllocCall::CxaGuardAcquire,
+        "__cxa_guard_release" => AllocCall::CxaGuardRelease,
+        "__cxa_guard_abort" => AllocCall::CxaGuardAbort,
         "pthread_create" => AllocCall::PthreadCreate,
         "pthread_key_create" => AllocCall::PthreadKeyCreate,
         "pthread_join"
@@ -2532,6 +2538,27 @@ fn service_allocator(
         }
         AllocCall::Succeeds => 0,
         AllocCall::Cxa => 0,
+        AllocCall::CxaGuardAcquire => {
+            let guard_ptr = call_arg(uc, guest, 0);
+            if guard_ptr != 0 {
+                let mut byte = [0u8; 1];
+                if uc.mem_read(guard_ptr, &mut byte).is_ok() && byte[0] != 0 {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                1
+            }
+        }
+        AllocCall::CxaGuardRelease => {
+            let guard_ptr = call_arg(uc, guest, 0);
+            if guard_ptr != 0 {
+                let _ = uc.mem_write(guard_ptr, &[1u8]);
+            }
+            0
+        }
+        AllocCall::CxaGuardAbort => 0,
         AllocCall::PthreadCreate => {
             let thread_ptr = call_arg(uc, guest, 0);
             if thread_ptr != 0 {
