@@ -1055,12 +1055,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 FilterChip(
                                     selected = hookDialogTab == 0,
                                     onClick = { hookDialogTab = 0 },
-                                    label = { Text("Frida (JS)", fontSize = 11.sp) }
+                                    label = { Text("Frida", fontSize = 11.sp) }
                                 )
                                 FilterChip(
                                     selected = hookDialogTab == 1,
                                     onClick = { hookDialogTab = 1 },
-                                    label = { Text("Dobby (C)", fontSize = 11.sp) }
+                                    label = { Text("Dobby", fontSize = 11.sp) }
                                 )
                             }
                         }
