@@ -6580,6 +6580,7 @@ pub fn emulate_function(
             && s != "com/example/app"
             && !s.contains("example.app")
             && !s.contains("example/app")
+            && !s.starts_with("00:00:00:00")
             && !s.starts_with("param_")
             && !s.ends_with("_val")
     });

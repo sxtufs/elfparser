@@ -380,7 +380,8 @@ data class EmuJniDispatch(
 /** Where a faulting run touched memory it was not allowed to. */
 data class EmuFault(
     val access: String = "",
-    val address: Long = 0
+    val address: Long = 0,
+    val pc: Long = 0
 )
 
 /** One control-flow target an emulated run reached.
