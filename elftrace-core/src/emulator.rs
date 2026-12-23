@@ -404,11 +404,12 @@ pub struct Emulation {
 }
 
 /// One method a `RegisterNatives` call bound to a guest address.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RegisteredNative {
     pub name: String,
     pub signature: String,
     pub address: u64,
+    pub class: Option<String>,
 }
 
 /// What a JNI entry point received and what its calls did: the interface table
@@ -3820,6 +3821,13 @@ fn service_jni(
             0,
         ),
         (JniTable::Env, 215) => {
+            let clazz_handle = call_arg(uc, guest, 1);
+            let class_name = if let Some(index) = handle_index(clazz_handle, JNI_CLASS_HANDLE_BASE)
+            {
+                calls.classes.get(index).cloned()
+            } else {
+                None
+            };
             let methods = call_arg(uc, guest, 2);
             let count = call_arg(uc, guest, 3);
             if count > 0 {
@@ -3850,13 +3858,20 @@ fn service_jni(
                         continue;
                     };
                     let at = read_ptr(entry + 2 * ptr);
-                    calls
-                        .notes
-                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, at));
+                    let class_str = class_name.as_deref().unwrap_or("");
+                    calls.notes.push(if class_str.is_empty() {
+                        format!("RegisterNatives: {} {} at {:#x}", name, sig, at)
+                    } else {
+                        format!(
+                            "RegisterNatives: {}::{} {} at {:#x}",
+                            class_str, name, sig, at
+                        )
+                    });
                     calls.registered.push(RegisteredNative {
                         name,
                         signature: sig,
                         address: at,
+                        class: class_name.clone(),
                     });
                 }
                 if count > limit {

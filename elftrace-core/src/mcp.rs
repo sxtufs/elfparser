@@ -444,6 +444,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "generate_bypass",
     "il2cpp_dump_cs",
     "decrypt_strings",
+    "auto_label_jni",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -1009,6 +1010,13 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file")
             }), &["path"])
+        },
+        {
+            "name": "auto_label_jni",
+            "description": "Automatically discover and label dynamic JNI RegisterNatives method bindings from static tables and JNI_OnLoad runtime emulation.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
         }
     ]);
 
@@ -1382,6 +1390,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "generate_bypass" => tool_generate_bypass(host, args),
         "il2cpp_dump_cs" => tool_il2cpp_dump_cs(host, args),
         "decrypt_strings" => tool_decrypt_strings(host, args),
+        "auto_label_jni" => tool_auto_label_jni(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2213,6 +2222,18 @@ fn tool_decrypt_strings(host: &mut Host, args: &Value) -> Result<String, String>
     let ctx = host.context(&path)?;
     let report = crate::emulator::decrypt_strings(&ctx.raw)?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+fn tool_auto_label_jni(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context_mut(&path)?;
+    let count = ctx.auto_label_jni();
+    Ok(json!({
+        "status": "success",
+        "labeled_methods": count,
+        "message": format!("Successfully discovered and auto-labeled {count} dynamic JNI method(s)")
+    })
+    .to_string())
 }
 
 /// Run one function in the emulator. This is the only tool that executes the

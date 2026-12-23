@@ -554,6 +554,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_registerNatives0(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_autoLabelJni0(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jint {
+    if handle <= 0 {
+        return 0;
+    }
+    with_ctx_mut(handle, |ctx| ctx.auto_label_jni() as jint).unwrap_or(0)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_disasm0(
     mut env: JNIEnv,
     _class: JClass,

@@ -106,6 +106,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long): String
         @JvmStatic private external fun strings0(handle: Long): String
         @JvmStatic private external fun registerNatives0(handle: Long): String
+        @JvmStatic private external fun autoLabelJni0(handle: Long): Int
         @JvmStatic private external fun write0(handle: Long, address: Long, bytes: ByteArray): Boolean
         @JvmStatic private external fun save0(handle: Long): ByteArray
         @JvmStatic private external fun readBytes0(handle: Long, address: Long, length: Int): ByteArray
@@ -367,6 +368,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         } catch (_: Exception) {
             DecryptReport(summary = "Failed to parse decrypted strings report")
         }
+    }
+
+    fun autoLabelJni(): Int {
+        return autoLabelJni0(handle)
     }
 
     fun quickPatch(address: Long, patchType: Int, isThumb: Boolean = false): PatchResult {
