@@ -260,6 +260,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun loadIl2CppDump(metadataPath: String? = null, onComplete: ((io.elftrace.app.core.models.Il2CppDumpReport?) -> Unit)? = null) {
+        viewModelScope.launch(nativeDispatcher) {
+            isDumpingIl2Cpp.value = true
+            val b = _bridge.value
+            val report = b?.il2cppDumpCs(metadataPath)
+            il2cppDumpReport.value = report
+            isDumpingIl2Cpp.value = false
+            launch(Dispatchers.Main) { onComplete?.invoke(report) }
+        }
+    }
+
     /**
      * Run one function on the Unicorn emulator (no file writes). `argsJson`
      * optionally carries `{"args":[...], "stack_string":"..."}`. Runs on the
