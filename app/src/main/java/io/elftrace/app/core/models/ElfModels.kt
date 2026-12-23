@@ -131,10 +131,10 @@ data class SymsDTO(
     val jni_class: String? = null,
     val jni_method: String? = null
 ) {
-    /** `Class -> method` for a `Java_*` export; a registration row has no class. */
+    /** `Class::method` for a `Java_*` export; a registration row has no class. */
     val displayName: String
         get() = demangled
-            ?: jni_method?.let { method -> jni_class?.let { "$it -> $method" } ?: method }
+            ?: jni_method?.let { method -> jni_class?.let { "$it::$method" } ?: method }
             ?: sym
 
     val isJni: Boolean
