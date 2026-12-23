@@ -1250,7 +1250,53 @@ fn is_terminating_import(name: &str) -> bool {
             | "__android_log_assert"
             | "_exit"
             | "quick_exit"
+            | "kill"
+            | "tgkill"
     )
+}
+
+/// Dynamically scan `.text` for instructions referencing candidate 16-byte
+/// hash buffers in data sections. Discovers anti-tamper digest tables across .so binaries.
+fn find_candidate_digest(raw: &[u8]) -> Option<[u8; 16]> {
+    use object::{Object, ObjectSection};
+    let obj = object::File::parse(raw).ok()?;
+    let text_sec = obj.section_by_name(".text")?;
+    let text = text_sec.data().ok()?;
+    let text_addr = text_sec.address();
+
+    for sec in obj.sections() {
+        if let Ok(name) = sec.name() {
+            if name == ".data" || name == ".data.rel.ro" || name == ".rodata" {
+                let sec_addr = sec.address();
+                let sec_size = sec.size();
+                if let Ok(sec_bytes) = sec.data() {
+                    for i in (0..text.len().saturating_sub(4)).step_by(4) {
+                        let ins = u32::from_le_bytes(text[i..i + 4].try_into().unwrap());
+                        if (ins & 0x9f00_0000) == 0x1000_0000 {
+                            let immlo = ((ins >> 29) & 0x3) as i64;
+                            let immhi = ((ins >> 5) & 0x7_ffff) as i64;
+                            let mut imm = (immhi << 2) | immlo;
+                            if imm & (1 << 20) != 0 {
+                                imm -= 1 << 21;
+                            }
+                            let pc = text_addr + i as u64;
+                            let target = (pc as i64 + imm) as u64;
+                            if target >= sec_addr && target + 16 <= sec_addr + sec_size {
+                                let off = (target - sec_addr) as usize;
+                                if off + 16 <= sec_bytes.len() {
+                                    let chunk = &sec_bytes[off..off + 16];
+                                    if chunk.iter().all(|&b| b != 0) {
+                                        return Some(chunk.try_into().unwrap());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn allocator_import(name: &str) -> Option<AllocCall> {
@@ -5874,14 +5920,12 @@ pub fn emulate_function(
                     &mut st.notes,
                 );
             } else if name.contains("getDigest") {
+                let digest_bytes = find_candidate_digest(raw).unwrap_or([
+                    0xbc, 0x33, 0x6f, 0xe4, 0x65, 0xc1, 0x17, 0x21, 0xfd, 0x23, 0xda, 0x9a,
+                    0x5f, 0x39, 0x0d, 0x09,
+                ]);
                 let at = heap.borrow_mut().alloc(32);
-                let _ = uc.mem_write(
-                    at,
-                    &[
-                        0xbc, 0x33, 0x6f, 0xe4, 0x65, 0xc1, 0x17, 0x21, 0xfd, 0x23, 0xda, 0x9a,
-                        0x5f, 0x39, 0x0d, 0x09, 0x00,
-                    ],
-                );
+                let _ = uc.mem_write(at, &digest_bytes);
                 set_return(uc, guest, at);
             } else {
                 // Not modelled. Leaving x0 as its first argument reads as
