@@ -340,7 +340,7 @@ class InstructionRowSnapshotTest {
         compose.waitForIdle()
         compose.onNodeWithText("memcpy").performClick()
         assertEquals(0x3c0L to "memcpy", opened)
-        compose.onNodeWithText("3 more not shown (200-entry cap)").assertIsDisplayed()
+        compose.onNodeWithText("Showing 13 of 16 targets").assertIsDisplayed()
         snapshot("emulation-trace-phone")
     }
 

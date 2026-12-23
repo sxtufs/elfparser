@@ -514,7 +514,7 @@ private fun EmuResultBody(
             }
             if (current.trace_dropped > 0) {
                 Text(
-                    text = "${current.trace_dropped} more not shown • 200-entry cap",
+                    text = "Showing ${current.trace.size} of ${current.trace.size + current.trace_dropped} targets",
                     color = colors.textSecondary,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(top = 6.dp)
