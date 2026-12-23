@@ -110,7 +110,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     }
     var searchQuery by remember { mutableStateOf("") }
     var showBookmarksDialog by remember { mutableStateOf(false) }
-    var showIl2CppDumpDialog by remember { mutableStateOf(false) }
     var showNativeLinks by remember { mutableStateOf(false) }
 
     // The links sheet closes itself once a row has landed in Disasm.
@@ -489,13 +488,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(8.dp))
         }
 
-        if (showIl2CppDumpDialog) {
-            io.elftrace.app.ui.components.Il2CppDumpDialog(
-                viewModel = viewModel,
-                onDismiss = { showIl2CppDumpDialog = false }
-            )
-        }
-
         if (showBookmarksDialog) {
             // Same shape as the other sheets: fixed title and footer, the list
             // owns the middle and scrolls, and the card never exceeds the cap.
@@ -633,9 +625,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     actions = listOfNotNull(
                         OverflowAction("Il2Cpp JSON") {
                             il2cppPicker.launch(arrayOf("application/json", "*/*"))
-                        },
-                        OverflowAction("View C# Classes") {
-                            showIl2CppDumpDialog = true
                         },
                         OverflowAction("Bookmarks") { showBookmarksDialog = true },
                         OverflowAction("Recover Functions") {

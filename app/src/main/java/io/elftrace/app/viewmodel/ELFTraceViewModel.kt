@@ -148,8 +148,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // otherwise reset the list to the top on return.
     val pluginsListState = androidx.compose.foundation.lazy.LazyListState()
     val expandedPluginId = MutableStateFlow<String?>(null)
-    val il2cppDumpReport = MutableStateFlow<io.elftrace.app.core.models.Il2CppDumpReport?>(null)
-    val isDumpingIl2Cpp = MutableStateFlow(false)
 
     /** Persisted across launches in a private SharedPreferences file. */
     private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
@@ -259,17 +257,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _elfInfo.value = info
             }
             launch(Dispatchers.Main) { onComplete(count) }
-        }
-    }
-
-    fun loadIl2CppDump(metadataPath: String? = null, onComplete: ((io.elftrace.app.core.models.Il2CppDumpReport?) -> Unit)? = null) {
-        viewModelScope.launch(nativeDispatcher) {
-            isDumpingIl2Cpp.value = true
-            val b = _bridge.value
-            val report = b?.il2cppDumpCs(metadataPath)
-            il2cppDumpReport.value = report
-            isDumpingIl2Cpp.value = false
-            launch(Dispatchers.Main) { onComplete?.invoke(report) }
         }
     }
 
