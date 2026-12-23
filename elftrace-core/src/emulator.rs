@@ -3575,6 +3575,42 @@ fn service_jni(
                     ),
                     object,
                 ),
+                ("getFilesDir", _ty) | ("getCacheDir", _ty) => {
+                    if class == "android/content/Context"
+                        && calls
+                            .java_env
+                            .as_ref()
+                            .is_some_and(|e| e.package_name == "com.example.probe")
+                    {
+                        return Err(format!(
+                            "JNI {called} is not available: {}.{}{} is outside the Java \
+                             methods this run answers (getClass, Class.getName, getApplicationContext, \
+                             getPackageName, getPackageCodePath, String.length, String.equals)",
+                            class, name, signature
+                        ));
+                    }
+                    let idx = calls.objects.len() as u64;
+                    calls.objects.push("java/io/File".to_string());
+                    (
+                        format!("{called} {}.{}() -> File", class, name),
+                        JNI_OBJECT_HANDLE_BASE | idx,
+                    )
+                }
+                ("getAbsolutePath", _ty) | ("getPath", _ty) if class == "java/io/File" => {
+                    let env_pkg = calls
+                        .java_env
+                        .as_ref()
+                        .map(|e| e.package_name.as_str())
+                        .unwrap_or("com.example.app");
+                    let path = format!("/data/user/0/{env_pkg}/files");
+                    let handle = jni_new_string(calls, uc, &path, &called)?;
+                    (format!("{called} File.{}() = {}", name, path), handle)
+                }
+                ("exists", _ty) | ("isDirectory", _ty) | ("isFile", _ty)
+                    if class == "java/io/File" =>
+                {
+                    (format!("{called} File.{}() = true", name), 1)
+                }
                 ("getPackageName", _ty) | ("getPackageCodePath", _ty) => {
                     let env = calls.java_env.clone().ok_or_else(|| {
                         format!(
@@ -3625,7 +3661,6 @@ fn service_jni(
                 }
                 _ => {
                     let is_standard_type = class == "android/content/Context"
-                        || class == "android/app/Application"
                         || class == "java/lang/Object"
                         || class == "java/lang/String";
                     if is_standard_type {
