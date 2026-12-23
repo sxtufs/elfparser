@@ -260,6 +260,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun autoLabelDynamicJni(onComplete: (Int) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(0) }
+                return@launch
+            }
+            val count = b.autoLabelJni()
+            if (count > 0) {
+                val info = b.getInfo()
+                _elfInfo.value = info
+            }
+            launch(Dispatchers.Main) { onComplete(count) }
+        }
+    }
+
     /**
      * Run one function on the Unicorn emulator (no file writes). `argsJson`
      * optionally carries `{"args":[...], "stack_string":"..."}`. Runs on the

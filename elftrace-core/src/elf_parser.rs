@@ -952,7 +952,7 @@ impl ElfContext {
             revision: 1,
             image_id,
         };
-        ctx.scan_dynamic_jni();
+        ctx.auto_label_jni();
         Ok(ctx)
     }
 
@@ -1482,6 +1482,80 @@ impl ElfContext {
                     json: Some(sig),
                 },
             );
+        }
+
+        count
+    }
+
+    /// Automatically discover and label dynamic JNI `RegisterNatives` registrations.
+    ///
+    /// Combines static table detection in data sections (`scan_dynamic_jni`) with
+    /// bounded emulation of `JNI_OnLoad` (if present) to resolve runtime method bindings
+    /// and their containing Java class names. Labeled functions are inserted directly
+    /// into `self.syms_map` so the rest of the application can immediately see
+    /// their true Java class and method names.
+    pub fn auto_label_jni(&mut self) -> usize {
+        let mut count = self.scan_dynamic_jni();
+
+        let jni_onload_addr = self.syms_map.iter().find_map(|(&addr, sym)| {
+            if sym.sym == "JNI_OnLoad" || sym.demangled.as_deref() == Some("JNI_OnLoad") {
+                Some(addr)
+            } else {
+                None
+            }
+        });
+
+        if let Some(addr) = jni_onload_addr {
+            let opts = crate::emulator::EmulationOptions {
+                args: Vec::new(),
+                stack_string: None,
+                input_buffer: None,
+                output_len: None,
+                output_from: None,
+                max_instructions: 40_000,
+                timeout_ms: 500,
+                capture_writes: true,
+                construct_this: false,
+                synthetic_this: false,
+                string_args: Vec::new(),
+                object_args: Vec::new(),
+                java_env: None,
+                stop_at: None,
+                setup: None,
+                jni: Some("vm".to_string()),
+            };
+
+            if let Ok(emu) = crate::emulator::emulate_function(&self.raw, addr, &opts) {
+                for reg in emu.registered_natives {
+                    let clean_addr = reg.address & !1;
+                    let display = if let Some(ref cls) = reg.class {
+                        let clean_cls = cls.replace('/', ".");
+                        format!("[JNI] {}.{}{}", clean_cls, reg.name, reg.signature)
+                    } else {
+                        format!("[JNI] {}{}", reg.name, reg.signature)
+                    };
+                    self.syms_map.insert(
+                        clean_addr,
+                        SymsDTO {
+                            sym: display.clone(),
+                            value: clean_addr,
+                            size: 0,
+                            thumb: (reg.address & 1) != 0,
+                            demangled: Some(display),
+                            jni_class: reg.class.clone(),
+                            jni_method: Some(reg.name.clone()),
+                            json: Some(reg.signature.clone()),
+                        },
+                    );
+                    count += 1;
+                }
+            }
+        }
+
+        if count > 0 {
+            if let Ok(mut guard) = self.info_cache.write() {
+                *guard = None;
+            }
         }
 
         count
