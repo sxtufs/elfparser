@@ -1,5 +1,6 @@
 package io.elftrace.app.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,12 +10,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -379,7 +384,13 @@ fun EmulationPanel(
                 body()
                 Spacer(Modifier.height(14.dp))
             }
-            EmuResultFooter(colors, running, onClose) { report = null }
+            EmuResultFooter(
+                colors = colors,
+                running = running,
+                report = current,
+                arch = arch,
+                onClose = onClose
+            ) { report = null }
         }
     }
 }
@@ -456,7 +467,17 @@ private fun EmuResultBody(
             EmuResultRow("Return string", "\"$it\"", colors)
         }
         if (current.strings.isNotEmpty()) {
-            EmuResultRow("Strings", current.strings.joinToString(" · ") { "\"$it\"" }, colors)
+            val clipboard = LocalClipboardManager.current
+            val context = LocalContext.current
+            EmuResultRow(
+                label = "Strings",
+                value = current.strings.joinToString(" · ") { "\"$it\"" },
+                colors = colors,
+                onClick = {
+                    clipboard.setText(AnnotatedString(current.strings.joinToString("\n")))
+                    Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
         if (current.imports_called.isNotEmpty()) {
             current.imports_called.forEachIndexed { index, call ->
@@ -529,7 +550,11 @@ private fun EmuResultBody(
             PanelLabel("REGISTERED NATIVES · ${registered.size}", colors)
             var nativesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNatives = if (nativesExpanded) registered else registered.take(NATIVE_PREVIEW_ROWS)
-            shownNatives.forEach { native -> EmuNativeRow(native, colors) }
+            shownNatives.forEach { native ->
+                EmuNativeRow(native, colors, onOpenNative = { addr, nName ->
+                    onOpenTrace?.invoke(addr, nName)
+                })
+            }
             if (registered.size > NATIVE_PREVIEW_ROWS) {
                 EmuShowToggle(
                     text = if (nativesExpanded) "Show Less" else "Show All ${registered.size}",
@@ -545,16 +570,30 @@ private fun EmuResultBody(
 @Composable
 private fun EmuNativeRow(
     native: EmuRegisteredNative,
-    colors: ELFTraceColors
+    colors: ELFTraceColors,
+    onOpenNative: ((Long, String?) -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
+    val rowModifier = if (onOpenNative != null) {
+        Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .clickable { onOpenNative(native.address, native.name) }
+            .padding(vertical = 5.dp)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+    }
+    Row(
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val displayName = if (native.`class` != null) {
+            "${native.`class`}::${native.name}"
+        } else {
+            native.name
+        }
         Text(
-            text = native.name,
+            text = displayName,
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
@@ -611,14 +650,41 @@ private fun EmuShowToggle(text: String, colors: ELFTraceColors, onClick: () -> U
 private fun EmuResultFooter(
     colors: ELFTraceColors,
     running: Boolean,
+    report: EmulationReport? = null,
+    arch: EmuArch = EmuArch.UNKNOWN,
     onClose: (() -> Unit)?,
     onRunAgain: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (report != null) {
+            OutlinedButton(
+                onClick = {
+                    val text = buildEmulationReportText(report, arch)
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "Report copied to clipboard", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.height(36.dp),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.dp, colors.border)
+            ) {
+                Icon(
+                    Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text("Copy", color = colors.textSecondary, fontSize = 12.5.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,
@@ -640,6 +706,43 @@ private fun EmuResultFooter(
             onClick = onRunAgain
         )
     }
+}
+
+internal fun buildEmulationReportText(report: EmulationReport, arch: EmuArch): String {
+    val sb = StringBuilder()
+    sb.appendLine("=== ELFTrace Emulation Result ===")
+    sb.appendLine("Status: ${prettyStopReason(report.stop_reason)}")
+    sb.appendLine("Return: ${arch.returnRegister} = 0x${"%08X".format(report.return_value)} (${report.return_value})")
+
+    if (report.strings.isNotEmpty()) {
+        sb.appendLine("\nDecrypted Strings:")
+        report.strings.forEach { sb.appendLine("  \"$it\"") }
+    }
+
+    if (report.registered_natives.isNotEmpty()) {
+        sb.appendLine("\nRegistered Natives (${report.registered_natives.size}):")
+        report.registered_natives.forEach { native ->
+            val scope = if (native.`class` != null) "${native.`class`}::" else ""
+            sb.appendLine("  $scope${native.name} ${native.signature} -> 0x${"%08X".format(native.address)}")
+        }
+    }
+
+    report.jni?.let { jni ->
+        if (jni.served.isNotEmpty()) {
+            sb.appendLine("\nJNI Calls Served:")
+            jni.served.forEach { sb.appendLine("  ${it.name} ×${it.calls}") }
+        }
+    }
+
+    if (report.imports_called.isNotEmpty()) {
+        sb.appendLine("\nImports Called:")
+        report.imports_called.forEach { sb.appendLine("  ${it.name} ×${it.calls}") }
+    }
+
+    if (report.write_bytes > 0) {
+        sb.appendLine("\nMemory Writes: ${report.write_bytes} bytes")
+    }
+    return sb.toString().trimEnd()
 }
 
 /**
@@ -767,9 +870,20 @@ private fun EmuResultRow(
     label: String,
     value: String,
     colors: ELFTraceColors,
-    showLabel: Boolean = true
+    showLabel: Boolean = true,
+    onClick: (() -> Unit)? = null
 ) {
-    Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+    val rowModifier = if (onClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(top = 4.dp)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+    }
+    Row(modifier = rowModifier) {
         Text(
             // A multi-line group (JNI VM, Imports, Writes) prints its label once
             // and leaves the gutter empty on the rest, so the block reads as one
