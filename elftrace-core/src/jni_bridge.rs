@@ -1070,6 +1070,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                                 "name": native.name,
                                 "signature": native.signature,
                                 "address": native.address,
+                                "class_name": native.class,
                             }))
                             .collect::<Vec<_>>(),
                         "warnings": warnings,
