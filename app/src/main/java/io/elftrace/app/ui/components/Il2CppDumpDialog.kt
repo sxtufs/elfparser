@@ -132,7 +132,7 @@ fun Il2CppDumpDialog(
                             Text("Reconstructing C# classes and methods...", color = colors.textSecondary, fontSize = 12.sp)
                         }
                     }
-                } else if (report == null || report!!.total_classes == 0) {
+                } else if (report == null || report!!.totalClasses == 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -148,6 +148,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // otherwise reset the list to the top on return.
     val pluginsListState = androidx.compose.foundation.lazy.LazyListState()
     val expandedPluginId = MutableStateFlow<String?>(null)
+    val il2cppDumpReport = MutableStateFlow<io.elftrace.app.core.models.Il2CppDumpReport?>(null)
+    val isDumpingIl2Cpp = MutableStateFlow(false)
 
     /** Persisted across launches in a private SharedPreferences file. */
     private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
