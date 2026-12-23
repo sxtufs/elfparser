@@ -558,9 +558,8 @@ private fun EmuNativeRow(
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
         if (native.signature.isNotEmpty()) {
             Text(
@@ -572,8 +571,10 @@ private fun EmuNativeRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 8.dp)
+                    .padding(start = 6.dp)
             )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
         Text(
             text = "0x" + "%08X".format(native.address),
