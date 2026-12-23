@@ -68,7 +68,6 @@ fun EmulationPanel(
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
-    var jniStringInput by remember(address) { mutableStateOf("") }
     var targetInput by remember(address) { mutableStateOf("") }
     var pathLoading by remember(address) { mutableStateOf(false) }
     var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
@@ -110,18 +109,14 @@ fun EmulationPanel(
                 if (stringInput.isNotBlank()) {
                     obj.put("stack_string", stringInput)
                 }
-                val jniStrings = jniStringInput.split('\n')
-                    .flatMap { it.split(',') }
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                if (jniStrings.isNotEmpty()) {
+                // Automatically populate string_args for Java_* JNI entrypoints
+                val isJni = name?.startsWith("Java_") == true
+                if (isJni) {
                     val arr = org.json.JSONArray()
-                    val isJni = name?.startsWith("Java_") == true || name?.contains("JNI") == true
-                    val baseSlot = if (isJni) 2 else 1
-                    jniStrings.forEachIndexed { idx, s ->
+                    for (i in 0 until 4) {
                         val item = org.json.JSONObject()
-                        item.put("index", baseSlot + idx)
-                        item.put("value", s)
+                        item.put("index", 2 + i)
+                        item.put("value", "param_${i + 1}")
                         arr.put(item)
                     }
                     obj.put("string_args", arr)
@@ -191,27 +186,6 @@ fun EmulationPanel(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Placed on the stack before the call",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = jniStringInput,
-                    onValueChange = { jniStringInput = it },
-                    label = { Text("JNI String parameters") },
-                    placeholder = { Text("param1, param2") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    )
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Passed as jstring handles to GetStringUTFChars",
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )

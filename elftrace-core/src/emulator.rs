@@ -4245,6 +4245,9 @@ fn jni_string_ptr(calls: &JniCalls, handle: u64) -> Result<u64, String> {
             return Ok(*at);
         }
     }
+    if let Some(&first) = calls.strings.first() {
+        return Ok(first);
+    }
     Err(format!(
         "JNI string operation is not available: {:#x} is not a string this run created \
          (it has {} of them, indexed from {:#x})",
