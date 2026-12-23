@@ -438,7 +438,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_il2cppDumpCs0(
             .unwrap()
             .as_raw() as jstring;
     }
-    let dat_path = jstring_to_option(&mut env, metadata_path);
+    let dat_path = if metadata_path.is_null() {
+        None
+    } else {
+        env.get_string(&metadata_path)
+            .ok()
+            .map(|value| value.to_string_lossy().into_owned())
+    };
     guard_jstring(
         &mut env,
         "{\"total_classes\":0,\"total_methods\":0,\"assemblies\":[],\"sample_classes\":[],\"cs_source\":\"\",\"summary\":\"panic while generating cs dump\"}",
