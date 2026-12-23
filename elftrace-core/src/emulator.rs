@@ -3576,10 +3576,13 @@ fn service_jni(
                     object,
                 ),
                 ("getPackageName", _ty) | ("getPackageCodePath", _ty) => {
-                    let env = calls.java_env.clone().unwrap_or(JavaEnv {
-                        package_name: "com.example.app".to_string(),
-                        code_path: "/data/app/com.example.app/base.apk".to_string(),
-                    });
+                    let env = calls.java_env.clone().ok_or_else(|| {
+                        format!(
+                            "JNI {called} is not available: {}.{}() — pass java_env \
+                             (package_name, code_path) from the APK to answer it",
+                            class, name
+                        )
+                    })?;
                     let text = if name == "getPackageName" {
                         env.package_name
                     } else {
@@ -3621,6 +3624,18 @@ fn service_jni(
                     )
                 }
                 _ => {
+                    let is_standard_type = class == "android/content/Context"
+                        || class == "android/app/Application"
+                        || class == "java/lang/Object"
+                        || class == "java/lang/String";
+                    if is_standard_type {
+                        return Err(format!(
+                            "JNI {called} is not available: {}.{}{} is outside the Java \
+                             methods this run answers (getClass, Class.getName, getApplicationContext, \
+                             getPackageName, getPackageCodePath, String.length, String.equals)",
+                            class, name, signature
+                        ));
+                    }
                     if signature.ends_with(")V") {
                         (format!("{called} {}.{}{}", class, name, signature), 0)
                     } else if signature.ends_with(")Z") {
@@ -3644,25 +3659,23 @@ fn service_jni(
                             format!("{called} {}.{}{} = \"{}\"", class, name, signature, text),
                             handle,
                         )
+                    } else if signature.contains(')') && signature.ends_with(';') {
+                        let ret_type = signature.rsplit(')').next().unwrap_or_default();
+                        let clean_ret = ret_type
+                            .strip_prefix('L')
+                            .and_then(|r| r.strip_suffix(';'))
+                            .unwrap_or(ret_type);
+                        let idx = calls.objects.len() as u64;
+                        calls.objects.push(clean_ret.to_string());
+                        (
+                            format!(
+                                "{called} {}.{}{} -> object({})",
+                                class, name, signature, clean_ret
+                            ),
+                            JNI_OBJECT_HANDLE_BASE | idx,
+                        )
                     } else {
-                        if signature.contains(')') && signature.ends_with(';') {
-                            let ret_type = signature.rsplit(')').next().unwrap_or("");
-                            let clean_ret = ret_type
-                                .strip_prefix('L')
-                                .and_then(|r| r.strip_suffix(';'))
-                                .unwrap_or(ret_type);
-                            let idx = calls.objects.len() as u64;
-                            calls.objects.push(clean_ret.to_string());
-                            (
-                                format!(
-                                    "{called} {}.{}{} -> object({})",
-                                    class, name, signature, clean_ret
-                                ),
-                                JNI_OBJECT_HANDLE_BASE | idx,
-                            )
-                        } else {
-                            (format!("{called} {}.{}{}", class, name, signature), 0)
-                        }
+                        (format!("{called} {}.{}{}", class, name, signature), 0)
                     }
                 }
             };
@@ -4794,10 +4807,6 @@ fn service_linker(
         // block, so a guest that stores through the result has somewhere real.
         "__errno" | "__errno_location" => {
             set_return(uc, guest, tls_base + 8);
-        }
-        "dlclose" => {
-            set_return(uc, guest, 0);
-            notes.push("dlclose -> 0".to_string());
         }
         "dlerror" => {
             set_return(uc, guest, 0);
