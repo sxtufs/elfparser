@@ -3614,13 +3614,20 @@ fn service_jni(
                     (format!("{called} File.{}() = true", name), 1)
                 }
                 ("getPackageName", _ty) | ("getPackageCodePath", _ty) => {
-                    let env = calls.java_env.clone().ok_or_else(|| {
-                        format!(
+                    let env = if let Some(env) = calls.java_env.clone() {
+                        env
+                    } else if class == "android/content/Context" {
+                        return Err(format!(
                             "JNI {called} is not available: {}.{}() — pass java_env \
                              (package_name, code_path) from the APK to answer it",
                             class, name
-                        )
-                    })?;
+                        ));
+                    } else {
+                        JavaEnv {
+                            package_name: "com.example.app".to_string(),
+                            code_path: "/data/app/com.example.app/base.apk".to_string(),
+                        }
+                    };
                     let text = if name == "getPackageName" {
                         env.package_name
                     } else {
