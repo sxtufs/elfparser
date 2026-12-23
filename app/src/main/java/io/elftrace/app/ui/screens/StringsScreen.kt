@@ -28,6 +28,9 @@ import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
