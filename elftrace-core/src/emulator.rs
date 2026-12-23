@@ -3551,6 +3551,14 @@ fn service_jni(
                         JNI_OBJECT_HANDLE_BASE | idx,
                     )
                 }
+                ("digest", _ty) | ("getEncoded", _ty) => {
+                    let len = if name == "digest" { 32 } else { 256 };
+                    let arr_handle = jni_new_array(calls, len, 1, &format!("{}.{}", class, name))?;
+                    (
+                        format!("{called} {}.{}() -> byte[{}]", class, name, len),
+                        arr_handle,
+                    )
+                }
                 ("toByteArray", _ty) => {
                     let arr_handle = jni_new_array(calls, 256, 1, "toByteArray")?;
                     (
@@ -3687,7 +3695,20 @@ fn service_jni(
                             class, name, signature
                         ));
                     }
-                    if signature.ends_with(")V") {
+                    if signature.ends_with(")[B") || signature.ends_with("[B") {
+                        let arr_handle = jni_new_array(calls, 32, 1, "byte[]")?;
+                        (
+                            format!("{called} {}.{}{} -> byte[32]", class, name, signature),
+                            arr_handle,
+                        )
+                    } else if signature.contains(")[") {
+                        let width = if guest.kind().is_32bit() { 4 } else { 8 };
+                        let arr_handle = jni_new_array(calls, 1, width, "Array[]")?;
+                        (
+                            format!("{called} {}.{}{} -> Array[1]", class, name, signature),
+                            arr_handle,
+                        )
+                    } else if signature.ends_with(")V") {
                         (format!("{called} {}.{}{}", class, name, signature), 0)
                     } else if signature.ends_with(")Z") {
                         (
@@ -6496,7 +6517,9 @@ pub fn emulate_function(
     }
     strings.retain(|s| {
         s != "com.example.app"
-            && !s.contains("/com.example.app/")
+            && s != "com/example/app"
+            && !s.contains("example.app")
+            && !s.contains("example/app")
             && !s.starts_with("param_")
             && !s.ends_with("_val")
     });
