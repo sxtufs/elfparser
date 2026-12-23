@@ -443,6 +443,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "unpack_trace",
     "generate_bypass",
     "il2cpp_dump_cs",
+    "decrypt_strings",
 ];
 
 /// Tools that change the in-memory image or write files. Everything else is
@@ -1001,6 +1002,13 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file (e.g. libil2cpp.so)"),
                 "metadata": string_prop("Optional path to global-metadata.dat or script.json")
             }), &["path"])
+        },
+        {
+            "name": "decrypt_strings",
+            "description": "Automatically emulate candidate decryption routines to recover in-memory plaintext strings from obfuscated binaries.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
         }
     ]);
 
@@ -1373,6 +1381,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "unpack_trace" => tool_unpack_trace(host, args),
         "generate_bypass" => tool_generate_bypass(host, args),
         "il2cpp_dump_cs" => tool_il2cpp_dump_cs(host, args),
+        "decrypt_strings" => tool_decrypt_strings(host, args),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -2196,6 +2205,13 @@ fn tool_il2cpp_dump_cs(host: &mut Host, args: &Value) -> Result<String, String> 
     let ctx = host.context(&path)?;
     let metadata = optional_string(args, "metadata");
     let report = crate::il2cpp::generate_cs_dump(ctx, metadata.as_deref())?;
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+fn tool_decrypt_strings(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let report = crate::emulator::decrypt_strings(&ctx.raw)?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 

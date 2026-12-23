@@ -51,24 +51,42 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
     var refFilter by rememberSaveable(fileName) { mutableStateOf("all") }
+    var decryptedReport by remember(fileName) { mutableStateOf<io.elftrace.app.core.models.DecryptReport?>(null) }
+    var isDecrypting by remember(fileName) { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     val stringXrefs by viewModel.stringXrefs.collectAsState()
     val xrefFor = remember(stringXrefs) {
         stringXrefs.associate { it.strAddr to it.codeAddr }
     }
 
-    val filtered = remember(search, stringsList, refFilter, xrefFor) {
+    val decryptedItems = remember(decryptedReport) {
+        decryptedReport?.strings?.map { d ->
+            StringItem(
+                paddr = d.functionAddress,
+                vaddr = d.address,
+                size = d.string.length,
+                string = d.string
+            )
+        } ?: emptyList()
+    }
+
+    val filtered = remember(search, stringsList, refFilter, xrefFor, decryptedItems) {
         val cleanHex = hexQueryOf(search)
-        val base = if (search.isBlank()) stringsList
+        val base = when (refFilter) {
+            "decrypted" -> decryptedItems
+            else -> stringsList
+        }
+        val searched = if (search.isBlank()) base
         else {
-            stringsList.filter { item ->
+            base.filter { item ->
                 item.string.contains(search, ignoreCase = true) ||
                 (cleanHex != null && addressHex(item.vaddr).contains(cleanHex, ignoreCase = true))
             }
         }
         when (refFilter) {
-            "refd" -> base.filter { xrefFor.containsKey(it.vaddr) }
-            "unrefd" -> base.filter { !xrefFor.containsKey(it.vaddr) }
-            else -> base
+            "refd" -> searched.filter { xrefFor.containsKey(it.vaddr) }
+            "unrefd" -> searched.filter { !xrefFor.containsKey(it.vaddr) }
+            else -> searched
         }
     }
 
@@ -143,6 +161,31 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             ChoiceChip(label = "All", selected = refFilter == "all", onClick = { refFilter = "all" })
             ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
             ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
+            ChoiceChip(
+                label = if (decryptedReport != null) "Decrypted (${decryptedItems.size})" else "Decrypted",
+                selected = refFilter == "decrypted",
+                onClick = {
+                    refFilter = "decrypted"
+                    if (decryptedReport == null && !isDecrypting) {
+                        isDecrypting = true
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val rep = viewModel.bridge.value?.decryptStrings()
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                decryptedReport = rep
+                                isDecrypting = false
+                            }
+                        }
+                    }
+                }
+            )
+        }
+        if (isDecrypting) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = colors.primary)
+                Spacer(Modifier.width(6.dp))
+                Text("Emulating candidate decryption functions in memory...", color = colors.textSecondary, fontSize = 11.sp)
+            }
         }
     }
     }
