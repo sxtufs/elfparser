@@ -10,7 +10,7 @@
       "type": "symbol",
       "pattern": "ssl_crypto_x509_session_verify_cert_chain",
       "severity": "HIGH",
-      "description": "Flutter BoringSSL certificate chain verification (libflutter.so)",
+      "description": "Flutter BoringSSL certificate chain verification",
       "patch": {
         "mode": "quick",
         "value": "ret_true",

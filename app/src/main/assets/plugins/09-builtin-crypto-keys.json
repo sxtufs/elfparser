@@ -10,14 +10,14 @@
       "type": "string",
       "pattern": "-----BEGIN PUBLIC KEY-----",
       "severity": "MEDIUM",
-      "description": "Embedded PEM public key (public data; indicates the app pins/encrypts to this key)"
+      "description": "Embedded PEM public key"
     },
     {
       "name": "PEM RSA Key",
       "type": "string",
       "pattern": "-----BEGIN RSA",
       "severity": "MEDIUM",
-      "description": "Embedded RSA key block (public or private; inspect to confirm \u2014 private keys are HIGH in the secrets plugin)"
+      "description": "Embedded RSA key block"
     },
     {
       "name": "AES S-Box Table",
@@ -52,7 +52,7 @@
       "type": "string",
       "pattern": "expand 32-byte k",
       "severity": "MEDIUM",
-      "description": "ChaCha20/Salsa20 sigma constant \u2014 stream cipher in use"
+      "description": "ChaCha20/Salsa20 sigma constant"
     }
   ]
 }

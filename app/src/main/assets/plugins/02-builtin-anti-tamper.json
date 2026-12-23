@@ -92,14 +92,14 @@
       "type": "string",
       "pattern": "/proc/self/status",
       "severity": "MEDIUM",
-      "description": "Process status read (TracerPid anti-debug)"
+      "description": "Process status read"
     },
     {
       "name": "dlopen",
       "type": "symbol",
       "pattern": "dlopen",
       "severity": "MEDIUM",
-      "description": "Dynamic loader import (runtime/decrypted loading = packing)"
+      "description": "Dynamic loader import"
     },
     {
       "name": "dlsym",
@@ -113,140 +113,140 @@
       "type": "string",
       "pattern": "FRIDA DETECTED",
       "severity": "HIGH",
-      "description": "Explicit anti-Frida detection branch (APKiD: protector)"
+      "description": "Anti-Frida detection branch"
     },
     {
       "name": "Frida Port Scan",
       "type": "string",
       "pattern": "run_frida_port_scan",
       "severity": "HIGH",
-      "description": "Protector-side Frida TCP port scanner (APKiD)"
+      "description": "Frida TCP port scanner"
     },
     {
       "name": "Frida File Scan Thread",
       "type": "string",
       "pattern": "frida tcp file scan thread",
       "severity": "HIGH",
-      "description": "Protector Frida file-scan thread (APKiD)"
+      "description": "Frida file-scan thread"
     },
     {
       "name": "GDB Detection",
       "type": "string",
       "pattern": "GDB detected",
       "severity": "HIGH",
-      "description": "Explicit GDB detection branch (APKiD)"
+      "description": "GDB detection branch"
     },
     {
       "name": "Emulator Check",
       "type": "string",
       "pattern": "startEmulatorCheck",
       "severity": "MEDIUM",
-      "description": "Emulator/environment check entry (APKiD: protector)"
+      "description": "Emulator check entry"
     },
     {
       "name": "Debugger Check",
       "type": "string",
       "pattern": "start_debugger_check",
       "severity": "MEDIUM",
-      "description": "Debugger check entry (APKiD: protector)"
+      "description": "Debugger check entry"
     },
     {
       "name": "App Integrity Check",
       "type": "string",
       "pattern": "app_integrity_check_jni",
       "severity": "HIGH",
-      "description": "Native integrity self-check (APKiD: protector)"
+      "description": "Native integrity self-check"
     },
     {
       "name": "Ptrace Self-Attach",
       "type": "string",
       "pattern": "ptrace myself",
       "severity": "HIGH",
-      "description": "Self-ptrace anti-debug idiom (APKiD: protector)"
+      "description": "Self-ptrace anti-debug"
     },
     {
       "name": "freeRASP/Talsec",
       "type": "string",
       "pattern": "package:freerasp",
       "severity": "MEDIUM",
-      "description": "freeRASP (Talsec) RASP SDK markers (APKiD: protector)"
+      "description": "freeRASP SDK markers"
     },
     {
       "name": "Promon SHIELD Loader",
       "type": "string",
       "pattern": "libloader.so",
       "severity": "MEDIUM",
-      "description": "Promon SHIELD packed loader name (APKiD: protector)"
+      "description": "Promon SHIELD loader"
     },
     {
       "name": "Promon Root Check",
       "type": "string",
       "pattern": "engmgr_startRootCheck",
       "severity": "HIGH",
-      "description": "Promon SHIELD root-check manager (APKiD: protector)"
+      "description": "Promon SHIELD root check"
     },
     {
       "name": "Dexprotector",
       "type": "string",
       "pattern": "libdpt.so",
       "severity": "MEDIUM",
-      "description": "DexProtector native library (APKiD: protector)"
+      "description": "DexProtector library"
     },
     {
       "name": "VMProtect Compact",
       "type": "string",
       "pattern": "libvmpc.so",
       "severity": "MEDIUM",
-      "description": "VMProtect compact runtime (APKiD: protector)"
+      "description": "VMProtect runtime"
     },
     {
       "name": "Protectt",
       "type": "string",
       "pattern": "libprotectt",
       "severity": "MEDIUM",
-      "description": "Protectt AI app-protection SDK (APKiD: protector)"
+      "description": "Protectt AI SDK"
     },
     {
       "name": "Arxan/Digital.ai adinit",
       "type": "string",
       "pattern": "__start_adinit",
       "severity": "MEDIUM",
-      "description": "Arxan/Digital.ai protection init symbol (APKiD: protector)"
+      "description": "Arxan protection init symbol"
     },
     {
       "name": "OneSpan hook symbols",
       "type": "string",
       "pattern": "__start_hook",
       "severity": "MEDIUM",
-      "description": "OneSpan/Vasco protection hook region symbols (APKiD)"
+      "description": "OneSpan protection symbols"
     },
     {
       "name": "IP Centric Protection",
       "type": "string",
       "pattern": "__start_ipcent",
       "severity": "MEDIUM",
-      "description": "IP-centric protection region symbols (APKiD: protector)"
+      "description": "IP-centric protection symbols"
     },
     {
       "name": "whiteCryption SKB",
       "type": "string",
       "pattern": "whiteCryptionSecureKeyBox",
       "severity": "MEDIUM",
-      "description": "whiteCryption Secure KeyBox (APKiD: protector)"
+      "description": "whiteCryption Secure KeyBox"
     },
     {
       "name": "AppSealing",
       "type": "string",
       "pattern": "appsealing",
       "severity": "MEDIUM",
-      "description": "AppSealing protection runtime (APKiD: protector)"
+      "description": "AppSealing protection runtime"
     },
     {
       "name": "Zimperium zDefend",
       "type": "string",
       "pattern": "libZDefend.so",
       "severity": "MEDIUM",
-      "description": "Zimperium zDefend library (APKiD: protector)"
+      "description": "Zimperium zDefend library"
     }
   ]
 }
