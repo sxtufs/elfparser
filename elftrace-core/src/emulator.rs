@@ -3858,15 +3858,9 @@ fn service_jni(
                         continue;
                     };
                     let at = read_ptr(entry + 2 * ptr);
-                    let class_str = class_name.as_deref().unwrap_or("");
-                    calls.notes.push(if class_str.is_empty() {
-                        format!("RegisterNatives: {} {} at {:#x}", name, sig, at)
-                    } else {
-                        format!(
-                            "RegisterNatives: {}::{} {} at {:#x}",
-                            class_str, name, sig, at
-                        )
-                    });
+                    calls
+                        .notes
+                        .push(format!("RegisterNatives: {} {} at {:#x}", name, sig, at));
                     calls.registered.push(RegisteredNative {
                         name,
                         signature: sig,
