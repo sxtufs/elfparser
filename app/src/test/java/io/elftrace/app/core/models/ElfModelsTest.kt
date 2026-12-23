@@ -32,7 +32,7 @@ class ElfModelsTest {
             SymsDTO(sym = "raw", demangled = "demangled", jni_method = "m", jni_class = "C").displayName
         )
         assertEquals(
-            "C -> m",
+            "C::m",
             SymsDTO(sym = "raw", jni_method = "m", jni_class = "C").displayName
         )
         assertEquals("raw", SymsDTO(sym = "raw").displayName)
