@@ -529,7 +529,7 @@ private fun EmuResultBody(
             PanelLabel("REGISTERED NATIVES · ${registered.size}", colors)
             var nativesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNatives = if (nativesExpanded) registered else registered.take(NATIVE_PREVIEW_ROWS)
-            shownNatives.forEach { native -> EmuNativeRow(native, colors, onOpenTrace) }
+            shownNatives.forEach { native -> EmuNativeRow(native, colors) }
             if (registered.size > NATIVE_PREVIEW_ROWS) {
                 EmuShowToggle(
                     text = if (nativesExpanded) "Show Less" else "Show All ${registered.size}",
@@ -541,23 +541,15 @@ private fun EmuResultBody(
     }
 }
 
-/** One registered native: name, signature, bound address; tappable to jump there. */
+/** One registered native: name, signature, bound address. */
 @Composable
 private fun EmuNativeRow(
     native: EmuRegisteredNative,
-    colors: ELFTraceColors,
-    onOpen: ((Long, String?) -> Unit)?
+    colors: ELFTraceColors
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (onOpen != null) {
-                    Modifier.clickable { onOpen(native.address, native.name) }
-                } else {
-                    Modifier
-                }
-            )
             .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -591,16 +583,6 @@ private fun EmuNativeRow(
             maxLines = 1,
             modifier = Modifier.padding(start = 8.dp)
         )
-        if (onOpen != null) {
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .size(11.dp)
-            )
-        }
     }
 }
 
