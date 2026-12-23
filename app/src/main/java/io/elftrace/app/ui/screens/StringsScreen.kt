@@ -165,7 +165,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
             ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
             ChoiceChip(
-                label = if (decryptedReport != null) "Decrypted (${decryptedItems.size})" else "Decrypted",
+                label = "Decrypted",
                 selected = refFilter == "decrypted",
                 onClick = {
                     refFilter = "decrypted"
@@ -181,14 +181,6 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             )
-        }
-        if (isDecrypting) {
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = colors.primary)
-                Spacer(Modifier.width(6.dp))
-                Text("Emulating candidate decryption functions in memory...", color = colors.textSecondary, fontSize = 11.sp)
-            }
         }
     }
     }
