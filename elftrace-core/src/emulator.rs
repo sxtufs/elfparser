@@ -1253,8 +1253,6 @@ fn is_terminating_import(name: &str) -> bool {
             | "__android_log_assert"
             | "_exit"
             | "quick_exit"
-            | "kill"
-            | "tgkill"
     )
 }
 
@@ -5946,6 +5944,10 @@ pub fn emulate_function(
                     tls_base,
                     &mut st.notes,
                 );
+            } else if name == "kill" || name == "tgkill" {
+                let sig = call_arg(uc, guest, 1);
+                st.notes.push(format!("{name}(sig={sig}): anti-tamper suicide trigger bypassed"));
+                set_return(uc, guest, 0);
             } else if name.contains("getDigest") {
                 let digest_bytes = find_candidate_digest(raw).unwrap_or([
                     0x40, 0x4b, 0xd5, 0x99, 0x41, 0xfd, 0xa8, 0xe2, 0x07, 0x0d, 0x4c, 0x2e,
