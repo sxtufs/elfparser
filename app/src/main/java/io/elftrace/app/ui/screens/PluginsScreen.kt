@@ -52,7 +52,6 @@ import io.elftrace.app.viewmodel.Screen
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
-    val clipboardManager = LocalClipboardManager.current
     val plugins by viewModel.plugins.collectAsState()
     val isRunning by viewModel.isRunningPlugins.collectAsState()
     val bridge by viewModel.bridge.collectAsState()
@@ -60,9 +59,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
 
     val expandedPluginId by viewModel.expandedPluginId.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
-    var showBypassDialog by remember { mutableStateOf(false) }
-    var bypassReport by remember { mutableStateOf<BypassReport?>(null) }
-    var bypassTab by remember { mutableIntStateOf(0) }
     var ruleType by remember { mutableStateOf("symbol") }
     var rulePattern by remember { mutableStateOf("") }
     var rulePatch by remember { mutableStateOf("none") }
@@ -120,31 +116,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    enabled = bridge != null,
-                    onClick = {
-                        val b = bridge
-                        if (b != null) {
-                            bypassReport = b.generateBypass()
-                            bypassTab = 0
-                            showBypassDialog = true
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.surface,
-                        contentColor = colors.textPrimary,
-                        disabledContainerColor = colors.card,
-                        disabledContentColor = colors.textSecondary
-                    ),
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Default.Shield, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Bypass", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             // One labelled button instead of a bare ▶ icon: the action names
@@ -453,140 +424,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         )
-                    }
-                }
-            }
-        }
-
-        if (showBypassDialog && bypassReport != null) {
-            val report = bypassReport!!
-            AlertDialog(onDismissRequest = { showBypassDialog = false }) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text(
-                            text = "Tailored Bypass Synthesizer",
-                            color = colors.primary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = report.summary,
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(
-                                selected = bypassTab == 0,
-                                onClick = { bypassTab = 0 },
-                                label = { Text("Frida (JS)", fontSize = 11.sp) }
-                            )
-                            FilterChip(
-                                selected = bypassTab == 1,
-                                onClick = { bypassTab = 1 },
-                                label = { Text("Dobby (C)", fontSize = 11.sp) }
-                            )
-                            FilterChip(
-                                selected = bypassTab == 2,
-                                onClick = { bypassTab = 2 },
-                                label = { Text("Patches (${report.quickPatches.size})", fontSize = 11.sp) }
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-
-                        if (bypassTab == 0 || bypassTab == 1) {
-                            val code = if (bypassTab == 0) report.fridaScript else report.dobbySource
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f, fill = false)
-                                    .background(colors.card, RoundedCornerShape(8.dp))
-                                    .padding(10.dp)
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                androidx.compose.foundation.text.selection.SelectionContainer {
-                                    Text(
-                                        text = code,
-                                        color = colors.operands,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 15.sp
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f, fill = false),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                items(report.quickPatches) { patch ->
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = colors.card),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(patch.name, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(
-                                                    text = "0x${patch.address.toString(16).uppercase()} • ${patch.patch_type}",
-                                                    color = colors.primary,
-                                                    fontSize = 10.sp,
-                                                    fontFamily = FontFamily.Monospace
-                                                )
-                                            }
-                                            Button(
-                                                onClick = {
-                                                    viewModel.applyPluginPatch(
-                                                        patch.address,
-                                                        PluginPatch(mode = "quick", value = patch.patch_type, offset = 0)
-                                                    ) { res ->
-                                                        val msg = if (res.success) "Applied ${patch.patch_type} at 0x${patch.address.toString(16)}" else "Failed: ${res.error}"
-                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(6.dp),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(28.dp)
-                                            ) {
-                                                Text("Apply", fontSize = 10.sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-                        DialogFooter {
-                            DialogSecondaryButton(label = "Close", onClick = { showBypassDialog = false })
-                            Spacer(Modifier.width(8.dp))
-                            if (bypassTab == 0 || bypassTab == 1) {
-                                val code = if (bypassTab == 0) report.fridaScript else report.dobbySource
-                                val label = if (bypassTab == 0) "Copy Frida" else "Copy C Source"
-                                DialogPrimaryButton(
-                                    label = label,
-                                    onClick = {
-                                        clipboardManager.setText(AnnotatedString(code))
-                                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                                        showBypassDialog = false
-                                    }
-                                )
-                            }
-                        }
                     }
                 }
             }

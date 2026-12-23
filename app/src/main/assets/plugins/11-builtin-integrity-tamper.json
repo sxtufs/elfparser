@@ -36,7 +36,7 @@
       "type": "string",
       "pattern": "/proc/self/maps",
       "severity": "MEDIUM",
-      "description": "Memory map inspection (Frida/Xposed/hook detection)"
+      "description": "Memory map inspection"
     },
     {
       "name": "classes.dex Reference",
@@ -45,7 +45,7 @@
       "case_sensitive": true,
       "match_mode": "word_boundary",
       "severity": "INFO",
-      "description": "DEX filename reference (common; not proof of an integrity check)"
+      "description": "DEX filename reference"
     },
     {
       "name": "getPackageManager",
@@ -54,7 +54,7 @@
       "case_sensitive": true,
       "match_mode": "word_boundary",
       "severity": "MEDIUM",
-      "description": "PackageManager reference (common in most apps)"
+      "description": "PackageManager reference"
     },
     {
       "name": "getPackageInfo",
@@ -63,7 +63,7 @@
       "case_sensitive": true,
       "match_mode": "word_boundary",
       "severity": "MEDIUM",
-      "description": "getPackageInfo reference (common in most apps)"
+      "description": "getPackageInfo reference"
     },
     {
       "name": "toByteArray",
@@ -72,7 +72,7 @@
       "case_sensitive": true,
       "match_mode": "word_boundary",
       "severity": "INFO",
-      "description": "toByteArray reference (ubiquitous; not proof of hashing)"
+      "description": "toByteArray reference"
     },
     {
       "name": "MessageDigest",
@@ -81,7 +81,7 @@
       "case_sensitive": true,
       "match_mode": "word_boundary",
       "severity": "INFO",
-      "description": "MessageDigest reference (hashing, not necessarily signature)"
+      "description": "MessageDigest reference"
     },
     {
       "name": "CRC32 Routine",
@@ -89,7 +89,7 @@
       "pattern": "crc32",
       "match_mode": "word_boundary",
       "severity": "INFO",
-      "description": "CRC32 routine (common; possible integrity check)"
+      "description": "CRC32 routine"
     },
     {
       "name": "Xposed Bridge class",
@@ -99,54 +99,54 @@
       "description": "Xposed framework class reference"
     },
     {
-      "name": "Xposed package namespace",
+      "name": "Xposed Package namespace",
       "type": "string",
-      "pattern": "de.robv.android.xposed",
-      "severity": "HIGH",
+      "pattern": "de/robv/android/xposed",
+      "severity": "MEDIUM",
       "description": "Xposed framework package namespace"
     },
     {
-      "name": "Substrate (Cydia) hooking",
+      "name": "Cydia Substrate MSFindSymbol",
       "type": "string",
-      "pattern": "MSHookFunction",
+      "pattern": "MSFindSymbol",
       "severity": "MEDIUM",
       "description": "Cydia Substrate hooking API reference"
     },
     {
-      "name": "QEMU / Emulator Check",
+      "name": "QEMU Drivers Check",
       "type": "string",
       "pattern": "ro.kernel.qemu",
-      "severity": "LOW",
+      "severity": "MEDIUM",
       "description": "Android emulator property check"
     },
     {
-      "name": "SafetyNet Attest Symbol",
-      "type": "symbol",
-      "pattern": "SafetyNet",
+      "name": "SafetyNet Client API",
+      "type": "string",
+      "pattern": "SafetyNetClient",
       "severity": "MEDIUM",
       "description": "SafetyNet attestation API reference"
     },
     {
-      "name": "Play Integrity Symbol",
-      "type": "symbol",
-      "pattern": "IntegrityToken",
+      "name": "Play Integrity requestIntegrityToken",
+      "type": "string",
+      "pattern": "requestIntegrityToken",
       "severity": "MEDIUM",
       "description": "Play Integrity token request reference"
     },
     {
-      "name": "attest Symbol",
+      "name": "Attestation Routine",
       "type": "symbol",
       "pattern": "attest",
-      "match_mode": "word_boundary",
+      "match_mode": "contains",
       "severity": "MEDIUM",
-      "description": "Attestation routine (SafetyNet/Play Integrity native path)"
+      "description": "Attestation routine"
     },
     {
-      "name": "__system_property_get",
+      "name": "System Property Read",
       "type": "symbol",
       "pattern": "__system_property_get",
-      "severity": "LOW",
-      "description": "Property read (root/emulator property checks)"
+      "severity": "INFO",
+      "description": "Property read"
     }
   ]
 }

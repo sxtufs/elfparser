@@ -54,46 +54,46 @@
       }
     },
     {
-      "name": "BillingClient",
+      "name": "BillingClient Query",
       "type": "string",
-      "pattern": "BillingClient",
-      "severity": "HIGH",
-      "description": "Play Billing client class; queryPurchases here decides ownership"
+      "pattern": "com/android/billingclient/api/BillingClient;->queryPurchases",
+      "severity": "INFO",
+      "description": "Play Billing client class query"
     },
     {
-      "name": "queryPurchases",
+      "name": "BillingClient Method",
       "type": "string",
-      "pattern": "queryPurchases",
-      "severity": "HIGH",
-      "description": "Purchase/entitlement query back to Play Billing"
+      "pattern": "queryPurchasesAsync",
+      "severity": "INFO",
+      "description": "Purchase query to Play Billing"
     },
     {
-      "name": "BillingFlowParams",
+      "name": "BillingFlowParams Account",
       "type": "string",
-      "pattern": "BillingFlowParams",
-      "severity": "HIGH",
-      "description": "Purchase flow parameters; setObfuscatedAccountId ties a purchase to an account"
+      "pattern": "setObfuscatedAccountId",
+      "severity": "INFO",
+      "description": "Purchase flow parameters"
     },
     {
-      "name": "getPurchaseToken",
+      "name": "Purchase Token Read",
       "type": "string",
       "pattern": "getPurchaseToken",
-      "severity": "HIGH",
-      "description": "Purchase token read, usually forwarded to a server for receipt validation"
+      "severity": "INFO",
+      "description": "Purchase token read"
     },
     {
-      "name": "acknowledgePurchase",
+      "name": "Acknowledge Purchase",
       "type": "string",
       "pattern": "acknowledgePurchase",
-      "severity": "MEDIUM",
-      "description": "Purchase acknowledgement; skipping it makes Play refund the purchase"
+      "severity": "INFO",
+      "description": "Purchase acknowledgement"
     },
     {
-      "name": "consumeAsync",
+      "name": "Consume Purchase",
       "type": "string",
       "pattern": "consumeAsync",
-      "severity": "MEDIUM",
-      "description": "Consumable purchase consumption (coin/gem bundles)"
+      "severity": "INFO",
+      "description": "Consumable purchase consumption"
     },
     {
       "name": "SkuDetails",

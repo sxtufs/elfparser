@@ -31,14 +31,14 @@
       "type": "symbol",
       "pattern": "il2cpp_domain_get",
       "severity": "INFO",
-      "description": "Unity Il2Cpp domain access (common modding hook)"
+      "description": "Unity Il2Cpp domain access"
     },
     {
       "name": "il2cpp_class_from_name",
       "type": "symbol",
       "pattern": "il2cpp_class_from_name",
       "severity": "INFO",
-      "description": "Unity Il2Cpp class resolution by name (modding hook)"
+      "description": "Unity Il2Cpp class resolution"
     },
     {
       "name": "il2cpp_resolve_icall",

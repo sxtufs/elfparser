@@ -53,7 +53,7 @@
       "type": "string",
       "pattern": "sha256/",
       "severity": "INFO",
-      "description": "Possible certificate pin hash (sha256/...)"
+      "description": "Possible certificate pin hash"
     },
     {
       "name": "SSL_CTX_set_verify_callback",

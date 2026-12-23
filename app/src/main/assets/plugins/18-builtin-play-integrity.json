@@ -6,11 +6,11 @@
   "description": "Play Integrity, SafetyNet and PairIP attestation markers.",
   "rules": [
     {
-      "name": "Pairip (AIP) core library",
+      "name": "Pairip core library",
       "type": "string",
       "pattern": "libpairipcore",
       "severity": "HIGH",
-      "description": "Google Automatic Integrity Protection native VM (libpairipcore)"
+      "description": "Google Automatic Integrity Protection native VM"
     },
     {
       "name": "Play Integrity API namespace",
@@ -20,18 +20,18 @@
       "description": "Play Integrity API namespace reference"
     },
     {
-      "name": "Classic request (setNonce)",
+      "name": "Classic request setNonce",
       "type": "string",
       "pattern": "setNonce",
       "severity": "INFO",
-      "description": "setNonce() reference \u2014 hints Classic request path"
+      "description": "setNonce reference"
     },
     {
-      "name": "Standard request (requestHash)",
+      "name": "Standard request requestHash",
       "type": "string",
       "pattern": "requestHash",
       "severity": "INFO",
-      "description": "requestHash reference \u2014 hints Standard request path"
+      "description": "requestHash reference"
     },
     {
       "name": "StandardIntegrityManager",
