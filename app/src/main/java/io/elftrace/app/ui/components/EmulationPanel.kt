@@ -587,13 +587,8 @@ private fun EmuNativeRow(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val displayName = if (native.`class` != null) {
-            "${native.`class`}::${native.name}"
-        } else {
-            native.name
-        }
         Text(
-            text = displayName,
+            text = native.displayName,
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
@@ -722,8 +717,7 @@ internal fun buildEmulationReportText(report: EmulationReport, arch: EmuArch): S
     if (report.registered_natives.isNotEmpty()) {
         sb.appendLine("\nRegistered Natives (${report.registered_natives.size}):")
         report.registered_natives.forEach { native ->
-            val scope = if (native.`class` != null) "${native.`class`}::" else ""
-            sb.appendLine("  $scope${native.name} ${native.signature} -> 0x${"%08X".format(native.address)}")
+            sb.appendLine("  ${native.displayName} ${native.signature} -> 0x${"%08X".format(native.address)}")
         }
     }
 

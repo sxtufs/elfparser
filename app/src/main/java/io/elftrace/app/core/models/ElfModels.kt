@@ -363,8 +363,12 @@ data class EmuJniCall(
 data class EmuRegisteredNative(
     val name: String = "",
     val signature: String = "",
-    val address: Long = 0
-)
+    val address: Long = 0,
+    val class_name: String? = null
+) {
+    val displayName: String
+        get() = if (!class_name.isNullOrEmpty()) "$class_name::$name" else name
+}
 
 /** The JNI table handed to a JNI_OnLoad/Java_* native, and what it answered. */
 data class EmuJniDispatch(
