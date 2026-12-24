@@ -6523,11 +6523,12 @@ pub fn emulate_function(
                 JniTable::Vm => jni_vm_handle,
                 JniTable::Env => jni_env_handle,
             };
-            if table == JniTable::Env {
-                // Standard JNI calling convention:
+            if table == JniTable::Env && opts.input_buffer.is_some() {
+                // When an input buffer is provided to a JNI function (e.g. executeVM(bytes, args)):
                 // x0: JNIEnv*
                 // x1: jclass or jobject thiz
-                // x2: jbyteArray (if an input buffer was provided)
+                // x2: jbyteArray
+                // x3: jobjectArray args (with slot 0 = Context object)
                 registers.clear();
                 registers.push(pointer);
                 registers.push(JNI_CLASS_HANDLE_BASE);
@@ -6542,22 +6543,21 @@ pub fn emulate_function(
                         }
                         registers.push(handle);
                     }
-                }
-                // Provide valid Object[] args for arg3 (with slot 0 = Context object):
-                let ptr_size = if guest.kind().is_32bit() { 4 } else { 8 };
-                let mut calls = jni_calls.borrow_mut();
-                if let Ok(args_handle) = jni_new_array(&mut calls, 16, ptr_size, "ObjectArray") {
-                    let ctx_handle = JNI_OBJECT_HANDLE_BASE;
-                    let idx = (args_handle ^ JNI_ARRAY_HANDLE_BASE) as usize;
-                    if let Some(arr) = calls.arrays.get(idx) {
-                        let bytes: Vec<u8> = if ptr_size == 4 {
-                            (ctx_handle as u32).to_le_bytes().to_vec()
-                        } else {
-                            ctx_handle.to_le_bytes().to_vec()
-                        };
-                        let _ = emu.mem_write(arr.data, &bytes);
+                    let ptr_size = if guest.kind().is_32bit() { 4 } else { 8 };
+                    if let Ok(args_handle) = jni_new_array(&mut calls, 16, ptr_size, "ObjectArray")
+                    {
+                        let ctx_handle = JNI_OBJECT_HANDLE_BASE;
+                        let idx = (args_handle ^ JNI_ARRAY_HANDLE_BASE) as usize;
+                        if let Some(arr) = calls.arrays.get(idx) {
+                            let bytes: Vec<u8> = if ptr_size == 4 {
+                                (ctx_handle as u32).to_le_bytes().to_vec()
+                            } else {
+                                ctx_handle.to_le_bytes().to_vec()
+                            };
+                            let _ = emu.mem_write(arr.data, &bytes);
+                        }
+                        registers.push(args_handle);
                     }
-                    registers.push(args_handle);
                 }
             } else {
                 registers.insert(0, pointer);
