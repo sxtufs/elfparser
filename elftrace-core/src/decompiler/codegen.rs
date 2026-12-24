@@ -179,10 +179,22 @@ impl<'a> CodeGenerator<'a> {
     pub fn generate_c_pseudocode(&self, func: &IrFunction) -> String {
         let mut out = String::new();
 
+        let registered_jni = self.ctx.syms_map.get(&func.start_address).and_then(|s| {
+            if s.jni_method.is_some() || s.json.is_some() {
+                Some((
+                    s.jni_class.as_deref().unwrap_or(""),
+                    s.jni_method.as_deref().unwrap_or(&s.sym),
+                    s.json.as_deref().unwrap_or(""),
+                ))
+            } else {
+                None
+            }
+        });
+
         self.jni_ctx.set(
             if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
                 JniCtx::Vm
-            } else if func.name.starts_with("Java_") {
+            } else if func.name.starts_with("Java_") || registered_jni.is_some() {
                 JniCtx::Env
             } else {
                 JniCtx::None
@@ -201,6 +213,18 @@ impl<'a> CodeGenerator<'a> {
             }
             if func.name == "JNI_OnUnload" {
                 func.ret_type = IrType::Void;
+            }
+        } else if registered_jni.is_some() {
+            for (i, p) in func.inferred_params.iter_mut().enumerate() {
+                if i == 0 {
+                    p.name = "env_".to_string();
+                    p.is_ptr = true;
+                } else if i == 1 {
+                    p.name = "thiz_".to_string();
+                    p.is_ptr = true;
+                } else {
+                    p.name = format!("a{}", i);
+                }
             }
         }
         self.literalize_string_assignments(&mut func);
@@ -296,21 +320,39 @@ impl<'a> CodeGenerator<'a> {
         param_reg_map.extend(reg_aliases);
 
         // Signature.
-        let is_jni = func.name.contains("JNI_OnLoad") || func.name.starts_with("Java_");
+        let is_jni = func.name.contains("JNI_OnLoad")
+            || func.name.starts_with("Java_")
+            || registered_jni.is_some();
 
         // `JNI_OnLoad`/`JNI_OnUnload` are declared exactly as `jni.h` declares
         // them, whatever the inferred return/parameter types say.
         let known_signature = match func.name.as_str() {
-            "JNI_OnLoad" => Some(("jint", "JavaVM *vm, void *reserved")),
-            "JNI_OnUnload" => Some(("void", "JavaVM *vm, void *reserved")),
-            _ => None,
+            "JNI_OnLoad" => Some(("jint".to_string(), "JavaVM *vm, void *reserved".to_string())),
+            "JNI_OnUnload" => Some(("void".to_string(), "JavaVM *vm, void *reserved".to_string())),
+            _ => {
+                if let Some((_, _, sig)) = registered_jni {
+                    if let Some((ret_ty, jni_params)) = parse_jni_signature(sig) {
+                        let params = if jni_params.is_empty() {
+                            "JNIEnv *env, jobject thiz".to_string()
+                        } else {
+                            format!("JNIEnv *env, jobject thiz, {}", jni_params.join(", "))
+                        };
+                        Some((ret_ty, params))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
         };
         let ret_c = known_signature
-            .map(|(r, _)| r.to_string())
+            .as_ref()
+            .map(|(r, _)| r.clone())
             .unwrap_or_else(|| func.ret_type.to_c_type().to_string());
 
-        let params_str = if let Some((_, params)) = known_signature {
-            params.to_string()
+        let params_str = if let Some((_, ref params)) = known_signature {
+            params.clone()
         } else if is_jni {
             func.inferred_params
                 .iter()
@@ -339,18 +381,39 @@ impl<'a> CodeGenerator<'a> {
             params_str
         };
 
-        // The fixed JNI signature needs `jint` and `JavaVM`, which `jni.h`
-        // provides on device; declare them here so the output stays
-        // self-contained.
-        if known_signature.is_some() {
-            out.push_str("typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n");
+        // Standard JNI types and pointers so the decompiled signature is self-contained.
+        if known_signature.is_some() || registered_jni.is_some() {
+            out.push_str(
+                "typedef uint8_t jboolean;\ntypedef int8_t jbyte;\ntypedef uint16_t jchar;\ntypedef int16_t jshort;\ntypedef int32_t jint;\ntypedef int64_t jlong;\ntypedef float jfloat;\ntypedef double jdouble;\ntypedef void* jobject;\ntypedef jobject jclass;\ntypedef jobject jstring;\ntypedef jobject jarray;\ntypedef jarray jbooleanArray;\ntypedef jarray jbyteArray;\ntypedef jarray jcharArray;\ntypedef jarray jshortArray;\ntypedef jarray jintArray;\ntypedef jarray jlongArray;\ntypedef jarray jfloatArray;\ntypedef jarray jdoubleArray;\ntypedef jarray jobjectArray;\ntypedef struct JNIEnv JNIEnv;\ntypedef struct JavaVM JavaVM;\n\n",
+            );
         }
-        out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_decl));
-        if known_signature.is_some() {
+
+        let fn_display_name = if let Some((cls, m_name, _)) = registered_jni {
+            if !cls.is_empty() {
+                let clean_cls = cls.replace('/', ".");
+                format!("{clean_cls}::{m_name}")
+            } else {
+                m_name.to_string()
+            }
+        } else {
+            func.name.clone()
+        };
+
+        out.push_str(&format!(
+            "{} {}({}) {{\n",
+            ret_c, fn_display_name, params_decl
+        ));
+        if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
             out.push_str(
                 "    int64_t vm_ = (int64_t)(uintptr_t)vm;\n    \
                  int64_t reserved_ = (int64_t)(uintptr_t)reserved;\n    \
                  (void)vm_;\n    (void)reserved_;\n\n",
+            );
+        } else if registered_jni.is_some() {
+            out.push_str(
+                "    int64_t env_ = (int64_t)(uintptr_t)env;\n    \
+                 int64_t thiz_ = (int64_t)(uintptr_t)thiz;\n    \
+                 (void)env_;\n    (void)thiz_;\n\n",
             );
         }
 
@@ -1582,6 +1645,82 @@ fn jni_version_comment(val: u64) -> Option<&'static str> {
         0x0001_0004 => Some("/* JNI_VERSION_1_4 */"),
         _ => None,
     }
+}
+
+fn jni_type_to_c(sig: &str) -> (&'static str, usize) {
+    let bytes = sig.as_bytes();
+    if bytes.is_empty() {
+        return ("void", 0);
+    }
+    match bytes[0] {
+        b'V' => ("void", 1),
+        b'Z' => ("jboolean", 1),
+        b'B' => ("jbyte", 1),
+        b'C' => ("jchar", 1),
+        b'S' => ("jshort", 1),
+        b'I' => ("jint", 1),
+        b'J' => ("jlong", 1),
+        b'F' => ("jfloat", 1),
+        b'D' => ("jdouble", 1),
+        b'[' => {
+            if bytes.len() > 1 {
+                match bytes[1] {
+                    b'Z' => ("jbooleanArray", 2),
+                    b'B' => ("jbyteArray", 2),
+                    b'C' => ("jcharArray", 2),
+                    b'S' => ("jshortArray", 2),
+                    b'I' => ("jintArray", 2),
+                    b'J' => ("jlongArray", 2),
+                    b'F' => ("jfloatArray", 2),
+                    b'D' => ("jdoubleArray", 2),
+                    b'L' => {
+                        let end = sig.find(';').unwrap_or(sig.len() - 1);
+                        ("jobjectArray", end + 1)
+                    }
+                    _ => ("jarray", 2),
+                }
+            } else {
+                ("jarray", 1)
+            }
+        }
+        b'L' => {
+            let end = sig.find(';').unwrap_or(sig.len() - 1);
+            let class_name = &sig[1..end];
+            let c_ty = match class_name {
+                "java/lang/String" => "jstring",
+                "java/lang/Class" => "jclass",
+                "java/lang/Throwable" => "jthrowable",
+                _ => "jobject",
+            };
+            (c_ty, end + 1)
+        }
+        _ => ("jobject", 1),
+    }
+}
+
+pub(crate) fn parse_jni_signature(sig: &str) -> Option<(String, Vec<String>)> {
+    if !sig.starts_with('(') {
+        return None;
+    }
+    let close = sig.find(')')?;
+    let param_slice = &sig[1..close];
+    let ret_slice = &sig[close + 1..];
+
+    let mut params = Vec::new();
+    let mut i = 0;
+    let mut arg_idx = 2;
+    while i < param_slice.len() {
+        let (c_ty, consumed) = jni_type_to_c(&param_slice[i..]);
+        if consumed == 0 {
+            break;
+        }
+        params.push(format!("{} a{}", c_ty, arg_idx));
+        arg_idx += 1;
+        i += consumed;
+    }
+
+    let (ret_ty, _) = jni_type_to_c(ret_slice);
+    Some((ret_ty.to_string(), params))
 }
 
 /// Inline comment naming the JNI vtable slot a load reads, given the interface
