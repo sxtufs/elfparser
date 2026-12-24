@@ -959,6 +959,17 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                     options.jni = Some("env".to_string());
                 }
             }
+            if let Some(buf_hex) = args_json.get("input_buffer_hex").and_then(|v| v.as_str()) {
+                if let Ok(bytes) = hex::decode(buf_hex.trim()) {
+                    options.input_buffer = Some(bytes);
+                }
+            } else if let Some(buf_path) =
+                args_json.get("input_buffer_path").and_then(|v| v.as_str())
+            {
+                if let Ok(bytes) = std::fs::read(buf_path) {
+                    options.input_buffer = Some(bytes);
+                }
+            }
             options.construct_this = args_json
                 .get("construct_this")
                 .and_then(|v| v.as_bool())

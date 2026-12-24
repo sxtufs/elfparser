@@ -197,6 +197,33 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = bufferInput,
+                    onValueChange = { bufferInput = it },
+                    label = { Text("Input buffer / Asset") },
+                    placeholder = {
+                        Text(
+                            if (name?.contains("executeVM") == true) "e.g. /sdcard/Download/StKn20FQW2Av2njZ"
+                            else "Hex bytes or file path"
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    )
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (name?.contains("executeVM") == true) "Passes byteCode asset into executeVM for decryption"
+                    else "Passed as input byte array or memory buffer",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
                 if (pathToOffset != null) {
                     Spacer(Modifier.height(12.dp))
                     PanelLabel("TARGET", colors)
