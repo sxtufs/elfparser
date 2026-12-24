@@ -1176,12 +1176,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },
                         onClose = { showEmulateDialog = false },
-                        onDumpMemory = {
-                            viewModel.dumpUnpackedElf(context) { outcome ->
+                        onDumpMemory = { report ->
+                            viewModel.dumpUnpackedElf(context, report) { outcome ->
                                 when (outcome) {
                                     is ELFTraceViewModel.SaveOutcome.Public -> Toast.makeText(
                                         context,
-                                        "Saved unpacked binary to ${outcome.path}",
+                                        "Saved unpacked binary & strings to ${outcome.path}",
                                         Toast.LENGTH_LONG
                                     ).show()
                                     else -> Toast.makeText(
