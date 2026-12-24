@@ -357,7 +357,7 @@ fun EmulationPanel(
                 )
             }
         } else {
-            EmuResultHeader(current, name, showContext, colors)
+            EmuResultHeader(current, name, showContext, arch, colors)
             val body: @Composable ColumnScope.() -> Unit = {
                 EmuResultBody(
                     current = current,
@@ -384,13 +384,7 @@ fun EmulationPanel(
                 body()
                 Spacer(Modifier.height(14.dp))
             }
-            EmuResultFooter(
-                colors = colors,
-                running = running,
-                report = current,
-                arch = arch,
-                onClose = onClose
-            ) { report = null }
+            EmuResultFooter(colors, running, onClose) { report = null }
         }
     }
 }
@@ -401,18 +395,45 @@ private fun EmuResultHeader(
     current: EmulationReport,
     name: String?,
     showContext: Boolean,
+    arch: EmuArch,
     colors: ELFTraceColors
 ) {
-    Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    if (showContext && name != null) {
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = name + "  ·  0x" + "%08X".format(current.function),
-            color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            maxLines = 1
-        )
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (showContext && name != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = name + "  ·  0x" + "%08X".format(current.function),
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(
+            onClick = {
+                val text = buildEmulationReportText(current, arch)
+                clipboard.setText(AnnotatedString(text))
+                Toast.makeText(context, "Report copied to clipboard", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                Icons.Default.ContentCopy,
+                contentDescription = "Copy Report",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
     Spacer(Modifier.height(10.dp))
 }
@@ -560,6 +581,8 @@ private fun EmuResultBody(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp, bottom = 1.dp)
                     )
                 }
@@ -659,41 +682,14 @@ private fun EmuShowToggle(text: String, colors: ELFTraceColors, onClick: () -> U
 private fun EmuResultFooter(
     colors: ELFTraceColors,
     running: Boolean,
-    report: EmulationReport? = null,
-    arch: EmuArch = EmuArch.UNKNOWN,
     onClose: (() -> Unit)?,
     onRunAgain: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (report != null) {
-            OutlinedButton(
-                onClick = {
-                    val text = buildEmulationReportText(report, arch)
-                    clipboard.setText(AnnotatedString(text))
-                    Toast.makeText(context, "Report copied to clipboard", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.height(36.dp),
-                shape = RoundedCornerShape(9.dp),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
-                border = BorderStroke(1.dp, colors.border)
-            ) {
-                Icon(
-                    Icons.Default.ContentCopy,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text("Copy", color = colors.textSecondary, fontSize = 12.5.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-        }
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,
