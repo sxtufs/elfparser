@@ -234,6 +234,14 @@ impl<'a> CodeGenerator<'a> {
             "{}\n",
             c_comment(&format!("Function: {}", func.name))
         ));
+        if let Some((cls, m_name, sig)) = registered_jni {
+            if !cls.is_empty() {
+                out.push_str(&format!(
+                    "{}\n",
+                    c_comment(&format!("JNI Method: {cls}::{m_name} {sig}"))
+                ));
+            }
+        }
         out.push_str(&format!(
             "{}\n\n",
             c_comment(&format!(
@@ -381,19 +389,18 @@ impl<'a> CodeGenerator<'a> {
             params_str
         };
 
-        // Standard JNI types and pointers so the decompiled signature is self-contained.
-        if known_signature.is_some() || registered_jni.is_some() {
-            out.push_str(
-                "typedef uint8_t jboolean;\ntypedef int8_t jbyte;\ntypedef uint16_t jchar;\ntypedef int16_t jshort;\ntypedef int32_t jint;\ntypedef int64_t jlong;\ntypedef float jfloat;\ntypedef double jdouble;\ntypedef void* jobject;\ntypedef jobject jclass;\ntypedef jobject jstring;\ntypedef jobject jarray;\ntypedef jarray jbooleanArray;\ntypedef jarray jbyteArray;\ntypedef jarray jcharArray;\ntypedef jarray jshortArray;\ntypedef jarray jintArray;\ntypedef jarray jlongArray;\ntypedef jarray jfloatArray;\ntypedef jarray jdoubleArray;\ntypedef jarray jobjectArray;\ntypedef struct JNIEnv JNIEnv;\ntypedef struct JavaVM JavaVM;\n\n",
-            );
+        // The fixed JNI signature needs `jint` and `JavaVM`, which `jni.h`
+        // provides on device; declare them here so the output stays
+        // self-contained.
+        if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
+            out.push_str("typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n");
         }
 
-        let fn_display_name = if let Some((cls, m_name, _)) = registered_jni {
-            if !cls.is_empty() {
-                let clean_cls = cls.replace('/', ".");
-                format!("{clean_cls}::{m_name}")
-            } else {
+        let fn_display_name = if let Some((_, m_name, _)) = registered_jni {
+            if is_valid_c_ident(m_name) {
                 m_name.to_string()
+            } else {
+                func.name.clone()
             }
         } else {
             func.name.clone()
@@ -408,12 +415,6 @@ impl<'a> CodeGenerator<'a> {
                 "    int64_t vm_ = (int64_t)(uintptr_t)vm;\n    \
                  int64_t reserved_ = (int64_t)(uintptr_t)reserved;\n    \
                  (void)vm_;\n    (void)reserved_;\n\n",
-            );
-        } else if registered_jni.is_some() {
-            out.push_str(
-                "    int64_t env_ = (int64_t)(uintptr_t)env;\n    \
-                 int64_t thiz_ = (int64_t)(uintptr_t)thiz;\n    \
-                 (void)env_;\n    (void)thiz_;\n\n",
             );
         }
 

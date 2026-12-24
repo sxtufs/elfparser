@@ -338,50 +338,7 @@ unsafe fn handle_save(env: &mut JNIEnv, handle: jlong) -> jbyteArray {
         }
         j_arr
     });
-    saved.unwrap_or_else(std::ptr::null_mut)
-}
-
-unsafe fn handle_dump_unpacked(env: &mut JNIEnv, handle: jlong) -> jbyteArray {
-    if handle == 0 {
-        return env.new_byte_array(0).unwrap().as_raw();
-    }
-    let saved = with_ctx(handle, |ctx| -> jbyteArray {
-        let mut unpacked_raw = ctx.raw.to_vec();
-        if let Ok(dyn_mem) = ctx.dynamic_memory.read() {
-            for (&vaddr, bytes) in dyn_mem.iter() {
-                if let Some(file_offset) = ctx.vaddr_to_offset(vaddr) {
-                    let file_off = file_offset as usize;
-                    if file_off < unpacked_raw.len() {
-                        let copy_len = bytes.len().min(unpacked_raw.len() - file_off);
-                        unpacked_raw[file_off..file_off + copy_len]
-                            .copy_from_slice(&bytes[..copy_len]);
-                    }
-                }
-            }
-        }
-
-        let len = unpacked_raw.len();
-        if len > i32::MAX as usize {
-            return std::ptr::null_mut();
-        }
-        let j_arr = match env.new_byte_array(len as i32) {
-            Ok(a) => a,
-            Err(_) => return std::ptr::null_mut(),
-        };
-        let j_arr = j_arr.as_raw();
-        if len > 0 {
-            let signed_slice: &[i8] =
-                std::slice::from_raw_parts(unpacked_raw.as_ptr() as *const i8, len);
-            if env
-                .set_byte_array_region(jni::objects::JByteArray::from_raw(j_arr), 0, signed_slice)
-                .is_err()
-            {
-                return std::ptr::null_mut();
-            }
-        }
-        j_arr
-    });
-    saved.unwrap_or_else(std::ptr::null_mut)
+    saved.unwrap_or_else(|| env.new_byte_array(0).unwrap().as_raw())
 }
 
 unsafe fn handle_finalize(handle: jlong) {
@@ -744,15 +701,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_save0(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dumpUnpackedElf0(
-    mut env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) -> jbyteArray {
-    handle_dump_unpacked(&mut env, handle)
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
     env: JNIEnv,
     _class: JClass,
@@ -1019,9 +967,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             ) {
                 Ok(run) => {
                     for (addr, bytes) in &run.carved_code {
-                        ctx.insert_dynamic_bytes(*addr, bytes.clone());
-                    }
-                    for (addr, bytes) in &run.unpacked_memory {
                         ctx.insert_dynamic_bytes(*addr, bytes.clone());
                     }
                     for reg in &run.registered_natives {

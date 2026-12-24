@@ -239,28 +239,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun dumpUnpackedElf(context: Context, onResult: (SaveOutcome) -> Unit) {
-        viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value ?: run {
-                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
-                return@launch
-            }
-            val bytes = b.dumpUnpackedElf()
-            if (bytes.isEmpty()) {
-                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
-                return@launch
-            }
-            val origName = currentFileName.value.ifEmpty { "libtarget.so" }.removeSuffix(".so")
-            val unpackedFileName = "${origName}.unpacked.so"
-            val outcome: SaveOutcome = try {
-                SaveOutcome.Public(BinaryExport.toDownloads(context, unpackedFileName, bytes))
-            } catch (_: Exception) {
-                SaveOutcome.Failed
-            }
-            launch(Dispatchers.Main) { onResult(outcome) }
-        }
-    }
-
     fun resolveIl2CppMetadata(path: String, onComplete: (Int) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {

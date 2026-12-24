@@ -60,8 +60,6 @@ fun EmulationPanel(
     onClose: (() -> Unit)? = null,
     /** Jump to a trace row's address in Code > Disasm. Absent = rows not tappable. */
     onOpenTrace: ((Long, String?) -> Unit)? = null,
-    /** Export unpacked/decrypted binary memory to Download/ folder. */
-    onDumpMemory: (() -> Unit)? = null,
     /** Static decision-point path to an offset. Absent = no Target field. */
     pathToOffset: ((Long, (PathToOffsetReport) -> Unit) -> Unit)? = null,
     /** Draw the `symbol · address` line under the result title. Off when the
@@ -360,7 +358,7 @@ fun EmulationPanel(
                 )
             }
         } else {
-            EmuResultHeader(current, name, showContext, arch, colors, onDumpMemory)
+            EmuResultHeader(current, name, showContext, arch, colors)
             val body: @Composable ColumnScope.() -> Unit = {
                 EmuResultBody(
                     current = current,
@@ -368,8 +366,7 @@ fun EmulationPanel(
                     colors = colors,
                     traceExpanded = traceExpanded,
                     onToggleTrace = { traceExpanded = !traceExpanded },
-                    onOpenTrace = onOpenTrace,
-                    onDumpMemory = onDumpMemory
+                    onOpenTrace = onOpenTrace
                 )
             }
             if (pinnedChrome) {
@@ -400,8 +397,7 @@ private fun EmuResultHeader(
     name: String?,
     showContext: Boolean,
     arch: EmuArch,
-    colors: ELFTraceColors,
-    onDumpMemory: (() -> Unit)? = null
+    colors: ELFTraceColors
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -424,36 +420,20 @@ private fun EmuResultHeader(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (onDumpMemory != null && current.write_bytes > 0) {
-                IconButton(
-                    onClick = onDumpMemory,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        Icons.Default.FileDownload,
-                        contentDescription = "Dump Unpacked Binary",
-                        tint = colors.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                Spacer(Modifier.width(2.dp))
-            }
-            IconButton(
-                onClick = {
-                    val text = buildEmulationReportText(current, arch)
-                    clipboard.setText(AnnotatedString(text))
-                    Toast.makeText(context, "Report copied to clipboard", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.Default.ContentCopy,
-                    contentDescription = "Copy Report",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        IconButton(
+            onClick = {
+                val text = buildEmulationReportText(current, arch)
+                clipboard.setText(AnnotatedString(text))
+                Toast.makeText(context, "Report copied to clipboard", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                Icons.Default.ContentCopy,
+                contentDescription = "Copy Report",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -541,36 +521,12 @@ private fun EmuResultBody(
                     showLabel = index == 0
                 )
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "",
-                    modifier = Modifier.width(92.dp)
-                )
-                Text(
-                    "total ${plural(current.write_bytes, "byte")}",
-                    color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                if (onDumpMemory != null) {
-                    Text(
-                        text = "Dump .so",
-                        color = colors.primary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clickable { onDumpMemory() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
-                }
-            }
+            EmuResultRow(
+                "Writes",
+                "total ${plural(current.write_bytes, "byte")}",
+                colors,
+                showLabel = false
+            )
         }
         if (current.trace.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -638,7 +594,7 @@ private fun EmuResultBody(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
