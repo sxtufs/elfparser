@@ -950,6 +950,14 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             }
             if let Some(jni) = args_json.get("jni").and_then(|v| v.as_str()) {
                 options.jni = Some(jni.to_string());
+            } else if let Some(sym) = ctx.syms_map.get(&(address as u64)) {
+                if sym.jni_method.is_some()
+                    || sym.sym.starts_with("Java_")
+                    || sym.sym.starts_with("[JNI] ")
+                    || sym.sym.contains("executeVM")
+                {
+                    options.jni = Some("env".to_string());
+                }
             }
             options.construct_this = args_json
                 .get("construct_this")
