@@ -109,6 +109,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun autoLabelJni0(handle: Long): Int
         @JvmStatic private external fun write0(handle: Long, address: Long, bytes: ByteArray): Boolean
         @JvmStatic private external fun save0(handle: Long): ByteArray
+        @JvmStatic private external fun dumpUnpackedElf0(handle: Long): ByteArray
         @JvmStatic private external fun readBytes0(handle: Long, address: Long, length: Int): ByteArray
 
         // Native Cross-References (XREF) & Call Hierarchy
@@ -276,6 +277,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
     fun saveBinary(): ByteArray {
         return save0(handle)
+    }
+
+    fun dumpUnpackedElf(): ByteArray {
+        return dumpUnpackedElf0(handle)
     }
 
     fun readBytes(address: Long, length: Int = 1024): ByteArray {
