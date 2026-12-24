@@ -851,7 +851,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(2.dp))

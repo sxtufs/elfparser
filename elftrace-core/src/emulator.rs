@@ -403,8 +403,6 @@ pub struct Emulation {
     pub registered_natives: Vec<RegisteredNative>,
     /// Dynamically carved/unpacked executable memory captured during emulation.
     pub carved_code: Vec<(u64, Vec<u8>)>,
-    /// Unpacked memory writes (excluding stack) captured from the emulated process.
-    pub unpacked_memory: Vec<(u64, Vec<u8>)>,
 }
 
 /// One method a `RegisterNatives` call bound to a guest address.
@@ -6648,37 +6646,6 @@ pub fn emulate_function(
             }
         }
     }
-
-    let is_stack = |addr: u64| -> bool {
-        let (stack_start, stack_len) = if guest.kind().is_32bit() {
-            (STACK_BASE_32, STACK_SIZE)
-        } else {
-            (STACK_BASE, STACK_SIZE)
-        };
-        addr >= stack_start && addr < stack_start + stack_len
-    };
-
-    let mut unpacked_memory: Vec<(u64, Vec<u8>)> = Vec::new();
-    let mut total_unpacked = 0usize;
-    const MAX_UNPACKED_DUMP: usize = 16 * 1024 * 1024;
-    for (start, len) in &write_ranges {
-        if is_stack(*start) {
-            continue;
-        }
-        let read_len = (*len as usize).min(MAX_UNPACKED_DUMP.saturating_sub(total_unpacked));
-        if read_len == 0 {
-            break;
-        }
-        if let Ok(bytes) = emu.mem_read_as_vec(*start, read_len) {
-            total_unpacked += bytes.len();
-            let vaddr = if bias > 0 && *start >= bias {
-                *start - bias
-            } else {
-                *start
-            };
-            unpacked_memory.push((vaddr, bytes));
-        }
-    }
     let jni_refused = jni.as_ref().map(|d| d.refused.is_some()).unwrap_or(false);
 
     let (stop_reason, returned, stop_note) = match result {
@@ -6788,7 +6755,6 @@ pub fn emulate_function(
         jni,
         registered_natives,
         carved_code,
-        unpacked_memory,
     })
 }
 
