@@ -1281,6 +1281,7 @@ enum AllocCall {
     /// (mutex, rwlock, once and attribute setup), returning 0.
     Succeeds,
     PthreadCreate,
+    PthreadCondWait,
     PthreadKeyCreate,
 }
 
@@ -2615,6 +2616,25 @@ fn service_allocator(
             }
         }
         AllocCall::Succeeds => 0,
+        AllocCall::PthreadCondWait => {
+            // In a single-threaded emulator, waiting on a condition variable that
+            // expects another worker thread to signal it causes an infinite spin loop.
+            // If x20 has an unready flag at [x20, #128], set it to 1 to simulate
+            // the background task completing its work:
+            if guest == Guest::Arm64 {
+                if let Ok(x20) = uc.reg_read(RegisterARM64::X20) {
+                    if x20 != 0 {
+                        let flag_addr = x20.wrapping_add(128);
+                        let mut val = [0u8; 8];
+                        if uc.mem_read(flag_addr, &mut val).is_ok() && u64::from_le_bytes(val) == 0
+                        {
+                            let _ = uc.mem_write(flag_addr, &1u64.to_le_bytes());
+                        }
+                    }
+                }
+            }
+            0
+        }
         AllocCall::Cxa => 0,
         AllocCall::CxaGuardAcquire => {
             let guard_ptr = call_arg(uc, guest, 0);
