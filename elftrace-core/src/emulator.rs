@@ -6395,6 +6395,25 @@ pub fn emulate_function(
                 JniTable::Env => jni_env_handle,
             };
             registers.insert(0, pointer);
+            if table == JniTable::Env {
+                if registers.len() == 1 {
+                    registers.push(JNI_CLASS_HANDLE_BASE);
+                }
+                if let Some(bytes) = &opts.input_buffer {
+                    if registers.len() == 2 {
+                        let mut calls = jni_calls.borrow_mut();
+                        if let Ok(handle) =
+                            jni_new_array(&mut calls, bytes.len() as u64, 1, "ByteArray")
+                        {
+                            let idx = (handle ^ JNI_ARRAY_HANDLE_BASE) as usize;
+                            if let Some(arr) = calls.arrays.get(idx) {
+                                let _ = emu.mem_write(arr.data, bytes);
+                            }
+                            registers.push(handle);
+                        }
+                    }
+                }
+            }
             jni = Some(JniDispatch {
                 table: match table {
                     JniTable::Vm => "vm".to_string(),
