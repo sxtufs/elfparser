@@ -1064,16 +1064,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         warnings.push(serde_json::json!(note));
                     }
                     serde_json::json!({
-                        "function": run.function,
+                        "function": run.function as i64,
                         "returned": run.returned,
                         "stop_reason": run.stop_reason,
                         "fault": run.fault.as_ref().map(|fault| serde_json::json!({
                             "access": fault.access,
-                            "address": fault.address,
-                            "pc": fault.pc,
+                            "address": fault.address as i64,
+                            "pc": fault.pc as i64,
                         })),
-                        "return_value": run.return_value,
-                        "arg_registers": run.arg_registers,
+                        "return_value": run.return_value as i64,
+                        "arg_registers": run.arg_registers.iter().map(|&v| v as i64).collect::<Vec<_>>(),
                         "imports_called": run
                             .imports_called
                             .iter()
@@ -1082,14 +1082,14 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         "writes": run
                             .writes
                             .iter()
-                            .map(|(addr, end)| serde_json::json!({"address": addr, "size": end - addr}))
+                            .map(|(addr, end)| serde_json::json!({"address": *addr as i64, "size": end - addr}))
                             .collect::<Vec<_>>(),
                         "write_bytes": run.write_bytes,
                         "trace": run
                             .trace
                             .iter()
                             .map(|step| serde_json::json!({
-                                "address": step.address,
+                                "address": step.address as i64,
                                 "symbol": step.symbol,
                                 "kind": step.kind,
                                 "count": step.count,
@@ -1098,7 +1098,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         "trace_dropped": run.trace_dropped,
                         "strings": run.strings,
                         "return_string": run.return_string,
-                        "constructed": run.constructed,
+                        "constructed": run.constructed.map(|c| c as i64),
                         "jni": run.jni.as_ref().map(|jni| serde_json::json!({
                             "table": jni.table,
                             "live_vm": jni.live_vm,
@@ -1115,7 +1115,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             .map(|native| serde_json::json!({
                                 "name": native.name,
                                 "signature": native.signature,
-                                "address": native.address,
+                                "address": native.address as i64,
                                 "class_name": native.class,
                             }))
                             .collect::<Vec<_>>(),
