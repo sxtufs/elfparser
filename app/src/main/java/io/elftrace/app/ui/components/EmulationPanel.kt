@@ -586,35 +586,18 @@ private fun EmuResultBody(
             val grouped = shownNatives.groupBy { it.class_name }
             grouped.forEach { (className, methods) ->
                 if (!className.isNullOrEmpty()) {
-                    val simpleName = className.substringAfterLast('/').substringAfterLast('.')
-                    val pkg = className.substringBeforeLast('/', "").replace('/', '.')
-                    Row(
+                    Text(
+                        text = className.replace('/', '.'),
+                        color = colors.primary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Text(
-                            text = simpleName,
-                            color = colors.primary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (pkg.isNotEmpty()) {
-                            Text(
-                                text = " · $pkg",
-                                color = colors.textSecondary.copy(alpha = 0.6f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .padding(start = 4.dp)
-                                    .weight(1f, fill = false)
-                            )
-                        }
-                    }
+                            .padding(top = 6.dp, bottom = 2.dp)
+                    )
                 }
                 methods.forEach { native ->
                     EmuNativeRow(native, colors, onOpenNative = { addr, nName ->
