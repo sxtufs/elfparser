@@ -961,7 +961,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             }
             if let Some(buf_hex) = args_json.get("input_buffer_hex").and_then(|v| v.as_str()) {
                 let clean: String = buf_hex.chars().filter(|c| !c.is_whitespace()).collect();
-                if clean.len() % 2 == 0 {
+                if clean.len() & 1 == 0 {
                     let bytes: Option<Vec<u8>> = (0..clean.len())
                         .step_by(2)
                         .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).ok())
