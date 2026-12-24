@@ -283,12 +283,12 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     emulate = viewModel::emulateFunction,
                     pathToOffset = viewModel::pathToOffset,
                     showContext = false,
-                    onDumpMemory = { report ->
-                        viewModel.dumpUnpackedElf(context, report) { outcome ->
+                    onDumpMemory = {
+                        viewModel.dumpUnpackedElf(context) { outcome ->
                             when (outcome) {
                                 is ELFTraceViewModel.SaveOutcome.Public -> Toast.makeText(
                                     context,
-                                    "Saved unpacked binary & strings to ${outcome.path}",
+                                    "Saved unpacked binary to ${outcome.path}",
                                     Toast.LENGTH_LONG
                                 ).show()
                                 else -> Toast.makeText(

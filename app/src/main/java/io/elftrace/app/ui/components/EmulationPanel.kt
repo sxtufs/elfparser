@@ -61,7 +61,7 @@ fun EmulationPanel(
     /** Jump to a trace row's address in Code > Disasm. Absent = rows not tappable. */
     onOpenTrace: ((Long, String?) -> Unit)? = null,
     /** Export unpacked/decrypted binary memory to Download/ folder. */
-    onDumpMemory: ((EmulationReport) -> Unit)? = null,
+    onDumpMemory: (() -> Unit)? = null,
     /** Static decision-point path to an offset. Absent = no Target field. */
     pathToOffset: ((Long, (PathToOffsetReport) -> Unit) -> Unit)? = null,
     /** Draw the `symbol · address` line under the result title. Off when the
@@ -401,7 +401,7 @@ private fun EmuResultHeader(
     showContext: Boolean,
     arch: EmuArch,
     colors: ELFTraceColors,
-    onDumpMemory: ((EmulationReport) -> Unit)? = null
+    onDumpMemory: (() -> Unit)? = null
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -427,7 +427,7 @@ private fun EmuResultHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onDumpMemory != null && current.write_bytes > 0) {
                 IconButton(
-                    onClick = { onDumpMemory(current) },
+                    onClick = onDumpMemory,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
@@ -468,7 +468,7 @@ private fun EmuResultBody(
     traceExpanded: Boolean,
     onToggleTrace: () -> Unit,
     onOpenTrace: ((Long, String?) -> Unit)?,
-    onDumpMemory: ((EmulationReport) -> Unit)? = null
+    onDumpMemory: (() -> Unit)? = null
 ) {
     if (current.error != null) {
         Text(
@@ -566,7 +566,7 @@ private fun EmuResultBody(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clickable { onDumpMemory(current) }
+                            .clickable { onDumpMemory() }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
