@@ -71,6 +71,10 @@ class EmulationTextTest {
             "Stopped reading unmapped memory at 0x28",
             stopLine("error: READ_UNMAPPED", 0x28)
         )
+        assertEquals(
+            "Stopped reading unmapped memory at 0x000B431C",
+            stopLine("error: READ_UNMAPPED", 0x8, 0x000b431cL)
+        )
         assertEquals("Stopped on unmapped memory at 0x0", stopLine("unmapped_access", 0))
         assertEquals(
             "a clean finish has no fault to place",
