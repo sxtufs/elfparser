@@ -568,23 +568,53 @@ private fun EmuResultBody(
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = colors.border)
             Spacer(Modifier.height(8.dp))
-            PanelLabel("REGISTERED NATIVES · ${registered.size}", colors)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PanelLabel("REGISTERED NATIVES", colors)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = plural(registered.size, "method"),
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             var nativesExpanded by remember(current.function) { mutableStateOf(false) }
             val shownNatives = if (nativesExpanded) registered else registered.take(NATIVE_PREVIEW_ROWS)
             val grouped = shownNatives.groupBy { it.class_name }
             grouped.forEach { (className, methods) ->
                 if (!className.isNullOrEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = className.replace('/', '.'),
-                        color = colors.primary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 1.dp)
-                    )
+                    val simpleName = className.substringAfterLast('/').substringAfterLast('.')
+                    val pkg = className.substringBeforeLast('/', "").replace('/', '.')
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(
+                            text = simpleName,
+                            color = colors.primary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (pkg.isNotEmpty()) {
+                            Text(
+                                text = " · $pkg",
+                                color = colors.textSecondary.copy(alpha = 0.6f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .weight(1f, fill = false)
+                            )
+                        }
+                    }
                 }
                 methods.forEach { native ->
                     EmuNativeRow(native, colors, onOpenNative = { addr, nName ->
