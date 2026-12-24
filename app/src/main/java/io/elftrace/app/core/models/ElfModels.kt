@@ -421,6 +421,8 @@ data class EmulationReport(
     /** The JNI table handed to a JNI entry point, absent when the function got none. */
     val jni: EmuJniDispatch? = null,
     val registered_natives: List<EmuRegisteredNative> = emptyList(),
+    val pairip_strings: Map<String, String> = emptyMap(),
+    val pairip_methods: Map<String, String> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val summary: String = "",
     val error: String? = null
