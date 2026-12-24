@@ -654,7 +654,7 @@ fn emulate_arm64_arch_insn(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
 }
 
 /// Handle a Linux ARM64 syscall (SVC #0) during emulation.
-fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<EmuState>>) {
+fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<State>>) {
     let nr = uc.reg_read(RegisterARM64::X8).unwrap_or(0);
     let a1 = uc.reg_read(RegisterARM64::X1).unwrap_or(0);
 
