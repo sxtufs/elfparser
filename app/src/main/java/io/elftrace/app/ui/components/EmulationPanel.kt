@@ -76,6 +76,7 @@ fun EmulationPanel(
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
+    var bufferInput by remember(address) { mutableStateOf("") }
     var targetInput by remember(address) { mutableStateOf("") }
     var pathLoading by remember(address) { mutableStateOf(false) }
     var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
