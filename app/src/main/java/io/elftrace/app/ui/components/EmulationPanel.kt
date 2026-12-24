@@ -79,6 +79,7 @@ fun EmulationPanel(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
+    val context = LocalContext.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
     var bufferInput by remember(address, availableAssets) {
@@ -616,8 +617,6 @@ private fun EmuResultBody(
                         Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
                     }
                 }
-            )
-        }
             )
         }
         if (current.pairip_strings.isNotEmpty()) {
