@@ -960,8 +960,15 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 }
             }
             if let Some(buf_hex) = args_json.get("input_buffer_hex").and_then(|v| v.as_str()) {
-                if let Ok(bytes) = hex::decode(buf_hex.trim()) {
-                    options.input_buffer = Some(bytes);
+                let clean: String = buf_hex.chars().filter(|c| !c.is_whitespace()).collect();
+                if clean.len() % 2 == 0 {
+                    let bytes: Option<Vec<u8>> = (0..clean.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).ok())
+                        .collect();
+                    if let Some(b) = bytes {
+                        options.input_buffer = Some(b);
+                    }
                 }
             } else if let Some(buf_path) =
                 args_json.get("input_buffer_path").and_then(|v| v.as_str())
