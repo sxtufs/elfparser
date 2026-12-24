@@ -594,16 +594,30 @@ private fun EmuResultBody(
             EmuResultRow("Return string", "\"$it\"", colors)
         }
         if (current.strings.isNotEmpty()) {
-            val clipboard = LocalClipboardManager.current
-            val context = LocalContext.current
             EmuResultRow(
                 label = "Strings",
                 value = current.strings.joinToString(" · ") { "\"$it\"" },
                 colors = colors,
                 onClick = {
-                    clipboard.setText(AnnotatedString(current.strings.joinToString("\n")))
-                    Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
+                    val root = JSONObject().apply {
+                        val arr = org.json.JSONArray()
+                        current.strings.forEach { arr.put(it) }
+                        put("decrypted_strings", arr)
+                        if (current.pairip_strings.isNotEmpty()) {
+                            put("pairip_strings", JSONObject(current.pairip_strings))
+                        }
+                    }
+                    val jsonText = root.toString(2)
+                    try {
+                        val savedPath = BinaryExport.toDownloads(context, "pairip.json", jsonText.toByteArray(Charsets.UTF_8))
+                        Toast.makeText(context, "Saved $savedPath", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        clipboard.setText(AnnotatedString(current.strings.joinToString("\n")))
+                        Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
+                    }
                 }
+            )
+        }
             )
         }
         if (current.pairip_strings.isNotEmpty()) {
