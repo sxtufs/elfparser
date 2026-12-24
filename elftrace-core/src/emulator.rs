@@ -6651,7 +6651,7 @@ pub fn emulate_function(
         }
     }
 
-    let (st_calls, st_writes, st_fault, st_write_bytes, st_notes, st_trace, st_trace_dropped) = {
+    let (st_calls, st_writes, mut st_fault, st_write_bytes, st_notes, st_trace, st_trace_dropped) = {
         let st = state.borrow();
         (
             st.by_slot.clone(),
