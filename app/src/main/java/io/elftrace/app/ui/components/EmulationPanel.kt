@@ -130,7 +130,16 @@ fun EmulationPanel(
                 if (stringInput.isNotBlank()) {
                     obj.put("stack_string", stringInput)
                 }
-                // Automatically populate string_args for Java_* JNI entrypoints
+                if (bufferInput.isNotBlank()) {
+                    val trimmed = bufferInput.trim()
+                    if (trimmed.startsWith("/") || trimmed.contains(".vmcode") || trimmed.contains("assets/")) {
+                        obj.put("input_buffer_path", trimmed)
+                    } else if (trimmed.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+                        obj.put("input_buffer_hex", trimmed)
+                    } else {
+                        obj.put("input_buffer_path", trimmed)
+                    }
+                }
                 val isJni = name?.startsWith("Java_") == true
                 if (isJni) {
                     val arr = org.json.JSONArray()
@@ -141,6 +150,17 @@ fun EmulationPanel(
                         arr.put(item)
                     }
                     obj.put("string_args", arr)
+                }
+                val jniMode = when {
+                    name?.equals("JNI_OnLoad", ignoreCase = true) == true -> "vm"
+                    name?.equals("JNI_OnUnload", ignoreCase = true) == true -> "vm"
+                    name?.startsWith("Java_") == true -> "env"
+                    name?.startsWith("[JNI] ") == true -> "env"
+                    name?.contains("executeVM") == true -> "env"
+                    else -> null
+                }
+                if (jniMode != null) {
+                    obj.put("jni", jniMode)
                 }
                 parseOffset(targetInput)?.let { obj.put("stop_at", it) }
                 if (withObject) {
