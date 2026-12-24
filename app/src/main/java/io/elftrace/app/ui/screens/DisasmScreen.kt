@@ -138,6 +138,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
     val elfInfo by viewModel.elfInfo.collectAsState()
+    val pairipAssets by viewModel.pairipAssets.collectAsState()
     val undoDepth by viewModel.undoDepth.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -1176,6 +1177,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },
                         onClose = { showEmulateDialog = false },
+                        availableAssets = pairipAssets,
+                        onExtractAsset = viewModel::extractAssetToCache,
                         onOpenTrace = { addr, sym ->
                             showEmulateDialog = false
                             viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")

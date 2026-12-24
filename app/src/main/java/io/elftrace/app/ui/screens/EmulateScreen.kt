@@ -50,6 +50,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
     val info by viewModel.elfInfo.collectAsState()
+    val pairipAssets by viewModel.pairipAssets.collectAsState()
     // Keyed on the open binary, like the Strings queries: a filter typed for one
     // file must not follow you into the next one.
     val fileName by viewModel.currentFileName.collectAsState()
@@ -283,6 +284,8 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     emulate = viewModel::emulateFunction,
                     pathToOffset = viewModel::pathToOffset,
                     showContext = false,
+                    availableAssets = pairipAssets,
+                    onExtractAsset = viewModel::extractAssetToCache,
                     onOpenTrace = { addr, sym ->
                         viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
                         viewModel.codeSubTab.value = 0
