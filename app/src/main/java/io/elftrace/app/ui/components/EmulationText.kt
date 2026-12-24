@@ -31,16 +31,9 @@ internal fun prettyStopReason(reason: String): String {
  */
 internal fun stopLine(reason: String, faultAddress: Long?, faultPc: Long? = null): String {
     val text = prettyStopReason(reason)
-    if (reason == "instruction_limit") {
-        return if (faultPc != null && faultPc != 0L) {
-            "$text at 0x${\"%08X\".format(faultPc)}"
-        } else {
-            text
-        }
-    }
     if (faultAddress == null || !isFaultStop(reason)) return text
     return if (faultPc != null && faultPc != 0L) {
-        "$text at 0x${"%08X".format(faultPc)}"
+        "$text at 0x${\"%08X\".format(faultPc)}"
     } else {
         "0x${faultAddress.toString(16).uppercase()}".let { at -> "$text at $at" }
     }
