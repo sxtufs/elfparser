@@ -162,6 +162,10 @@ fun EmulationPanel(
                 if (jniMode != null) {
                     obj.put("jni", jniMode)
                 }
+                if (name?.contains("executeVM") == true || bufferInput.isNotBlank()) {
+                    obj.put("max_instructions", 10_000_000L)
+                    obj.put("timeout_ms", 15_000L)
+                }
                 parseOffset(targetInput)?.let { obj.put("stop_at", it) }
                 if (withObject) {
                     obj.put("construct_this", true)
