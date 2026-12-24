@@ -6809,7 +6809,7 @@ pub fn emulate_function(
                 if st_fault.is_none() {
                     st_fault = Some(Fault {
                         address: at,
-                        access: "execute",
+                        access: "execute".to_string(),
                         pc: at,
                     });
                 }
