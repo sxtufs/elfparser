@@ -633,7 +633,7 @@ private fun EmuResultBody(
     }
 }
 
-/** One registered native: name, signature, bound address. */
+/** One registered native: 2-row mobile layout (name + address on row 1, full signature on row 2). */
 @Composable
 private fun EmuNativeRow(
     native: EmuRegisteredNative,
@@ -650,41 +650,42 @@ private fun EmuNativeRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
     }
-    Row(
-        modifier = rowModifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = native.name,
-            color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+    Column(modifier = rowModifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = native.name,
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "0x" + "%08X".format(native.address),
+                color = colors.address,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
         if (native.signature.isNotEmpty()) {
             Text(
                 text = native.signature,
-                color = colors.textSecondary,
+                color = colors.textSecondary.copy(alpha = 0.75f),
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                maxLines = 1,
+                fontSize = 9.5.sp,
+                lineHeight = 13.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 6.dp)
+                modifier = Modifier.padding(top = 1.dp)
             )
-        } else {
-            Spacer(Modifier.weight(1f))
         }
-        Text(
-            text = "0x" + "%08X".format(native.address),
-            color = colors.address,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.5.sp,
-            maxLines = 1,
-            modifier = Modifier.padding(start = 8.dp)
-        )
     }
 }
 
