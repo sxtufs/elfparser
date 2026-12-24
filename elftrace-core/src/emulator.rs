@@ -653,6 +653,45 @@ fn emulate_arm64_arch_insn(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
     false
 }
 
+/// Handle a Linux ARM64 syscall (SVC #0) during emulation.
+fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<EmuState>>) {
+    let nr = uc.reg_read(RegisterARM64::X8).unwrap_or(0);
+    let a1 = uc.reg_read(RegisterARM64::X1).unwrap_or(0);
+
+    let ret: u64 = match nr {
+        // __NR_close (57)
+        57 => 0,
+        // __NR_clock_gettime (113)
+        113 => {
+            if a1 != 0 {
+                let timespec = [1000u64.to_le_bytes(), 500_000_000u64.to_le_bytes()].concat();
+                let _ = uc.mem_write(a1, &timespec);
+            }
+            0
+        }
+        // __NR_getpid (172), __NR_gettid (178)
+        172 | 178 => 1000,
+        // __NR_getuid (174), __NR_geteuid (175), __NR_getgid (176), __NR_getegid (177)
+        174..=177 => 10000,
+        // __NR_prctl (167)
+        167 => 0,
+        // __NR_kill (129), __NR_tgkill (131)
+        129 | 131 => 0,
+        // __NR_sched_yield (124), __NR_nanosleep (101)
+        101 | 124 => 0,
+        // __NR_mprotect (226)
+        226 => 0,
+        other => {
+            state
+                .borrow_mut()
+                .notes
+                .push(format!("Syscall {} (0x{:x}) handled -> 0", other, other));
+            0
+        }
+    };
+    let _ = uc.reg_write(RegisterARM64::X0, ret);
+}
+
 /// Name a deliberate trap instruction at `pc`, for reporting a guest abort.
 fn trap_instruction_name(uc: &Unicorn<'_, ()>, guest: Guest, pc: u64) -> Option<String> {
     match guest {
@@ -6303,6 +6342,32 @@ pub fn emulate_function(
                         begin = pc.wrapping_add(4);
                         continue;
                     }
+
+                    // Check if Unicorn halted on a Linux syscall (SVC #0):
+                    let mut is_svc = false;
+                    let mut prev_bytes = [0u8; 4];
+                    if pc >= 4 && emu.mem_read(pc - 4, &mut prev_bytes).is_ok() {
+                        let prev_insn = u32::from_le_bytes(prev_bytes);
+                        if prev_insn & 0xFFE0_001F == 0xD400_0001 {
+                            is_svc = true;
+                        }
+                    }
+                    if !is_svc {
+                        let mut curr_bytes = [0u8; 4];
+                        if emu.mem_read(pc, &mut curr_bytes).is_ok() {
+                            let curr_insn = u32::from_le_bytes(curr_bytes);
+                            if curr_insn & 0xFFE0_001F == 0xD400_0001 {
+                                is_svc = true;
+                                let _ = emu.reg_write(RegisterARM64::PC, pc.wrapping_add(4));
+                            }
+                        }
+                    }
+                    if is_svc {
+                        handle_arm64_syscall(emu, &state);
+                        begin = emu.reg_read(RegisterARM64::PC).unwrap_or(pc);
+                        continue;
+                    }
+
                     let mut insn_bytes = [0u8; 4];
                     let _ = emu.mem_read(pc, &mut insn_bytes);
                     let insn = u32::from_le_bytes(insn_bytes);
