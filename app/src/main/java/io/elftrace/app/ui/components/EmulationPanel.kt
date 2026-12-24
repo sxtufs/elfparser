@@ -1,6 +1,8 @@
 package io.elftrace.app.ui.components
 
 import android.widget.Toast
+import org.json.JSONObject
+import io.elftrace.app.core.BinaryExport
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -502,6 +504,56 @@ private fun EmuResultBody(
                 }
             )
         }
+        if (current.pairip_strings.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = colors.border)
+            Spacer(Modifier.height(8.dp))
+            val context = LocalContext.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PanelLabel("PAIRIP STRINGS", colors)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${current.pairip_strings.size} fields",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Export pairip.json",
+                    color = colors.primary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable {
+                            val root = JSONObject().apply {
+                                put("strings", JSONObject(current.pairip_strings))
+                                put("methods", JSONObject(current.pairip_methods))
+                            }
+                            val jsonText = root.toString(2)
+                            try {
+                                val savedPath = BinaryExport.toDownloads(context, "pairip.json", jsonText.toByteArray(Charsets.UTF_8))
+                                Toast.makeText(context, "Saved $savedPath", Toast.LENGTH_LONG).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            val shown = current.pairip_strings.entries.take(5)
+            shown.forEach { (field, value) ->
+                EmuResultRow(
+                    label = field.substringAfterLast("->"),
+                    value = "\"$value\"",
+                    colors = colors
+                )
+            }
+        }
         if (current.imports_called.isNotEmpty()) {
             current.imports_called.forEachIndexed { index, call ->
                 EmuResultRow(
@@ -744,6 +796,13 @@ internal fun buildEmulationReportText(report: EmulationReport, arch: EmuArch): S
         sb.appendLine("\nRegistered Natives (${report.registered_natives.size}):")
         report.registered_natives.forEach { native ->
             sb.appendLine("  ${native.displayName} ${native.signature} -> 0x${"%08X".format(native.address)}")
+        }
+    }
+
+    if (report.pairip_strings.isNotEmpty()) {
+        sb.appendLine("\nPairip Strings (${report.pairip_strings.size}):")
+        report.pairip_strings.forEach { (field, str) ->
+            sb.appendLine("  $field = \"$str\"")
         }
     }
 

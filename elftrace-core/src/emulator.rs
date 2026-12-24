@@ -403,6 +403,10 @@ pub struct Emulation {
     pub registered_natives: Vec<RegisteredNative>,
     /// Dynamically carved/unpacked executable memory captured during emulation.
     pub carved_code: Vec<(u64, Vec<u8>)>,
+    /// Pairip / JNI field injections: "Lcom/pkg/Class;->field" -> "decrypted_string"
+    pub pairip_strings: BTreeMap<String, String>,
+    /// Pairip / JNI method reflections: "Lcom/pkg/Class;->field" -> "method_signature"
+    pub pairip_methods: BTreeMap<String, String>,
 }
 
 /// One method a `RegisterNatives` call bound to a guest address.
@@ -2905,6 +2909,10 @@ struct JniCalls {
     array_end: u64,
     /// The exception object `ThrowNew` raised, until `ExceptionClear`.
     pending_exception: Option<u64>,
+    /// Captured Pairip / JNI field injections: "Lcom/pkg/Class;->field" -> "decrypted_string"
+    pairip_strings: BTreeMap<String, String>,
+    /// Captured Pairip / JNI method reflections: "Lcom/pkg/Class;->field" -> "method_signature"
+    pairip_methods: BTreeMap<String, String>,
     /// Things worth reporting that are not a call count.
     notes: Vec<String>,
     /// Methods bound by `RegisterNatives`, kept structured for the result UI.
@@ -4075,7 +4083,51 @@ fn service_jni(
                 .push(format!("GetIntField {} -> 0 (assumed value)", member));
             (format!("GetIntField ({})", member), 0)
         }
-        (JniTable::Env, 104..=112) => {
+        (JniTable::Env, slot @ (104 | 154)) => {
+            let field_handle = call_arg(uc, guest, 2);
+            let val_handle = call_arg(uc, guest, 3);
+            let index = field_handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
+            let member_info = calls.members.get(index).cloned();
+            let note = if let Some((class, name, sig)) = &member_info {
+                let class_desc = if class.starts_with('L') && class.ends_with(';') {
+                    class.clone()
+                } else {
+                    format!("L{class};")
+                };
+                let key = format!("{class_desc}->{name}");
+                let is_static = slot == 154;
+                let prefix = if is_static {
+                    "SetStaticObjectField"
+                } else {
+                    "SetObjectField"
+                };
+
+                if sig == "Ljava/lang/String;" {
+                    if let Ok(at) = jni_string_ptr(calls, val_handle) {
+                        let bytes = read_span(uc, at, c_str_len(uc, at));
+                        let text = String::from_utf8_lossy(&bytes).into_owned();
+                        calls.pairip_strings.insert(key.clone(), text.clone());
+                        format!("{prefix} ({key} = \"{text}\")")
+                    } else {
+                        format!("{prefix} ({key})")
+                    }
+                } else if sig.contains("Method") {
+                    calls.pairip_methods.insert(key.clone(), key.clone());
+                    format!("{prefix} ({key})")
+                } else {
+                    format!("{prefix} ({key} {sig})")
+                }
+            } else {
+                let name = if slot == 154 {
+                    "SetStaticObjectField"
+                } else {
+                    "SetObjectField"
+                };
+                format!("{name} slot {slot}")
+            };
+            (note, 0)
+        }
+        (JniTable::Env, 105..=112) => {
             let handle = call_arg(uc, guest, 2);
             let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
             let member = calls
@@ -4085,7 +4137,7 @@ fn service_jni(
                 .unwrap_or_default();
             (format!("SetField ({})", member), 0)
         }
-        (JniTable::Env, 154..=162) => {
+        (JniTable::Env, 155..=162) => {
             let handle = call_arg(uc, guest, 2);
             let index = handle.wrapping_sub(JNI_MEMBER_HANDLE_BASE) as usize;
             let member = calls
@@ -6635,6 +6687,10 @@ pub fn emulate_function(
         dispatch
     });
     let registered_natives = jni_calls.borrow().registered.clone();
+    let (pairip_strings, pairip_methods) = {
+        let calls = jni_calls.borrow();
+        (calls.pairip_strings.clone(), calls.pairip_methods.clone())
+    };
     let mut carved_code: Vec<(u64, Vec<u8>)> = Vec::new();
     for reg in &registered_natives {
         let addr = reg.address & !1;
@@ -6755,6 +6811,8 @@ pub fn emulate_function(
         jni,
         registered_natives,
         carved_code,
+        pairip_strings,
+        pairip_methods,
     })
 }
 
