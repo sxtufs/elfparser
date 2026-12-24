@@ -6899,13 +6899,6 @@ pub fn emulate_function(
                 ("returned".to_string(), true, None)
             } else {
                 let at = pc.wrapping_sub(bias);
-                if st_fault.is_none() {
-                    st_fault = Some(Fault {
-                        address: at,
-                        access: "instruction_limit".to_string(),
-                        pc: at,
-                    });
-                }
                 (
                     "instruction_limit".to_string(),
                     false,
