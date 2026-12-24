@@ -555,6 +555,8 @@ private fun EmuResultBody(
     onOpenTrace: ((Long, String?) -> Unit)?,
     onDumpMemory: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     if (current.error != null) {
         Text(
             text = current.error,
@@ -623,7 +625,6 @@ private fun EmuResultBody(
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = colors.border)
             Spacer(Modifier.height(8.dp))
-            val context = LocalContext.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
