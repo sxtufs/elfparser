@@ -71,12 +71,23 @@ fun EmulationPanel(
      *  middle body. Needs a height-bounded parent (the Disasm dialog); off in
      *  the Emulate pane, which already scrolls as a page. */
     pinnedChrome: Boolean = false,
+    /** Pairip VM bytecode assets detected in the package/workspace. */
+    availableAssets: List<String> = emptyList(),
+    /** Extracts one Pairip asset to a cache file and returns its path. */
+    onExtractAsset: ((String) -> String?)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
-    var bufferInput by remember(address) { mutableStateOf("") }
+    var bufferInput by remember(address, availableAssets) {
+        val initial = if (name?.contains("executeVM") == true && availableAssets.isNotEmpty() && onExtractAsset != null) {
+            onExtractAsset(availableAssets.first()) ?: ""
+        } else {
+            ""
+        }
+        mutableStateOf(initial)
+    }
     var targetInput by remember(address) { mutableStateOf("") }
     var pathLoading by remember(address) { mutableStateOf(false) }
     var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
@@ -225,6 +236,46 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )
+                if (availableAssets.isNotEmpty() && onExtractAsset != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Detected Pairip Assets (${availableAssets.size}):",
+                        color = colors.primary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(availableAssets) { assetName ->
+                            val isSelected = bufferInput.endsWith(assetName)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) colors.primary.copy(alpha = 0.2f) else colors.card)
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) colors.primary else colors.border,
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable {
+                                        val path = onExtractAsset(assetName)
+                                        if (path != null) bufferInput = path
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = assetName,
+                                    color = if (isSelected) colors.primary else colors.textPrimary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
                 if (pathToOffset != null) {
                     Spacer(Modifier.height(12.dp))
                     PanelLabel("TARGET", colors)
