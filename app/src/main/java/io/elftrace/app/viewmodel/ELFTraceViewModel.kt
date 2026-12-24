@@ -239,7 +239,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun dumpUnpackedElf(context: Context, report: EmulationReport? = null, onResult: (SaveOutcome) -> Unit) {
+    fun dumpUnpackedElf(context: Context, onResult: (SaveOutcome) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
                 launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
@@ -253,13 +253,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val origName = currentFileName.value.ifEmpty { "libtarget.so" }.removeSuffix(".so")
             val unpackedFileName = "${origName}.unpacked.so"
             val outcome: SaveOutcome = try {
-                val savedSo = BinaryExport.toDownloads(context, unpackedFileName, bytes)
-                if (report != null && report.strings.isNotEmpty()) {
-                    val stringsText = report.strings.joinToString("\n")
-                    val stringsFileName = "${origName}_decrypted_strings.txt"
-                    BinaryExport.toDownloads(context, stringsFileName, stringsText.toByteArray(Charsets.UTF_8))
-                }
-                SaveOutcome.Public(savedSo)
+                SaveOutcome.Public(BinaryExport.toDownloads(context, unpackedFileName, bytes))
             } catch (_: Exception) {
                 SaveOutcome.Failed
             }
