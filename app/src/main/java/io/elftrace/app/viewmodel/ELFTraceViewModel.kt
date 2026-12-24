@@ -831,6 +831,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             false
         }
 
+    private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
     // Pairip VM bytecode asset scanning and extraction
     private val _pairipAssets = MutableStateFlow<List<String>>(emptyList())
     val pairipAssets: StateFlow<List<String>> = _pairipAssets.asStateFlow()
@@ -854,7 +856,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (_: Exception) {}
             }
         }
-        val curPath = currentFilePath.value
+        val curPath = _bridge.value?.path ?: ""
         if (curPath.isNotEmpty()) {
             val parent = File(curPath).parentFile
             if (parent != null) {
@@ -864,7 +866,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 val sameDirAsset = File(parent, assetName)
                 if (sameDirAsset.exists()) return sameDirAsset.absolutePath
 
-                val apks = parent.listFiles { f -> f.extension.equals("apk", ignoreCase = true) }
+                val apks = parent.listFiles()?.filter { it.extension.equals("apk", ignoreCase = true) }
                 apks?.forEach { apk ->
                     try {
                         ZipFile(apk).use { zip ->
@@ -908,11 +910,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (list.isEmpty()) {
-                val curPath = currentFilePath.value
+                val curPath = _bridge.value?.path ?: ""
                 if (curPath.isNotEmpty()) {
                     val parent = File(curPath).parentFile
                     if (parent != null) {
-                        val apks = parent.listFiles { f -> f.extension.equals("apk", ignoreCase = true) }
+                        val apks = parent.listFiles()?.filter { it.extension.equals("apk", ignoreCase = true) }
                         apks?.forEach { apk ->
                             try {
                                 ZipFile(apk).use { zip ->
@@ -945,8 +947,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
         return false
     }
-
-    private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     // Hermes bytecode (.hbc / index.android.bundle): a second document kind
     // with its own native handle and state, never coexisting with an ELF
