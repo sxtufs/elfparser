@@ -5683,6 +5683,13 @@ pub fn emulate_function(
             .map_err(|e| format!("Failed to write a JNI stub: {}", e))?;
     }
 
+    // Map page 0 as a read-only guard pointing to jni_env_table, so null-pointer JNI
+    // dereferences (e.g. env->ExceptionCheck() on a null env field) resolve cleanly
+    // instead of crashing with a fault at address 0.
+    if emu.mem_map(0, PAGE, Prot::READ).is_ok() {
+        let _ = write_word(&mut emu, 0, jni_env_table);
+    }
+
     // A thread-local block: the stack-protector canary and errno live at
     // tpidr_el0/fs_base + offset, and a function that reads them with no thread
     // pointer faults at a small address before it does anything else. The block
@@ -6522,6 +6529,22 @@ pub fn emulate_function(
                         }
                         registers.push(handle);
                     }
+                }
+                // Provide valid Object[] args for arg3 (with slot 0 = Context object):
+                let ptr_size = if guest.kind().is_32bit() { 4 } else { 8 };
+                let mut calls = jni_calls.borrow_mut();
+                if let Ok(args_handle) = jni_new_array(&mut calls, 16, ptr_size, "ObjectArray") {
+                    let ctx_handle = JNI_OBJECT_HANDLE_BASE;
+                    let idx = (args_handle ^ JNI_ARRAY_HANDLE_BASE) as usize;
+                    if let Some(arr) = calls.arrays.get(idx) {
+                        let bytes: Vec<u8> = if ptr_size == 4 {
+                            (ctx_handle as u32).to_le_bytes().to_vec()
+                        } else {
+                            ctx_handle.to_le_bytes().to_vec()
+                        };
+                        let _ = emu.mem_write(arr.data, &bytes);
+                    }
+                    registers.push(args_handle);
                 }
             } else {
                 registers.insert(0, pointer);
