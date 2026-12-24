@@ -986,6 +986,26 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             options.stop_at = args_json.get("stop_at").and_then(arg_u64);
+
+            let is_vm_exec = ctx
+                .syms_map
+                .get(&(address as u64))
+                .map(|s| {
+                    s.sym.contains("executeVM") || s.jni_method.as_deref() == Some("executeVM")
+                })
+                .unwrap_or(false);
+
+            if let Some(limit) = args_json.get("max_instructions").and_then(|v| v.as_u64()) {
+                options.max_instructions =
+                    limit.clamp(10_000, crate::emulator::MAX_INSTRUCTIONS_LIMIT);
+            } else if is_vm_exec || options.input_buffer.is_some() {
+                options.max_instructions = 5_000_000;
+                options.timeout_ms = 8_000;
+            }
+
+            if let Some(timeout) = args_json.get("timeout_ms").and_then(|v| v.as_u64()) {
+                options.timeout_ms = timeout.clamp(50, crate::emulator::MAX_TIMEOUT_MS);
+            }
             let json = match crate::emulator::emulate_function(
                 &ctx.raw[..],
                 address as u64,
