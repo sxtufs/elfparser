@@ -286,15 +286,15 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     onDumpMemory = {
                         viewModel.dumpUnpackedElf(context) { outcome ->
                             when (outcome) {
-                                is SaveOutcome.Public -> android.widget.Toast.makeText(
+                                is ELFTraceViewModel.SaveOutcome.Public -> Toast.makeText(
                                     context,
                                     "Saved unpacked binary to ${outcome.path}",
-                                    android.widget.Toast.LENGTH_LONG
+                                    Toast.LENGTH_LONG
                                 ).show()
-                                else -> android.widget.Toast.makeText(
+                                else -> Toast.makeText(
                                     context,
                                     "Failed to dump unpacked binary",
-                                    android.widget.Toast.LENGTH_SHORT
+                                    Toast.LENGTH_SHORT
                                 ).show()
                             }
                         }
