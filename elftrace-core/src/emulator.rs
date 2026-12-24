@@ -763,6 +763,7 @@ struct HookState {
     writes: Vec<(u64, u64)>,
     write_bytes: u64,
     fault: Option<Fault>,
+    jni_env_table: u64,
     /// Address of a stub slot that no relocation owns, when the run stopped there.
     bad_branch: Option<u64>,
     /// Name of a call that never returns on a device (`abort`, stack protector,
@@ -2883,15 +2884,25 @@ fn c_str_len(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
 /// Write the return register for the architecture.
 /// Satisfy an invalid memory access instead of stopping the run: lazily map
 /// pages that were never mapped, and widen permissions on protection faults.
-/// Page 0 stays invalid so null dereferences still report a fault.
+/// Page 0 stays invalid so null dereferences still report a fault, unless
+/// allow_page_zero is explicitly true (for VM runs with an input buffer).
 fn satisfy_memory_fault(
     uc: &mut Unicorn<'_, ()>,
     access: MemType,
     addr: u64,
     size: u64,
     state: &mut HookState,
+    allow_page_zero: bool,
 ) -> bool {
     if addr < PAGE {
+        if !allow_page_zero {
+            return false;
+        }
+        let env_table = state.jni_env_table;
+        if env_table != 0 && uc.mem_map(0, PAGE, Prot::ALL).is_ok() {
+            let _ = uc.mem_write(0, &env_table.to_le_bytes());
+            return true;
+        }
         return false;
     }
     let span = size.clamp(1, PAGE);
@@ -5683,13 +5694,6 @@ pub fn emulate_function(
             .map_err(|e| format!("Failed to write a JNI stub: {}", e))?;
     }
 
-    // Map page 0 as a read-only guard pointing to jni_env_table, so null-pointer JNI
-    // dereferences (e.g. env->ExceptionCheck() on a null env field) resolve cleanly
-    // instead of crashing with a fault at address 0.
-    if emu.mem_map(0, PAGE, Prot::READ).is_ok() {
-        let _ = write_word(&mut emu, 0, jni_env_table);
-    }
-
     // A thread-local block: the stack-protector canary and errno live at
     // tpidr_el0/fs_base + offset, and a function that reads them with no thread
     // pointer faults at a small address before it does anything else. The block
@@ -6002,6 +6006,7 @@ pub fn emulate_function(
     };
 
     let state = Rc::new(RefCell::new(HookState::default()));
+    state.borrow_mut().jni_env_table = jni_env_table;
     if let Some(note) = tls_note {
         state.borrow_mut().notes.push(note);
     }
@@ -6180,6 +6185,7 @@ pub fn emulate_function(
     let unmapped = Rc::clone(&state);
     let fault_guest = guest;
     let fault_bias = bias;
+    let allow_page_zero = opts.input_buffer.is_some();
     emu.add_mem_hook(
         HookType::MEM_READ_UNMAPPED
             | HookType::MEM_WRITE_UNMAPPED
@@ -6197,7 +6203,14 @@ pub fn emulate_function(
             };
             let mut st = unmapped.borrow_mut();
             if st.fault.is_none()
-                && satisfy_memory_fault(uc, access, addr, size.max(1) as u64, &mut st)
+                && satisfy_memory_fault(
+                    uc,
+                    access,
+                    addr,
+                    size.max(1) as u64,
+                    &mut st,
+                    allow_page_zero,
+                )
             {
                 // Unicorn discards the store that hit a protection fault even
                 // after the hook widens permissions, so apply it ourselves.
