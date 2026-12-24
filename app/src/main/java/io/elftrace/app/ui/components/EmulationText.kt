@@ -32,11 +32,10 @@ internal fun prettyStopReason(reason: String): String {
 internal fun stopLine(reason: String, faultAddress: Long?, faultPc: Long? = null): String {
     val text = prettyStopReason(reason)
     if (faultAddress == null || !isFaultStop(reason)) return text
-    val at = "0x${faultAddress.toString(16).uppercase()}"
     return if (faultPc != null && faultPc != 0L) {
-        "$text at $at (pc: 0x${"%08X".format(faultPc)})"
+        "$text at 0x${"%08X".format(faultPc)}"
     } else {
-        "$text at $at"
+        "0x${faultAddress.toString(16).uppercase()}".let { at -> "$text at $at" }
     }
 }
 
