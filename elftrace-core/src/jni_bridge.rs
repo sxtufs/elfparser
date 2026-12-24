@@ -1008,7 +1008,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         }
                     })
                     .or_else(|| {
-                        if ctx.info.is_executable(0x871dc) {
+                        if ctx.raw.len() > 0x871dc {
                             Some(0x871dc)
                         } else {
                             None
