@@ -614,6 +614,42 @@ fn emulate_arm64_arch_insn(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
         }
         return arm64_step(uc, pc);
     }
+    // MRS Xd, CNTVCT_EL0 (virtual counter timer) - common anti-debug & timing check:
+    // Opcode pattern: 0xd53b_e020 | Rd
+    if insn & 0xFFFF_FFE0 == 0xD53B_E020 {
+        let rd = insn & 0x1f;
+        arm64_write_gpr(uc, rd, 1_000_000);
+        return arm64_step(uc, pc);
+    }
+    // MRS Xd, CNTFRQ_EL0 (counter-timer frequency):
+    // Opcode pattern: 0xd53b_e000 | Rd
+    if insn & 0xFFFF_FFE0 == 0xD53B_E000 {
+        let rd = insn & 0x1f;
+        arm64_write_gpr(uc, rd, 24_000_000);
+        return arm64_step(uc, pc);
+    }
+    // MRS Xd, PMCCNTR_EL0 (cycle count):
+    if insn & 0xFFFF_FFE0 == 0xD53B_9D00 {
+        let rd = insn & 0x1f;
+        arm64_write_gpr(uc, rd, 500_000);
+        return arm64_step(uc, pc);
+    }
+    // DC ZVA, Xn (Data Cache Zero by VA, 64-byte block):
+    if insn & 0xFFFF_FFE0 == 0xD50B_7420 {
+        let rn = insn & 0x1f;
+        let addr = arm64_read_gpr_or_sp(uc, rn);
+        let zeros = [0u8; 64];
+        let _ = uc.mem_write(addr, &zeros);
+        return arm64_step(uc, pc);
+    }
+    // Barriers: ISB, DSB, DMB (0xd5033xxx)
+    if insn & 0xFFFF_F000 == 0xD503_3000 {
+        return arm64_step(uc, pc);
+    }
+    // YIELD, WFE, WFI, NOP (0xd5032xxx)
+    if insn & 0xFFFF_F000 == 0xD503_2000 {
+        return arm64_step(uc, pc);
+    }
     false
 }
 
@@ -6267,6 +6303,14 @@ pub fn emulate_function(
                         begin = pc.wrapping_add(4);
                         continue;
                     }
+                    let mut insn_bytes = [0u8; 4];
+                    let _ = emu.mem_read(pc, &mut insn_bytes);
+                    let insn = u32::from_le_bytes(insn_bytes);
+                    state.borrow_mut().notes.push(format!(
+                        "Unhandled CPU exception at 0x{:08X}: opcode 0x{:08X}",
+                        pc.wrapping_sub(bias),
+                        insn
+                    ));
                     return Err(err);
                 }
                 other => return other,
@@ -6762,6 +6806,13 @@ pub fn emulate_function(
                 ("timeout".to_string(), false, None)
             } else if text.contains("EXCEPTION") {
                 let at = pc.wrapping_sub(bias);
+                if st_fault.is_none() {
+                    st_fault = Some(Fault {
+                        address: at,
+                        access: "execute",
+                        pc: at,
+                    });
+                }
                 match trap_instruction_name(&emu, guest, pc) {
                     Some(trap) => (
                         "aborted".to_string(),
