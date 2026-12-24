@@ -999,8 +999,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 options.max_instructions =
                     limit.clamp(10_000, crate::emulator::MAX_INSTRUCTIONS_LIMIT);
             } else if is_vm_exec || options.input_buffer.is_some() {
-                options.max_instructions = 5_000_000;
-                options.timeout_ms = 8_000;
+                options.max_instructions = 10_000_000;
+                options.timeout_ms = 15_000;
             }
 
             if let Some(timeout) = args_json.get("timeout_ms").and_then(|v| v.as_u64()) {
