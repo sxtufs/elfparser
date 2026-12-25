@@ -245,8 +245,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.weight(1f).horizontalFadingEdge(20.dp)
             )
             Spacer(Modifier.width(8.dp))
             Text(
