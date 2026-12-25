@@ -561,11 +561,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = gotoAddressInput,
                             onValueChange = { gotoAddressInput = it },
-                            placeholder = { Text("Enter Hex Address (e.g. 0x1234)", fontSize = 12.sp, color = colors.textSecondary) },
+                            placeholder = { Text("Enter Hex Address (e.g. 0x1234)", fontSize = 13.sp, color = colors.textSecondary) },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,
@@ -1213,11 +1213,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = assembleInput,
                             onValueChange = { assembleInput = it },
-                            placeholder = { Text("Assembly or 4-byte Hex (e.g. nop, ret)", fontSize = 12.sp, color = colors.textSecondary) },
+                            placeholder = { Text("Assembly or 4-byte Hex (e.g. nop, ret)", fontSize = 13.sp, color = colors.textSecondary) },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,
