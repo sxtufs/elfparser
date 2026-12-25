@@ -338,18 +338,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = editHexInput,
                             onValueChange = { editHexInput = it },
-                            placeholder = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 13.sp, color = colors.textSecondary) },
+                            label = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 12.sp) },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.primary,
-                                unfocusedBorderColor = colors.border,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = colors.primary
-                            )
+                            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
