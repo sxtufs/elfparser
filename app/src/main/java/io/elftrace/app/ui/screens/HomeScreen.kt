@@ -617,7 +617,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(16.dp)
                     )
                 }
                 Spacer(Modifier.width(6.dp))
