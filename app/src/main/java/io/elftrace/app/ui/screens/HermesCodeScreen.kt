@@ -1184,7 +1184,7 @@ internal fun HermesFunctionCallsDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "fn #${target.id} · ${callsSummary(target)}",
+                    "fn #${target.id}",
                     color = colors.textSecondary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp

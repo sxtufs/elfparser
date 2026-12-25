@@ -474,7 +474,7 @@ class HermesDecompileSnapshotTest {
         }
         compose.onNodeWithText("Calls").assertIsDisplayed()
         compose.onNode(isDialog()).assertIsDisplayed()
-        compose.onNodeWithText("fn #25350 · 1 caller · 1 closure").assertIsDisplayed()
+        compose.onNodeWithText("fn #25350").assertIsDisplayed()
         // One section at a time behind the same segmented switch the ELF Calls
         // dialog uses; the counts sit in the labels.
         compose.onNodeWithText("Callers (1)").assertIsDisplayed()
@@ -509,7 +509,7 @@ class HermesDecompileSnapshotTest {
                 )
             }
         }
-        compose.onNodeWithText("fn #9000 · 0 callers · 0 closures").assertIsDisplayed()
+        compose.onNodeWithText("fn #9000").assertIsDisplayed()
         compose.onNodeWithText("No function creates a closure here, and this body creates none.")
             .assertIsDisplayed()
         compose.onAllNodesWithText("Callers").assertCountEquals(0)

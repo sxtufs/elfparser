@@ -412,7 +412,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         // Recents are a landing shortcut, not a section: they sit above the open
         // file only when nothing is open, and they carry no card, so the file bar
         // and the symbol list start at the top of the screen.
-        if (recentSessions.isNotEmpty() && elfInfo == null) {
+        if (recentSessions.isNotEmpty() && elfInfo == null && hermesSummary == null) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Eyebrow("RECENT")
                 Spacer(Modifier.height(4.dp))
