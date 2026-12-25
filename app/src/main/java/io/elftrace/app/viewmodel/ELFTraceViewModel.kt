@@ -62,6 +62,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /// function's HASM takes seconds to produce and would ANR the UI.
     private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    // Dedicated single-threaded dispatcher for Ghidra/Sleigh decompilation so a
+    // slow function never blocks Flowchart, Disasm, or Patching on nativeDispatcher.
+    private val decompileDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     /**
      * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
      * is cancelled before `onCleared`, but a JNI call already executing is not
