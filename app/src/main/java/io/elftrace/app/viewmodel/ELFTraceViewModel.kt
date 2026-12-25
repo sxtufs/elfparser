@@ -618,10 +618,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(firstAddr, firstName, pushHistory = false)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
-        val dynCount = b.autoLabelJni()
-        if (dynCount > 0) {
-            _elfInfo.value = b.getInfo()
-        }
         return true
     }
 
