@@ -703,7 +703,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             color = colors.primary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 20.sp
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
                         )
                         Spacer(Modifier.height(8.dp))
 

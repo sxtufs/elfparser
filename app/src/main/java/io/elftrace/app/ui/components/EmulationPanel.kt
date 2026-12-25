@@ -38,6 +38,7 @@ import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.screens.plural
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.horizontalFadingEdge
 
 /** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
 private const val TRACE_PREVIEW_ROWS = 8
@@ -429,7 +430,8 @@ private fun EmuResultHeader(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
                 )
             }
         }

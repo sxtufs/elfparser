@@ -35,6 +35,7 @@ import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.horizontalFadingEdge
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
@@ -258,7 +259,8 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
                     )
                     Text(
                         text = "0x${"%08X".format(target.value)}",
