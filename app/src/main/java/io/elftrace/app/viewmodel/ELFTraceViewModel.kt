@@ -618,7 +618,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(firstAddr, firstName, pushHistory = false)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
-        scanPairipAssets()
         return true
     }
 
@@ -654,7 +653,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _nativeLinks.value = null
         _nativeLinksError.value = null
         _nativeLinksLoading.value = false
-        scanPairipAssets()
     }
 
     /** Links the package's DEX `native` declarations to its `.so` code. */
@@ -832,121 +830,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
-
-    // Pairip VM bytecode asset scanning and extraction
-    private val _pairipAssets = MutableStateFlow<List<String>>(emptyList())
-    val pairipAssets: StateFlow<List<String>> = _pairipAssets.asStateFlow()
-
-    fun extractAssetToCache(assetName: String): String? {
-        val source = _apkSource.value
-        if (source != null) {
-            val apkPath = materializeApk(source).firstOrNull()
-            if (apkPath != null) {
-                try {
-                    ZipFile(apkPath).use { zip ->
-                        val entry = zip.getEntry("assets/$assetName")
-                        if (entry != null) {
-                            val out = File(appContext.cacheDir, "pairip_${safeFilePart(assetName)}")
-                            zip.getInputStream(entry).use { input ->
-                                out.outputStream().use { output -> input.copyTo(output) }
-                            }
-                            return out.absolutePath
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-        val curPath = _bridge.value?.path ?: ""
-        if (curPath.isNotEmpty()) {
-            val parent = File(curPath).parentFile
-            if (parent != null) {
-                val directAsset = File(parent, "assets/$assetName")
-                if (directAsset.exists()) return directAsset.absolutePath
-
-                val sameDirAsset = File(parent, assetName)
-                if (sameDirAsset.exists()) return sameDirAsset.absolutePath
-
-                val apks = parent.listFiles()?.filter { it.extension.equals("apk", ignoreCase = true) }
-                apks?.forEach { apk ->
-                    try {
-                        ZipFile(apk).use { zip ->
-                            val entry = zip.getEntry("assets/$assetName")
-                            if (entry != null) {
-                                val out = File(appContext.cacheDir, "pairip_${safeFilePart(assetName)}")
-                                zip.getInputStream(entry).use { input ->
-                                    out.outputStream().use { output -> input.copyTo(output) }
-                                }
-                                return out.absolutePath
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-        }
-        return null
-    }
-
-    fun scanPairipAssets() {
-        viewModelScope.launch(nativeDispatcher) {
-            val list = mutableListOf<String>()
-            val source = _apkSource.value
-            if (source != null) {
-                val apkPath = materializeApk(source).firstOrNull()
-                if (apkPath != null) {
-                    try {
-                        ZipFile(apkPath).use { zip ->
-                            val entries = zip.entries()
-                            while (entries.hasMoreElements()) {
-                                val e = entries.nextElement()
-                                if (e.name.startsWith("assets/") && !e.isDirectory) {
-                                    val sub = e.name.removePrefix("assets/")
-                                    if (!sub.contains('/') && isPairipCandidate(sub, e.size)) {
-                                        list.add(sub)
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-            if (list.isEmpty()) {
-                val curPath = _bridge.value?.path ?: ""
-                if (curPath.isNotEmpty()) {
-                    val parent = File(curPath).parentFile
-                    if (parent != null) {
-                        val apks = parent.listFiles()?.filter { it.extension.equals("apk", ignoreCase = true) }
-                        apks?.forEach { apk ->
-                            try {
-                                ZipFile(apk).use { zip ->
-                                    val entries = zip.entries()
-                                    while (entries.hasMoreElements()) {
-                                        val e = entries.nextElement()
-                                        if (e.name.startsWith("assets/") && !e.isDirectory) {
-                                            val sub = e.name.removePrefix("assets/")
-                                            if (!sub.contains('/') && isPairipCandidate(sub, e.size)) {
-                                                list.add(sub)
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (_: Exception) {}
-                        }
-                    }
-                }
-            }
-            _pairipAssets.value = list.distinct().sorted()
-        }
-    }
-
-    private fun isPairipCandidate(name: String, size: Long): Boolean {
-        if (size in 5000..5000000) {
-            val exts = listOf(".xml", ".json", ".js", ".css", ".html", ".ico", ".prof", ".profm", ".sofa", ".bmnetwork", ".lua", ".png", ".jpg", ".ttf")
-            if (exts.none { name.endsWith(it, ignoreCase = true) }) {
-                return name == "data.vmcode" || (name.length in 10..24 && name.all { it.isLetterOrDigit() || it == '_' })
-            }
-        }
-        return false
-    }
 
     // Hermes bytecode (.hbc / index.android.bundle): a second document kind
     // with its own native handle and state, never coexisting with an ELF

@@ -72,24 +72,12 @@ fun EmulationPanel(
      *  middle body. Needs a height-bounded parent (the Disasm dialog); off in
      *  the Emulate pane, which already scrolls as a page. */
     pinnedChrome: Boolean = false,
-    /** Pairip VM bytecode assets detected in the package/workspace. */
-    availableAssets: List<String> = emptyList(),
-    /** Extracts one Pairip asset to a cache file and returns its path. */
-    onExtractAsset: ((String) -> String?)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
-    var bufferInput by remember(address, availableAssets) {
-        val initial = if (name?.contains("executeVM") == true && availableAssets.isNotEmpty() && onExtractAsset != null) {
-            onExtractAsset(availableAssets.first()) ?: ""
-        } else {
-            ""
-        }
-        mutableStateOf(initial)
-    }
     var targetInput by remember(address) { mutableStateOf("") }
     var pathLoading by remember(address) { mutableStateOf(false) }
     var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
@@ -131,16 +119,6 @@ fun EmulationPanel(
                 if (stringInput.isNotBlank()) {
                     obj.put("stack_string", stringInput)
                 }
-                if (bufferInput.isNotBlank()) {
-                    val trimmed = bufferInput.trim()
-                    if (trimmed.startsWith("/") || trimmed.contains(".vmcode") || trimmed.contains("assets/")) {
-                        obj.put("input_buffer_path", trimmed)
-                    } else if (trimmed.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
-                        obj.put("input_buffer_hex", trimmed)
-                    } else {
-                        obj.put("input_buffer_path", trimmed)
-                    }
-                }
                 val isJni = name?.startsWith("Java_") == true
                 if (isJni) {
                     val arr = org.json.JSONArray()
@@ -157,15 +135,10 @@ fun EmulationPanel(
                     name?.equals("JNI_OnUnload", ignoreCase = true) == true -> "vm"
                     name?.startsWith("Java_") == true -> "env"
                     name?.startsWith("[JNI] ") == true -> "env"
-                    name?.contains("executeVM") == true -> "env"
                     else -> null
                 }
                 if (jniMode != null) {
                     obj.put("jni", jniMode)
-                }
-                if (name?.contains("executeVM") == true || bufferInput.isNotBlank()) {
-                    obj.put("max_instructions", 10_000_000L)
-                    obj.put("timeout_ms", 15_000L)
                 }
                 parseOffset(targetInput)?.let { obj.put("stop_at", it) }
                 if (withObject) {
@@ -235,71 +208,6 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = bufferInput,
-                    onValueChange = { bufferInput = it },
-                    label = { Text("Input buffer / Asset") },
-                    placeholder = {
-                        Text(
-                            if (name?.contains("executeVM") == true) "e.g. /sdcard/Download/StKn20FQW2Av2njZ"
-                            else "Hex bytes or file path"
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    )
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (name?.contains("executeVM") == true) "Passes byteCode asset into executeVM for decryption"
-                    else "Passed as input byte array or memory buffer",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                if (availableAssets.isNotEmpty() && onExtractAsset != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Detected Pairip Assets (${availableAssets.size}):",
-                        color = colors.primary,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        availableAssets.forEach { assetName ->
-                            val isSelected = bufferInput.endsWith(assetName)
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isSelected) colors.primary.copy(alpha = 0.2f) else colors.card,
-                                border = BorderStroke(1.dp, if (isSelected) colors.primary else colors.border),
-                                onClick = {
-                                    val path = onExtractAsset(assetName)
-                                    if (path != null) bufferInput = path
-                                }
-                            ) {
-                                Text(
-                                    text = assetName,
-                                    color = if (isSelected) colors.primary else colors.textPrimary,
-                                    fontSize = 10.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
                 if (pathToOffset != null) {
                     Spacer(Modifier.height(12.dp))
                     PanelLabel("TARGET", colors)
@@ -602,73 +510,10 @@ private fun EmuResultBody(
                 value = current.strings.joinToString(" · ") { "\"$it\"" },
                 colors = colors,
                 onClick = {
-                    val root = JSONObject().apply {
-                        val arr = org.json.JSONArray()
-                        current.strings.forEach { arr.put(it) }
-                        put("decrypted_strings", arr)
-                        if (current.pairip_strings.isNotEmpty()) {
-                            put("pairip_strings", JSONObject(current.pairip_strings))
-                        }
-                    }
-                    val jsonText = root.toString(2)
-                    try {
-                        val savedPath = BinaryExport.toDownloads(context, "pairip.json", jsonText.toByteArray(Charsets.UTF_8))
-                        Toast.makeText(context, "Saved $savedPath", Toast.LENGTH_LONG).show()
-                    } catch (e: Exception) {
-                        clipboard.setText(AnnotatedString(current.strings.joinToString("\n")))
-                        Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
-                    }
+                    clipboard.setText(AnnotatedString(current.strings.joinToString("\n")))
+                    Toast.makeText(context, "Decrypted strings copied", Toast.LENGTH_SHORT).show()
                 }
             )
-        }
-        if (current.pairip_strings.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = colors.border)
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PanelLabel("PAIRIP STRINGS", colors)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "${current.pairip_strings.size} fields",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Export pairip.json",
-                    color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clickable {
-                            val root = JSONObject().apply {
-                                put("strings", JSONObject(current.pairip_strings))
-                                put("methods", JSONObject(current.pairip_methods))
-                            }
-                            val jsonText = root.toString(2)
-                            try {
-                                val savedPath = BinaryExport.toDownloads(context, "pairip.json", jsonText.toByteArray(Charsets.UTF_8))
-                                Toast.makeText(context, "Saved $savedPath", Toast.LENGTH_LONG).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            val shown = current.pairip_strings.entries.take(5)
-            shown.forEach { (field, value) ->
-                EmuResultRow(
-                    label = field.substringAfterLast("->"),
-                    value = "\"$value\"",
-                    colors = colors
-                )
-            }
         }
         if (current.imports_called.isNotEmpty()) {
             current.imports_called.forEachIndexed { index, call ->
