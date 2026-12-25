@@ -37,9 +37,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,25 +59,92 @@ import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
+private val OPERAND_TOKEN_REGEX = Regex("""(#?-?0x[0-9a-fA-F]+|#-?\d+|\[|\]|,|!|[a-zA-Z_][a-zA-Z0-9_.]*)""")
+
+private fun isBranchOrCallMnemonic(mnemonic: String): Boolean {
+    val m = mnemonic.lowercase()
+    return m == "b" || m == "bl" || m == "br" || m == "blr" ||
+        m.startsWith("b.") || m == "cbz" || m == "cbnz" ||
+        m == "tbz" || m == "tbnz" || m == "jmp" || m == "call" ||
+        (m.startsWith("j") && m.length in 2..4)
+}
+
+private fun isCallMnemonic(mnemonic: String): Boolean {
+    val m = mnemonic.lowercase()
+    return m == "bl" || m == "blr" || m == "call"
+}
+
+private fun isReturnMnemonic(mnemonic: String, opStr: String): Boolean {
+    val m = mnemonic.lowercase()
+    return m == "ret" || m == "retab" || m == "retaa" ||
+        (m == "bx" && opStr.trim().equals("lr", ignoreCase = true))
+}
+
+@Composable
+private fun highlightOperands(
+    mnemonic: String,
+    opStr: String,
+    inlineComment: String?,
+    colors: ELFTraceColors
+) = buildAnnotatedString {
+    val isBranch = isBranchOrCallMnemonic(mnemonic)
+    var lastIndex = 0
+    for (match in OPERAND_TOKEN_REGEX.findAll(opStr)) {
+        if (match.range.first > lastIndex) {
+            append(opStr.substring(lastIndex, match.range.first))
+        }
+        val token = match.value
+        val color = when {
+            token == "[" || token == "]" || token == "," || token == "!" -> colors.textSecondary
+            token.startsWith("#") || token.startsWith("0x") || token.startsWith("-0x") ->
+                if (isBranch) colors.primary else colors.annotation
+            else -> colors.operands
+        }
+        withStyle(SpanStyle(color = color)) {
+            append(token)
+        }
+        lastIndex = match.range.last + 1
+    }
+    if (lastIndex < opStr.length) {
+        append(opStr.substring(lastIndex))
+    }
+    if (!inlineComment.isNullOrEmpty()) {
+        withStyle(SpanStyle(color = colors.address.copy(alpha = 0.85f))) {
+            append("  ; $inlineComment")
+        }
+    }
+}
+
 /**
- * One decoded instruction: address, bytes, mnemonic and operands are the
- * payload; the annotation under them is commentary in [AnnotationText], so it
- * never competes with the code it describes.
+ * One decoded instruction: address, optional raw bytes, mnemonic and
+ * syntax-highlighted operands (IDA/Ghidra style).
  */
 @Composable
 internal fun InstructionRow(
     ins: Instruction,
     isCurrent: Boolean,
+    showBytes: Boolean = true,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
+    val mnemonicColor = when {
+        isReturnMnemonic(ins.mnemonic, ins.op_str) -> colors.fault
+        isCallMnemonic(ins.mnemonic) -> colors.primary
+        isBranchOrCallMnemonic(ins.mnemonic) -> colors.annotation
+        else -> colors.mnemonic
+    }
+    val inlineComment = if (!showBytes && !ins.comment.isNullOrEmpty() && ins.op_str.length <= 24) {
+        ins.comment
+    } else {
+        null
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(4.dp))
             .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -82,23 +152,25 @@ internal fun InstructionRow(
         ) {
             Text(
                 text = "0x${"%08X".format(ins.address)}",
-                color = colors.address,
+                color = colors.address.copy(alpha = 0.7f),
                 fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                modifier = Modifier.width(86.dp)
+                fontSize = 11.5.sp,
+                modifier = Modifier.width(82.dp)
             )
 
-            Text(
-                text = ins.bytesHex,
-                color = colors.hexBytes,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                modifier = Modifier.width(92.dp)
-            )
+            if (showBytes) {
+                Text(
+                    text = ins.bytesHex,
+                    color = colors.hexBytes,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(92.dp)
+                )
+            }
 
             Text(
                 text = ins.mnemonic,
-                color = colors.mnemonic,
+                color = mnemonicColor,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -106,17 +178,18 @@ internal fun InstructionRow(
             )
 
             Text(
-                text = ins.op_str,
+                text = highlightOperands(ins.mnemonic, ins.op_str, inlineComment, colors),
                 color = colors.operands,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        if (!ins.comment.isNullOrEmpty()) {
+        if (!ins.comment.isNullOrEmpty() && inlineComment == null) {
             AnnotationText(
                 text = ins.comment,
-                modifier = Modifier.padding(start = 86.dp, top = 1.dp)
+                modifier = Modifier.padding(start = 82.dp, top = 1.dp)
             )
         }
     }
@@ -152,6 +225,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var callHierarchy by remember { mutableStateOf(CallHierarchy()) }
 
     var showTraceDialog by remember { mutableStateOf(false) }
+    var showBytes by remember { mutableStateOf(false) }
     var traceReport by remember { mutableStateOf(TraceValueReport()) }
     // The seed register follows the loaded image's ABI: x0 has no meaning on
     // ARM32 or x86, so a hardcoded one failed before the dialog could open.
@@ -256,6 +330,18 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Bytes",
+                color = if (showBytes) colors.primary else colors.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = if (showBytes) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (showBytes) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { showBytes = !showBytes }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
             IconButton(
                 onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
                 modifier = Modifier.size(30.dp)
@@ -316,6 +402,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         InstructionRow(
                             ins = ins,
                             isCurrent = selectedInsn?.address == ins.address,
+                            showBytes = showBytes,
                             onClick = { selectedInsn = ins }
                         )
                     }
