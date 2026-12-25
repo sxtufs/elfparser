@@ -769,7 +769,7 @@ private fun EmuResultFooter(
 
 internal fun buildEmulationReportText(report: EmulationReport, arch: EmuArch): String {
     val sb = StringBuilder()
-    sb.appendLine("=== ELFTrace Emulation Result ===")
+    sb.appendLine("ELFTrace Emulation Result")
     sb.appendLine("Status: ${prettyStopReason(report.stop_reason)}")
     sb.appendLine("Return: ${arch.returnRegister} = 0x${"%08X".format(report.return_value)} (${report.return_value})")
 

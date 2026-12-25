@@ -437,9 +437,9 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                             }
                             IconButton(
-                                enabled = decompiledCode.isNotBlank(),
+                                enabled = code.isNotBlank(),
                                 onClick = {
-                                    clipboardManager.setText(AnnotatedString(decompiledCode))
+                                    clipboardManager.setText(AnnotatedString(code))
                                     Toast.makeText(context, "Copied C code", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.size(32.dp)
@@ -447,7 +447,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 Icon(
                                     Icons.Default.ContentCopy,
                                     contentDescription = "Copy C Code",
-                                    tint = if (decompiledCode.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                                    tint = if (code.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
