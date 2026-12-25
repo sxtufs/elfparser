@@ -170,6 +170,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
                 HexTable(
                     metrics = metrics,
+                    showHeader = false,
                     listState = listState,
                     flingBehavior = momentumFling,
                     modifier = Modifier.fillMaxSize()
@@ -897,15 +898,21 @@ internal fun HexTable(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     flingBehavior: FlingBehavior = rememberMomentumFlingBehavior(),
+    showHeader: Boolean = true,
     rows: LazyListScope.() -> Unit
 ) {
-    SelectionContainer(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            flingBehavior = flingBehavior,
-            content = rows
-        )
+    Column(modifier = modifier) {
+        if (showHeader) {
+            HexColumnHeader(metrics = metrics)
+        }
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                flingBehavior = flingBehavior,
+                content = rows
+            )
+        }
     }
 }
 
