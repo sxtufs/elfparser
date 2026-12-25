@@ -105,14 +105,7 @@ fun EmulationPanel(
                     maxLines = 1
                 )
                 if (name != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "·",
-                        color = colors.textSecondary.copy(alpha = 0.6f),
-                        fontSize = 10.sp,
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = name,
                         color = colors.textSecondary,
@@ -461,14 +454,7 @@ private fun EmuResultHeader(
                         maxLines = 1
                     )
                     if (name != null) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "·",
-                            color = colors.textSecondary.copy(alpha = 0.6f),
-                            fontSize = 10.sp,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = name,
                             color = colors.textSecondary,
