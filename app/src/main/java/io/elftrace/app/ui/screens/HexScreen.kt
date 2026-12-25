@@ -797,6 +797,7 @@ internal fun HexRowLayout(
             modifier = modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .clip(RoundedCornerShape(6.dp))
                 .background(background),
             verticalAlignment = Alignment.CenterVertically
         ) {
