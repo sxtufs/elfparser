@@ -646,6 +646,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     )
                 }
                 IconButton(
+                    enabled = flowchartText.isNotBlank(),
                     onClick = {
                         clipboardManager.setText(AnnotatedString(flowchartText))
                         Toast.makeText(context, "Copied Flowchart to clipboard", Toast.LENGTH_SHORT).show()
@@ -655,7 +656,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     Icon(
                         Icons.Default.ContentCopy,
                         contentDescription = "Copy",
-                        tint = colors.textPrimary,
+                        tint = if (flowchartText.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
                         modifier = Modifier.size(17.dp)
                     )
                 }
