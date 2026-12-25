@@ -503,27 +503,17 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    val styledAscii = remember(row.ascii, colors.operands, colors.textSecondary) {
-                                        buildAnnotatedString {
-                                            val dotColor = colors.textSecondary.copy(alpha = 0.45f)
-                                            for (ch in row.ascii) {
-                                                if (ch == '.') {
-                                                    pushStyle(SpanStyle(color = dotColor))
-                                                    append(ch)
-                                                    pop()
-                                                } else {
-                                                    append(ch)
-                                                }
-                                            }
-                                        }
-                                    }
                                     Text(
-                                        text = styledAscii,
-                                        color = colors.operands,
+                                        "Dec:  $calcValue",
+                                        color = colors.textPrimary,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        fontSize = 11.5.sp
+                                    )
+                                    Text(
+                                        "VMA -> File Off:  ${fileOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
+                                        color = colors.address,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp
                                     )
                                     Text(
                                         "File Off -> VMA:  ${vmaFromOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
