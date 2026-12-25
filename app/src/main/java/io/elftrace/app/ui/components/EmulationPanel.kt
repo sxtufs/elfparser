@@ -192,11 +192,12 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = argsInput,
                     onValueChange = { argsInput = it },
-                    placeholder = { Text("Arguments (e.g. 0x1, 100)", fontSize = 12.sp, color = colors.textSecondary) },
+                    label = { Text("Arguments") },
+                    placeholder = { Text("0x1, 100") },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -214,11 +215,11 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = stringInput,
                     onValueChange = { stringInput = it },
-                    placeholder = { Text("Stack string (placed on stack)", fontSize = 12.sp, color = colors.textSecondary) },
+                    label = { Text("Stack string") },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -246,11 +247,12 @@ fun EmulationPanel(
                                 targetInput = it
                                 pathReport = null
                             },
-                            placeholder = { Text("Offset (e.g. 0x6bc98)", fontSize = 12.sp, color = colors.textSecondary) },
+                            label = { Text("Offset") },
+                            placeholder = { Text("0x6bc98") },
                             singleLine = true,
                             textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,
@@ -263,14 +265,14 @@ fun EmulationPanel(
                             onClick = {
                                 val target = parseOffset(targetInput) ?: return@OutlinedButton
                                 pathLoading = true
-                                pathToOffset(target) { found ->
+                                pathToOffset(target) { report ->
                                     pathLoading = false
-                                    pathReport = found
+                                    pathReport = report
                                 }
                             },
-                            enabled = !pathLoading && parseOffset(targetInput) != null,
-                            modifier = Modifier.height(44.dp),
+                            enabled = parseOffset(targetInput) != null && !pathLoading,
                             shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(48.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = BorderStroke(1.dp, colors.border)
                         ) {
