@@ -626,12 +626,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         OverflowAction("Il2Cpp JSON") {
                             il2cppPicker.launch(arrayOf("application/json", "*/*"))
                         },
-                        OverflowAction("Resolve Dynamic JNI") {
-                            viewModel.autoLabelDynamicJni { count ->
-                                val msg = if (count > 0) "Resolved $count dynamic JNI methods" else "No new dynamic JNI methods found"
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
                         OverflowAction("Bookmarks") { showBookmarksDialog = true },
                         OverflowAction("Recover Functions") {
                             viewModel.recoverFunctions { res ->
@@ -875,7 +869,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                             }
                         }
-                        if (info.e_machine == 40 && sym.thumb) {
+                        if (sym.isJni) {
+                            Spacer(Modifier.width(10.dp))
+                            MetaChip("JNI", tone = MetaTone.Action)
+                        } else if (info.e_machine == 40 && sym.thumb) {
                             Spacer(Modifier.width(10.dp))
                             MetaChip("THUMB")
                         }

@@ -133,12 +133,20 @@ data class SymsDTO(
 ) {
     /** `Class::method` for a `Java_*` export; a registration row has no class. */
     val displayName: String
-        get() = demangled
+        get() = (demangled
             ?: jni_method?.let { method -> jni_class?.let { "$it::$method" } ?: method }
-            ?: sym
+            ?: sym)
+            .removePrefix("[JNI] ")
+            .removePrefix("[Dynamic JNI] ")
+            .removeSuffix(" [Dynamic JNI]")
+            .trim()
 
     val isJni: Boolean
-        get() = jni_method != null || sym.startsWith("Java_") || sym.contains("JNI_OnLoad")
+        get() = jni_method != null ||
+                sym.startsWith("Java_") ||
+                sym.contains("JNI_OnLoad") ||
+                sym.contains("[JNI]") ||
+                sym.contains("[Dynamic JNI]")
 }
 
 /** A `JNINativeMethod` row from `JNI_OnLoad`: what it registers and where. */

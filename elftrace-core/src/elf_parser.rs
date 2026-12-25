@@ -1490,11 +1490,12 @@ impl ElfContext {
         let count = discovered.len();
         for (fn_ptr, name, sig) in discovered {
             let clean_addr = fn_ptr & !1;
-            let display = format!("{} [Dynamic JNI]", name);
+            let raw_sym = format!("{} [Dynamic JNI]", name);
+            let display = name.clone();
             self.syms_map.insert(
                 clean_addr,
                 SymsDTO {
-                    sym: display.clone(),
+                    sym: raw_sym,
                     value: clean_addr,
                     size: 0,
                     thumb: false,
@@ -1555,9 +1556,9 @@ impl ElfContext {
                     let clean_addr = reg.address & !1;
                     let display = if let Some(ref cls) = reg.class {
                         let clean_cls = cls.replace('/', ".");
-                        format!("[JNI] {}.{}{}", clean_cls, reg.name, reg.signature)
+                        format!("{}.{}{}", clean_cls, reg.name, reg.signature)
                     } else {
-                        format!("[JNI] {}{}", reg.name, reg.signature)
+                        format!("{}{}", reg.name, reg.signature)
                     };
                     self.syms_map.insert(
                         clean_addr,
