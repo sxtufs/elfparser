@@ -311,127 +311,91 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     // desktop binary tool arranges the same information.
     val headerCard: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Button(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp)
                 ) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
-                                withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
-                            },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 20.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.2.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Bytecode & ELF",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
-                            color = colors.textSecondary,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            mcpRunning = McpServer.isRunning()
-                            showSettingsMenu = true
-                        }, modifier = Modifier.size(38.dp)) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        OutlinedButton(
-                            onClick = {
-                                isLoadingApps = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val apps = loadInstalledApps(context.packageManager)
-                                    withContext(Dispatchers.Main) {
-                                        isLoadingApps = false
-                                        if (apps.isEmpty()) {
-                                            Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            installedApps = apps
-                                            showInstalledPicker = true
-                                        }
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Text(
-                                text = "Apps",
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Button(
-                            onClick = { filePicker.launch(arrayOf("*/*")) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.primary,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Open",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                    Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Open",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-            }
-            // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
-            Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
-                SettingsMenu(
-                    expanded = showSettingsMenu,
-                    isDark = isDark,
-                    mcpRunning = mcpRunning,
-                    onDismiss = { showSettingsMenu = false },
-                    onToggleTheme = {
-                        showSettingsMenu = false
-                        viewModel.toggleTheme()
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        isLoadingApps = true
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val apps = loadInstalledApps(context.packageManager)
+                            withContext(Dispatchers.Main) {
+                                isLoadingApps = false
+                                if (apps.isEmpty()) {
+                                    Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    installedApps = apps
+                                    showInstalledPicker = true
+                                }
+                            }
+                        }
                     },
-                    onOpenMcp = {
-                        showSettingsMenu = false
-                        showMcpDialog = true
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        text = "Apps",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = {
+                        mcpRunning = McpServer.isRunning()
+                        showSettingsMenu = true
+                    }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                )
+                    SettingsMenu(
+                        expanded = showSettingsMenu,
+                        isDark = isDark,
+                        mcpRunning = mcpRunning,
+                        onDismiss = { showSettingsMenu = false },
+                        onToggleTheme = {
+                            showSettingsMenu = false
+                            viewModel.toggleTheme()
+                        },
+                        onOpenMcp = {
+                            showSettingsMenu = false
+                            showMcpDialog = true
+                        }
+                    )
+                }
             }
         }
     }
