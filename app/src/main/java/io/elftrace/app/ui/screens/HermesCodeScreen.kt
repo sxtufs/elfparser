@@ -1557,6 +1557,7 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
                 val metrics = rememberHexTableMetrics(HEX_TABLE_FONT_SIZE)
                 HexTable(
                     metrics = metrics,
+                    showHeader = false,
                     flingBehavior = rememberMomentumFlingBehavior(),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -1615,12 +1616,13 @@ internal fun HermesHexRowView(
     val colors = LocalELFTraceColors.current
     HexRowLayout(
         metrics = metrics,
-        background = if (zebra && !colors.isDark) {
-            colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
+        background = if (zebra) {
+            if (colors.isDark) colors.textPrimary.copy(alpha = 0.04f) else colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
         } else {
             Color.Transparent
         },
-        midRule = true,
+        columnRules = false,
+        midRule = false,
         addressContent = {
             Text(
                 text = "%08X".format(row.address),

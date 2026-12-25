@@ -197,7 +197,7 @@ fun EmulationPanel(
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -219,7 +219,7 @@ fun EmulationPanel(
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -252,7 +252,7 @@ fun EmulationPanel(
                             singleLine = true,
                             textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,
@@ -272,7 +272,7 @@ fun EmulationPanel(
                             },
                             enabled = parseOffset(targetInput) != null && !pathLoading,
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(48.dp),
+                            modifier = Modifier.align(Alignment.CenterVertically),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = BorderStroke(1.dp, colors.border)
                         ) {
