@@ -206,7 +206,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(1.dp))
