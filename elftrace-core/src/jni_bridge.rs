@@ -987,47 +987,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 .unwrap_or(false);
             options.stop_at = args_json.get("stop_at").and_then(arg_u64);
 
-            let is_vm_exec = ctx
-                .syms_map
-                .get(&(address as u64))
-                .map(|s| {
-                    s.sym.contains("executeVM") || s.jni_method.as_deref() == Some("executeVM")
-                })
-                .unwrap_or(false)
-                || address as u64 == 0x683a0;
-
-            if is_vm_exec && options.setup.is_none() {
-                let on_load_addr = ctx
-                    .syms_map
-                    .iter()
-                    .find_map(|(&addr, s)| {
-                        if s.sym == "JNI_OnLoad" {
-                            Some(addr)
-                        } else {
-                            None
-                        }
-                    })
-                    .or_else(|| {
-                        if ctx.raw.len() > 0x871dc {
-                            Some(0x871dc)
-                        } else {
-                            None
-                        }
-                    });
-                if let Some(on_load) = on_load_addr {
-                    options.setup = Some(crate::emulator::SetupCall {
-                        address: on_load,
-                        args: Vec::new(),
-                    });
-                }
-            }
-
             if let Some(limit) = args_json.get("max_instructions").and_then(|v| v.as_u64()) {
                 options.max_instructions =
                     limit.clamp(10_000, crate::emulator::MAX_INSTRUCTIONS_LIMIT);
-            } else if is_vm_exec || options.input_buffer.is_some() {
-                options.max_instructions = crate::emulator::MAX_INSTRUCTIONS_LIMIT;
-                options.timeout_ms = 30_000;
             }
 
             if let Some(timeout) = args_json.get("timeout_ms").and_then(|v| v.as_u64()) {
