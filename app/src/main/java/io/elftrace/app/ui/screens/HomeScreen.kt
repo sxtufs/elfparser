@@ -843,11 +843,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = sym.displayName,
-                                color = if (sym.isJni && symFilter != "jni") colors.primary else colors.textPrimary,
+                                color = colors.textPrimary,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
-                                fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 2,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(2.dp))
