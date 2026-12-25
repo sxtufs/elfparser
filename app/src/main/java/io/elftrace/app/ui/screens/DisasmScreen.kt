@@ -502,6 +502,36 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 )
                             }
                         }
+                        if (branchTarget != null) {
+                            Surface(
+                                onClick = {
+                                    viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
+                                    selectedInsn = null
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.primary.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(top = 4.dp, end = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Jump to target",
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Jump",
+                                        color = colors.primary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(instructionLine))
@@ -622,14 +652,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SheetActionGrid(
-                            actions = navigateActions + editActions + globalActions,
+                            actions = navigateActions + editActions + globalActions + documentActions,
                             columns = 3
-                        )
-                        SheetActionGrid(
-                            actions = documentActions,
-                            columns = 2,
-                            tileHeight = 38.dp,
-                            inline = true
                         )
                     }
 
