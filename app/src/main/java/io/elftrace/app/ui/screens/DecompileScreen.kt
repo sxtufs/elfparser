@@ -357,6 +357,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 }
 
                 IconButton(
+                    enabled = displayedText.isNotBlank(),
                     onClick = {
                         clipboardManager.setText(AnnotatedString(displayedText))
                         Toast.makeText(context, "Copied C code to clipboard", Toast.LENGTH_SHORT).show()
@@ -366,7 +367,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     Icon(
                         Icons.Default.ContentCopy,
                         contentDescription = "Copy",
-                        tint = colors.textPrimary,
+                        tint = if (displayedText.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -437,20 +438,14 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                             }
                             IconButton(
-                                enabled = code.isNotBlank(),
                                 onClick = {
-                                    clipboardManager.setText(AnnotatedString(code))
-                                    Toast.makeText(context, "Copied C code", Toast.LENGTH_SHORT).show()
+                                    currentMatchIdx = (currentMatchIdx + 1) % matchCount
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(26.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.ContentCopy,
-                                    contentDescription = "Copy C Code",
-                                    tint = if (code.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                             }
+                        }
                     }
                 }
             }
