@@ -565,27 +565,17 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
 
-                    val navigateActions = buildList {
-                        if (branchTarget != null) {
-                            add(
-                                SheetAction("Jump", Icons.Default.ArrowForward) {
-                                    viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
-                                    selectedInsn = null
-                                }
-                            )
-                        }
-                        add(
-                            SheetAction("Find XREFs", Icons.Default.AccountTree) {
-                                val target = branchTarget ?: ins.address
-                                viewModel.loadXrefsFor(target) { list ->
-                                    xrefsList = list
-                                    xrefDialogTitle = "XREFs to 0x${"%08X".format(target)}"
-                                    showXrefDialog = true
-                                }
-                                selectedInsn = null
+                    val navigateActions = listOf(
+                        SheetAction("Find XREFs", Icons.Default.AccountTree) {
+                            val target = branchTarget ?: ins.address
+                            viewModel.loadXrefsFor(target) { list ->
+                                xrefsList = list
+                                xrefDialogTitle = "XREFs to 0x${"%08X".format(target)}"
+                                showXrefDialog = true
                             }
-                        )
-                    }
+                            selectedInsn = null
+                        }
+                    )
                     val editActions = listOf(
                         SheetAction("Assemble", Icons.Default.Build) {
                             assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
