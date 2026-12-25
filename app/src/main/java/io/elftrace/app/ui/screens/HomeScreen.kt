@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
@@ -309,6 +310,22 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     // and the symbol list. Portrait stacks them in one column; landscape puts
     // the first two in a left inspector column beside the list, the way a
     // desktop binary tool arranges the same information.
+    val openInstalledApps: () -> Unit = {
+        isLoadingApps = true
+        coroutineScope.launch(Dispatchers.IO) {
+            val apps = loadInstalledApps(context.packageManager)
+            withContext(Dispatchers.Main) {
+                isLoadingApps = false
+                if (apps.isEmpty()) {
+                    Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
+                } else {
+                    installedApps = apps
+                    showInstalledPicker = true
+                }
+            }
+        }
+    }
+
     val headerCard: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth()) {
             Card(
@@ -364,21 +381,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                         Spacer(Modifier.width(4.dp))
                         OutlinedButton(
-                            onClick = {
-                                isLoadingApps = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val apps = loadInstalledApps(context.packageManager)
-                                    withContext(Dispatchers.Main) {
-                                        isLoadingApps = false
-                                        if (apps.isEmpty()) {
-                                            Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            installedApps = apps
-                                            showInstalledPicker = true
-                                        }
-                                    }
-                                }
-                            },
+                            onClick = openInstalledApps,
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.height(36.dp)
@@ -437,7 +440,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     }
 
     val filePane: @Composable () -> Unit = {
-        Spacer(Modifier.height(8.dp))
+        if (elfInfo == null && hermesSummary == null) {
+            Spacer(Modifier.height(8.dp))
+        }
 
         // Recents are a landing shortcut, not a section: they sit above the open
         // file only when nothing is open, and they carry no card, so the file bar
@@ -584,125 +589,222 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             val archName = archLabel(info.e_machine)
             val depCount = plural(info.libraries.size, "dep")
             val symCount = plural(info.syms.size, "sym")
-            // One compact bar for the loaded file. Tapping it opens the layout
-            // sheet that holds dependencies, segments, sections and the header
-            // facts; the occasional actions sit under ⋮ so the bar costs 44 dp
-            // instead of a card and the symbol list below keeps the height.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface)
-                    .clickable(role = Role.Button, onClickLabel = "Open binary layout") {
-                        showBinaryDialog = true
+            var showFileSwitcher by remember { mutableStateOf(false) }
+            // One compact bar for the loaded file. Tapping it opens the file
+            // switcher (Open File, Installed Apps, Binary Layout); occasional
+            // actions and settings sit under ⋮ so the symbol list starts right
+            // at the top of the screen.
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface)
+                        .clickable(role = Role.Button, onClickLabel = "Switch file or view binary layout") {
+                            showFileSwitcher = true
+                        }
+                        .heightIn(min = 44.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = currentFileName.ifEmpty { "ELF Header Metadata" },
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier.weight(1f, fill = false).horizontalFadingEdge(20.dp)
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Switch file",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "$archName   $depCount   $symCount",
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.textSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.fillMaxWidth().horizontalFadingEdge(16.dp)
+                        )
                     }
-                    .heightIn(min = 44.dp)
-                    .padding(start = 12.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
-                    )
-                    Text(
-                        text = "$archName   $depCount   $symCount",
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textSecondary,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    OverflowMenu(
+                        contentDescription = "Binary actions",
+                        actions = listOfNotNull(
+                            OverflowAction("Il2Cpp JSON") {
+                                il2cppPicker.launch(arrayOf("application/json", "*/*"))
+                            },
+                            OverflowAction("Bookmarks") { showBookmarksDialog = true },
+                            OverflowAction("Recover Functions") {
+                                viewModel.recoverFunctions { res ->
+                                    val msg = when {
+                                        res.error != null -> res.error
+                                        res.added == 0 -> "No new functions" +
+                                            (if (res.truncated) " — partial scan" else "")
+                                        else -> "Recovered ${res.added} new " +
+                                            (if (res.added == 1) "function" else "functions") +
+                                            (if (res.truncated) " — partial scan" else "")
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            // Only meaningful while a package is the source, so an
+                            // APK's Java natives cannot be offered over a bare .so.
+                            apkSource?.let {
+                                OverflowAction("Native Links") { showNativeLinks = true }
+                            },
+                            OverflowAction(if (isDark) "Day Mode" else "Night Mode") {
+                                viewModel.toggleTheme()
+                            },
+                            OverflowAction("MCP Server") {
+                                mcpRunning = McpServer.isRunning()
+                                showMcpDialog = true
+                            }
+                        )
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                OverflowMenu(
-                    contentDescription = "Binary actions",
-                    actions = listOfNotNull(
-                        OverflowAction("Il2Cpp JSON") {
-                            il2cppPicker.launch(arrayOf("application/json", "*/*"))
-                        },
-                        OverflowAction("Bookmarks") { showBookmarksDialog = true },
-                        OverflowAction("Recover Functions") {
-                            viewModel.recoverFunctions { res ->
-                                val msg = when {
-                                    res.error != null -> res.error
-                                    res.added == 0 -> "No new functions" +
-                                        (if (res.truncated) " — partial scan" else "")
-                                    else -> "Recovered ${res.added} new " +
-                                        (if (res.added == 1) "function" else "functions") +
-                                        (if (res.truncated) " — partial scan" else "")
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        // Only meaningful while a package is the source, so an
-                        // APK's Java natives cannot be offered over a bare .so.
-                        apkSource?.let {
-                            OverflowAction("Native Links") { showNativeLinks = true }
+                DropdownMenu(
+                    expanded = showFileSwitcher,
+                    onDismissRequest = { showFileSwitcher = false },
+                    offset = DpOffset(0.dp, 4.dp),
+                    containerColor = colors.elevated,
+                    shape = RoundedCornerShape(12.dp),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 10.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Open File…", color = colors.textPrimary, fontSize = 13.5.sp) },
+                        onClick = {
+                            showFileSwitcher = false
+                            filePicker.launch(arrayOf("*/*"))
                         }
                     )
-                )
+                    DropdownMenuItem(
+                        text = { Text("Installed Apps…", color = colors.textPrimary, fontSize = 13.5.sp) },
+                        onClick = {
+                            showFileSwitcher = false
+                            openInstalledApps()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Binary Layout", color = colors.textPrimary, fontSize = 13.5.sp) },
+                        onClick = {
+                            showFileSwitcher = false
+                            showBinaryDialog = true
+                        }
+                    )
+                }
             }
         } else if (hermesSummary != null) {
             val summary = hermesSummary!!
             val funcs = plural(summary.functionCount, "func")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface)
-                    .heightIn(min = 44.dp)
-                    .padding(start = 12.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = summary.file.ifEmpty { currentFileName },
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "HBC v${summary.version}   $funcs   " +
-                            (when {
-                                summary.patches == 1 -> "1 patch"
-                                summary.patches > 1 -> "${summary.patches} patches"
-                                else -> "unpatched"
-                            }),
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textSecondary,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            var showBundleSwitcher by remember { mutableStateOf(false) }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface)
+                        .clickable(role = Role.Button, onClickLabel = "Switch file") {
+                            showBundleSwitcher = true
+                        }
+                        .heightIn(min = 44.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = summary.file.ifEmpty { currentFileName },
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier.weight(1f, fill = false).horizontalFadingEdge(20.dp)
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Switch file",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "HBC v${summary.version}   $funcs   " +
+                                (when {
+                                    summary.patches == 1 -> "1 patch"
+                                    summary.patches > 1 -> "${summary.patches} patches"
+                                    else -> "unpatched"
+                                }),
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.textSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    OverflowMenu(
+                        contentDescription = "Bundle actions",
+                        actions = listOf(
+                            OverflowAction("Export .bundle") {
+                                viewModel.exportHermesBundle(context) { outcome ->
+                                    when (outcome) {
+                                        is ELFTraceViewModel.SaveOutcome.Public ->
+                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                        ELFTraceViewModel.SaveOutcome.Failed ->
+                                            Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            OverflowAction("Close Bundle") { viewModel.closeHermes() },
+                            OverflowAction(if (isDark) "Day Mode" else "Night Mode") {
+                                viewModel.toggleTheme()
+                            },
+                            OverflowAction("MCP Server") {
+                                mcpRunning = McpServer.isRunning()
+                                showMcpDialog = true
+                            }
+                        )
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                OverflowMenu(
-                    contentDescription = "Bundle actions",
-                    actions = listOf(
-                        OverflowAction("Export .bundle") {
-                            viewModel.exportHermesBundle(context) { outcome ->
-                                when (outcome) {
-                                    is ELFTraceViewModel.SaveOutcome.Public ->
-                                        Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                    ELFTraceViewModel.SaveOutcome.Failed ->
-                                        Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        OverflowAction("Close Bundle") { viewModel.closeHermes() }
+                DropdownMenu(
+                    expanded = showBundleSwitcher,
+                    onDismissRequest = { showBundleSwitcher = false },
+                    offset = DpOffset(0.dp, 4.dp),
+                    containerColor = colors.elevated,
+                    shape = RoundedCornerShape(12.dp),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 10.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Open File…", color = colors.textPrimary, fontSize = 13.5.sp) },
+                        onClick = {
+                            showBundleSwitcher = false
+                            filePicker.launch(arrayOf("*/*"))
+                        }
                     )
-                )
+                    DropdownMenuItem(
+                        text = { Text("Installed Apps…", color = colors.textPrimary, fontSize = 13.5.sp) },
+                        onClick = {
+                            showBundleSwitcher = false
+                            openInstalledApps()
+                        }
+                    )
+                }
             }
         }
     }
@@ -899,7 +1001,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 else Modifier
             )
     ) {
-        headerCard()
+        if (elfInfo == null && hermesSummary == null) {
+            headerCard()
+        }
         filePane()
         symbolsPane()
     }
