@@ -551,6 +551,7 @@ fun SheetActionTile(
     modifier: Modifier = Modifier,
     tint: Color? = null,
     enabled: Boolean = true,
+    count: Int? = null,
     height: Dp = 54.dp,
     inline: Boolean = false
 ) {
@@ -586,6 +587,16 @@ fun SheetActionTile(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (count != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        count.toString(),
+                        color = colors.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
             }
         } else {
             Column(
@@ -600,15 +611,27 @@ fun SheetActionTile(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    label,
-                    color = labelColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        label,
+                        color = labelColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (count != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            count.toString(),
+                            color = colors.textSecondary,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
