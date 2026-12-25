@@ -582,7 +582,10 @@ impl ElfContext {
             );
             let dyn_tables = extract_dynamic_tables(&raw, is_64);
 
-            let plt_section = obj_file.section_by_name(".plt");
+            let plt_section = obj_file
+                .section_by_name(".plt")
+                .or_else(|| obj_file.section_by_name(".plt.sec"))
+                .or_else(|| obj_file.section_by_name(".plt.got"));
             let rela_plt_section = obj_file
                 .section_by_name(".rela.plt")
                 .or_else(|| obj_file.section_by_name(".rel.plt"));
