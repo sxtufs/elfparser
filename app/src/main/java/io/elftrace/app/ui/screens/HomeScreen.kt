@@ -320,10 +320,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = colors.primary.copy(alpha = 0.14f),
+                        containerColor = Color.Transparent,
                         contentColor = colors.primary
                     ),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
                     modifier = Modifier.height(30.dp)
@@ -357,7 +357,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = colors.surface,
+                        containerColor = Color.Transparent,
                         contentColor = colors.textSecondary
                     ),
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
