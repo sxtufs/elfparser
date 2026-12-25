@@ -338,7 +338,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = editHexInput,
                             onValueChange = { editHexInput = it },
-                            label = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 12.sp) },
+                            label = { Text("Hex (${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"})", fontSize = 12.sp) },
                             singleLine = true,
                             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                             modifier = Modifier.fillMaxWidth()
@@ -487,17 +487,31 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    val styledAscii = remember(ascii, colors.textPrimary, colors.textSecondary) {
+                                        buildAnnotatedString {
+                                            val dotColor = colors.textSecondary.copy(alpha = 0.45f)
+                                            for (ch in ascii) {
+                                                if (ch == '.') {
+                                                    pushStyle(SpanStyle(color = dotColor))
+                                                    append(ch)
+                                                    pop()
+                                                } else {
+                                                    append(ch)
+                                                }
+                                            }
+                                        }
+                                    }
                                     Text(
-                                        "Dec:  $calcValue",
+                                        text = styledAscii,
                                         color = colors.textPrimary,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp
-                                    )
-                                    Text(
-                                        "VMA -> File Off:  ${fileOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
-                                        color = colors.address,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp
+                                        fontSize = metrics.fontSize,
+                                        lineHeight = metrics.lineHeight,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .width(metrics.asciiWidth)
+                                            .padding(start = metrics.asciiStartPadding)
                                     )
                                     Text(
                                         "File Off -> VMA:  ${vmaFromOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
