@@ -841,7 +841,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = sym.displayName,
-                                color = if (sym.isJni && selectedFilterTab != 2) colors.primary else colors.textPrimary,
+                                color = if (sym.isJni && symFilter != "jni") colors.primary else colors.textPrimary,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
@@ -869,7 +869,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                             }
                         }
-                        if (sym.isJni && selectedFilterTab != 2) {
+                        if (sym.isJni && symFilter != "jni") {
                             Spacer(Modifier.width(10.dp))
                             MetaChip("JNI", tone = MetaTone.Muted)
                         } else if (info.e_machine == 40 && sym.thumb) {
