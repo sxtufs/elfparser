@@ -1933,8 +1933,111 @@ pub fn register_native_rows(syms: &[SymsDTO]) -> Vec<(u64, String, String)> {
 fn demangle_name(sym: &str) -> Option<String> {
     if sym.starts_with("_Z") {
         if let Ok(sym_obj) = cpp_demangle::Symbol::new(sym) {
-            return Some(sym_obj.demangle().unwrap_or_else(|_| sym.to_string()));
+            let demangled = sym_obj.demangle().unwrap_or_else(|_| sym.to_string());
+            return Some(simplify_cpp_symbol(&demangled));
         }
     }
     None
+}
+
+/// Simplifies verbose C++ demangled signatures (similar to IDA Pro and Ghidra):
+/// - Strips internal NDK/libc++ inline ABI namespaces (`std::__ndk1::`, `std::__1::`)
+/// - Collapses verbose `basic_string<char, ...>` to `std::string`
+/// - Collapses `basic_string_view<char, ...>` to `std::string_view`
+/// - Strips default template allocators (`, std::allocator<...>`)
+/// - Normalizes verbose RTTI and vtable prefixes
+pub fn simplify_cpp_symbol(s: &str) -> String {
+    let mut out = s.to_string();
+
+    // 1. Strip internal ABI namespaces:
+    if out.contains("std::__ndk1::") {
+        out = out.replace("std::__ndk1::", "std::");
+    }
+    if out.contains("std::__1::") {
+        out = out.replace("std::__1::", "std::");
+    }
+    if out.contains("std::__cxx11::") {
+        out = out.replace("std::__cxx11::", "std::");
+    }
+
+    // 2. Collapse verbose basic_string / basic_string_view:
+    while let Some(idx) = out.find("std::basic_string<char,") {
+        if let Some(end_idx) = find_matching_bracket(&out[idx + 17..]) {
+            let full_end = idx + 17 + end_idx + 1;
+            out.replace_range(idx..full_end, "std::string");
+        } else {
+            break;
+        }
+    }
+    while let Some(idx) = out.find("std::basic_string_view<char,") {
+        if let Some(end_idx) = find_matching_bracket(&out[idx + 22..]) {
+            let full_end = idx + 22 + end_idx + 1;
+            out.replace_range(idx..full_end, "std::string_view");
+        } else {
+            break;
+        }
+    }
+
+    // 3. Strip verbose default allocators: ", std::allocator<...>"
+    while let Some(idx) = out.find(", std::allocator<") {
+        if let Some(end_idx) = find_matching_bracket(&out[idx + 16..]) {
+            let full_end = idx + 16 + end_idx + 1;
+            out.replace_range(idx..full_end, "");
+        } else {
+            break;
+        }
+    }
+
+    // 4. Shorten verbose RTTI prefix:
+    if let Some(rest) = out.strip_prefix("typeinfo name for ") {
+        out = format!("typeinfo:{}", rest);
+    } else if let Some(rest) = out.strip_prefix("typeinfo for ") {
+        out = format!("typeinfo:{}", rest);
+    } else if let Some(rest) = out.strip_prefix("vtable for ") {
+        out = format!("vtable:{}", rest);
+    }
+
+    out
+}
+
+fn find_matching_bracket(s: &str) -> Option<usize> {
+    let mut depth = 1;
+    for (i, c) in s.char_indices() {
+        if c == '<' {
+            depth += 1;
+        } else if c == '>' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_simplify_cpp_symbol() {
+        assert_eq!(
+            simplify_cpp_symbol("std::__ndk1::vector<int, std::__ndk1::allocator<int>>"),
+            "std::vector<int>"
+        );
+        assert_eq!(
+            simplify_cpp_symbol("std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char>>"),
+            "std::string"
+        );
+        assert_eq!(
+            simplify_cpp_symbol(
+                "typeinfo name for std::__ndk1::codecvt<char16_t, char, __mbstate_t>"
+            ),
+            "typeinfo:std::codecvt<char16_t, char, __mbstate_t>"
+        );
+        assert_eq!(
+            simplify_cpp_symbol("com::camerasideas::instashot::videoengine::MediaMuxer::writeSampleData(int, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char>> const&)"),
+            "com::camerasideas::instashot::videoengine::MediaMuxer::writeSampleData(int, std::string const&)"
+        );
+    }
 }
