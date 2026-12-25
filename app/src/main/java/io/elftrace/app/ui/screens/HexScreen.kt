@@ -182,10 +182,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     ) { index, row ->
                         val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
 
-                        // MT Manager leaves non-printable bytes blank, so strings read as words.
+                        // ImHex-style: non-printable bytes render as dimmed dots so every byte column stays aligned.
                         val ascii = row.bytes.map { b ->
                             val c = b.toInt() and 0xFF
-                            if (c in 0x20..0x7E) c.toChar() else ' '
+                            if (c in 0x20..0x7E) c.toChar() else '.'
                         }.joinToString("").padEnd(HEX_BYTES_PER_ROW, ' ')
 
                         val isSelected = selectedRow?.address == row.address
