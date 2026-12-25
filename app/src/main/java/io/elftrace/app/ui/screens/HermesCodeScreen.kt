@@ -1227,9 +1227,9 @@ internal fun HermesFunctionCallsDialog(
                         mutableStateOf(if (target.callers.isNotEmpty()) 0 else 1)
                     }
                     SegmentedTabs(
-                        labels = listOf(
-                            "Callers (${target.callers.size})",
-                            "Closures (${target.closures.size})"
+                        tabs = listOf(
+                            "Callers" to target.callers.size,
+                            "Closures" to target.closures.size
                         ),
                         selected = selectedTab,
                         onSelect = { selectedTab = it }

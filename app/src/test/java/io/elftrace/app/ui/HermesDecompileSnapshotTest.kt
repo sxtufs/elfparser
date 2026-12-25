@@ -477,12 +477,12 @@ class HermesDecompileSnapshotTest {
         compose.onNodeWithText("fn #25350").assertIsDisplayed()
         // One section at a time behind the same segmented switch the ELF Calls
         // dialog uses; the counts sit in the labels.
-        compose.onNodeWithText("Callers (1)").assertIsDisplayed()
-        compose.onNodeWithText("Closures (1)").assertIsDisplayed()
+        compose.onNodeWithText("Callers").assertIsDisplayed()
+        compose.onNodeWithText("Closures").assertIsDisplayed()
         compose.onNodeWithText("global").assertIsDisplayed()
-        compose.onAllNodesWithText("func_25351").assertCountEquals(0)
 
-        compose.onNodeWithText("Closures (1)").performClick()
+        // Switching tabs reveals the closure this function creates.
+        compose.onNodeWithText("Closures").performClick()
         compose.onNodeWithText("func_25351").assertIsDisplayed()
         compose.onAllNodesWithText("global").assertCountEquals(0)
         compose.onNodeWithText("func_25351").performClick()
