@@ -338,11 +338,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = editHexInput,
                             onValueChange = { editHexInput = it },
-                            label = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 12.sp) },
+                            placeholder = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 12.sp, color = colors.textSecondary) },
                             singleLine = true,
                             textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,
@@ -783,7 +783,7 @@ internal fun HexRowLayout(
     val rule = colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA)
     val midRuleColor = colors.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically
@@ -802,7 +802,7 @@ internal fun HexRowLayout(
 
         // Data section: from Hex bytes to ASCII, with the zebra / selection background!
         Row(
-            modifier = Modifier
+            modifier = modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .background(background),
