@@ -487,9 +487,6 @@ fun SegmentedTabs(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalELFTraceColors.current
-    // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
-    // The light-theme sky blue is dark enough that white stays the readable choice.
-    val onActive = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -502,17 +499,24 @@ fun SegmentedTabs(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (active) colors.primary else Color.Transparent)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
+                    .then(
+                        if (active) {
+                            Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(7.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
                     .padding(vertical = 6.dp, horizontal = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    color = if (active) onActive else colors.textSecondary,
+                    color = if (active) colors.textPrimary else colors.textSecondary,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
