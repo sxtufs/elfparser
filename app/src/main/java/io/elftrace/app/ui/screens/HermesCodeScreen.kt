@@ -1584,8 +1584,8 @@ internal fun hexRows(page: HermesHexPage): List<HermesHexRow> {
         val hex = chunk.joinToString(" ") { "%02X".format(it) }
         val ascii = chunk.joinToString("") { b ->
             val c = b.toInt() and 0xff
-            // MT Manager renders control and high bytes as blanks, not dots.
-            if (c in 0x20..0x7e) c.toChar().toString() else " "
+            // ImHex-style: non-printable bytes render as dots so every byte column stays aligned.
+            if (c in 0x20..0x7e) c.toChar().toString() else "."
         }
         HermesHexRow(address = address, hex = hex, ascii = ascii)
     }
