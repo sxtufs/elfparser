@@ -1456,6 +1456,7 @@ internal class SheetAction(
     val icon: ImageVector,
     val tint: Color? = null,
     val enabled: Boolean = true,
+    val count: Int? = null,
     val onClick: () -> Unit
 )
 
@@ -1481,6 +1482,7 @@ internal fun SheetActionGrid(
                         modifier = Modifier.weight(1f),
                         tint = action.tint,
                         enabled = action.enabled,
+                        count = action.count,
                         height = tileHeight,
                         inline = inline
                     )
