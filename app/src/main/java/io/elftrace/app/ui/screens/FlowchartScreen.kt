@@ -348,7 +348,9 @@ internal fun parseCfgText(text: String): CfgGraph {
 
     val cleanSummary = summaryLines
         .filterNot { it.startsWith("CONTROL FLOW GRAPH:", ignoreCase = true) }
-        .joinToString(" • ")
+        .joinToString("   ")
+        .replace(" · ", "   ")
+        .replace(" • ", "   ")
     return CfgGraph(
         summary = cleanSummary,
         blocks = blocks,
@@ -628,16 +630,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "${(scale * 100).roundToInt()}%",
-                    color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .clickable { scale = 0.85f }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
                 IconButton(
                     onClick = {
                         scale = 0.85f
