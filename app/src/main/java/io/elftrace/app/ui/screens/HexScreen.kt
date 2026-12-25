@@ -24,7 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -798,7 +797,6 @@ internal fun HexRowLayout(
             modifier = modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(6.dp))
                 .background(background),
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -570,12 +570,6 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
                     val globalActions = listOf(
-                        SheetAction("Propagate", Icons.Default.CallSplit) {
-                            propagateInsnAddr = ins.address
-                            propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
-                            showPropagateDialog = true
-                            selectedInsn = null
-                        },
                         SheetAction("Hook", Icons.Default.Bolt, colors.primary) {
                             val modName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" }
                             fridaCode = generateFridaHook(
