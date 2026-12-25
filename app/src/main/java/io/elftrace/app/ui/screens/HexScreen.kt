@@ -203,6 +203,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             modifier = Modifier.clickable {
                                 selectedRow = if (isSelected) null else row
                             },
+                            columnRules = false,
                             midRule = false,
                             addressContent = {
                                 Text(
@@ -772,12 +773,15 @@ internal fun HexRowLayout(
     metrics: HexTableMetrics,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
-    columnRules: Boolean = false,
+    columnRules: Boolean = true,
     midRule: Boolean = false,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
 ) {
+    val colors = LocalELFTraceColors.current
+    val rule = colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA)
+    val midRuleColor = colors.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -794,7 +798,7 @@ internal fun HexRowLayout(
             addressContent()
         }
 
-        Spacer(Modifier.width(8.dp))
+        HexColumnRule(rule = rule, painted = columnRules)
 
         // Data section: from Hex bytes to ASCII, with the zebra / selection background!
         Row(
@@ -808,13 +812,30 @@ internal fun HexRowLayout(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .then(if (midRule) Modifier.testTag(HEX_MID_RULE_CELL_TAG) else Modifier)
+                    .then(
+                        if (midRule) {
+                            Modifier.drawBehind {
+                                val width = HEX_MID_RULE_WIDTH.toPx()
+                                drawRect(
+                                    midRuleColor,
+                                    topLeft = Offset((size.width - width) / 2f, 0f),
+                                    size = Size(width, size.height)
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = HEX_CELL_PADDING),
                 contentAlignment = Alignment.CenterStart
             ) {
                 hexContent()
             }
 
-            Spacer(Modifier.width(10.dp))
+            HexColumnRule(rule = rule, painted = columnRules)
+            Spacer(modifier = Modifier.width(HEX_PANE_GAP))
+            HexColumnRule(rule = rule, painted = columnRules)
 
             Box(
                 modifier = Modifier
