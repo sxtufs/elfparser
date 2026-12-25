@@ -797,9 +797,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         Spacer(Modifier.height(8.dp))
 
                         SegmentedTabs(
-                            labels = listOf(
-                                "Callers (${callHierarchy.callers.size})",
-                                "Callees (${callHierarchy.callees.size})"
+                            tabs = listOf(
+                                "Callers" to callHierarchy.callers.size,
+                                "Callees" to callHierarchy.callees.size
                             ),
                             selected = selectedTab,
                             onSelect = { selectedTab = it }

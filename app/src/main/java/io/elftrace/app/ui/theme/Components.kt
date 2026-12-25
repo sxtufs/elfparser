@@ -482,7 +482,7 @@ fun FlatRow(
  */
 @Composable
 fun SegmentedTabs(
-    labels: List<String>,
+    tabs: List<Pair<String, Int?>>,
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -498,9 +498,9 @@ fun SegmentedTabs(
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        labels.forEachIndexed { index, label ->
+        tabs.forEachIndexed { index, (label, count) ->
             val active = index == selected
-            Box(
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(7.dp))
@@ -508,7 +508,8 @@ fun SegmentedTabs(
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
                     .height(30.dp)
                     .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = label,
@@ -518,6 +519,16 @@ fun SegmentedTabs(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (count != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = count.toString(),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = if (active) colors.primary else colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
