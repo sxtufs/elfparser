@@ -192,10 +192,11 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = argsInput,
                     onValueChange = { argsInput = it },
-                    label = { Text("Arguments") },
-                    placeholder = { Text("0x1, 100") },
+                    placeholder = { Text("Arguments (e.g. 0x1, 100)", fontSize = 12.sp, color = colors.textSecondary) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -213,9 +214,11 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = stringInput,
                     onValueChange = { stringInput = it },
-                    label = { Text("Stack string") },
+                    placeholder = { Text("Stack string (placed on stack)", fontSize = 12.sp, color = colors.textSecondary) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.primary,
                         unfocusedBorderColor = colors.border,
@@ -243,10 +246,11 @@ fun EmulationPanel(
                                 targetInput = it
                                 pathReport = null
                             },
-                            label = { Text("Offset") },
-                            placeholder = { Text("0x6bc98") },
+                            placeholder = { Text("Offset (e.g. 0x6bc98)", fontSize = 12.sp, color = colors.textSecondary) },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).height(44.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = colors.primary,
                                 unfocusedBorderColor = colors.border,

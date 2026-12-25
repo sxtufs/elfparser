@@ -454,7 +454,7 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     out.push_str(&format!(
         "{}\n\n",
         codegen::c_comment(&format!(
-            "{} · {} B · 0x{:08x} - 0x{:08x}",
+            "{}   {} B   0x{:08x} - 0x{:08x}",
             crate::plural(blocks.len() as u64, "block", "blocks"),
             fn_range.size,
             fn_range.start,
