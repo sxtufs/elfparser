@@ -1624,7 +1624,7 @@ internal fun HermesHexRowView(
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
-                color = colors.address,
+                color = colors.address.copy(alpha = 0.65f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = HEX_TABLE_FONT_SIZE,
                 fontWeight = FontWeight.Normal,
