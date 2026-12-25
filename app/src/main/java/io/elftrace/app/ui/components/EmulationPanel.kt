@@ -193,17 +193,15 @@ fun EmulationPanel(
                     OutlinedTextField(
                         value = argsInput,
                         onValueChange = { argsInput = it },
-                        placeholder = { Text("Arguments (e.g. 0x1, 100)", fontSize = 13.sp, color = colors.textSecondary) },
+                        label = { Text("Arguments") },
+                        placeholder = { Text("0x1, 100") },
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primary,
                             unfocusedBorderColor = colors.border,
                             focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                            cursorColor = colors.primary
+                            unfocusedTextColor = colors.textPrimary
                         )
                     )
                     Spacer(Modifier.height(4.dp))
@@ -216,17 +214,14 @@ fun EmulationPanel(
                     OutlinedTextField(
                         value = stringInput,
                         onValueChange = { stringInput = it },
-                        placeholder = { Text("Stack string (placed on stack)", fontSize = 13.sp, color = colors.textSecondary) },
+                        label = { Text("Stack string") },
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primary,
                             unfocusedBorderColor = colors.border,
                             focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                            cursorColor = colors.primary
+                            unfocusedTextColor = colors.textPrimary
                         )
                     )
                     Spacer(Modifier.height(4.dp))
@@ -240,9 +235,7 @@ fun EmulationPanel(
                         PanelLabel("TARGET", colors)
                         Spacer(Modifier.height(6.dp))
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedTextField(
@@ -254,18 +247,12 @@ fun EmulationPanel(
                                 label = { Text("Offset") },
                                 placeholder = { Text("0x6bc98") },
                                 singleLine = true,
-                                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .defaultMinSize(minHeight = 48.dp),
+                                modifier = Modifier.weight(1f),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colors.primary,
                                     unfocusedBorderColor = colors.border,
                                     focusedTextColor = colors.textPrimary,
-                                    unfocusedTextColor = colors.textPrimary,
-                                    cursorColor = colors.primary
+                                    unfocusedTextColor = colors.textPrimary
                                 )
                             )
                             Spacer(Modifier.width(8.dp))
@@ -280,17 +267,14 @@ fun EmulationPanel(
                                 },
                                 enabled = parseOffset(targetInput) != null && !pathLoading,
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .defaultMinSize(minHeight = 48.dp),
+                                modifier = Modifier.padding(top = 6.dp).height(56.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                                border = BorderStroke(1.dp, colors.border),
-                                contentPadding = PaddingValues(horizontal = 16.dp)
+                                border = BorderStroke(1.dp, colors.border)
                             ) {
                                 Text(
                                     text = if (pathLoading) "…" else "Path",
                                     color = colors.primary,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
