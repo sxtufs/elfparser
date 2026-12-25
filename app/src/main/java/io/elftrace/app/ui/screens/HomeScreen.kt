@@ -314,31 +314,32 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 2.dp),
+                    .padding(vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = Color.White
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.primary.copy(alpha = 0.14f),
+                        contentColor = colors.primary
                     ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Default.FileOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = "Open",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        color = colors.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 OutlinedButton(
                     onClick = {
                         isLoadingApps = true
@@ -355,15 +356,20 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.surface,
+                        contentColor = colors.textSecondary
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
                     Text(
                         text = "Apps",
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
+                        color = colors.textPrimary.copy(alpha = 0.85f),
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -373,12 +379,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     IconButton(onClick = {
                         mcpRunning = McpServer.isRunning()
                         showSettingsMenu = true
-                    }, modifier = Modifier.size(36.dp)) {
+                    }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Default.Settings,
                             contentDescription = "Settings",
                             tint = colors.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     SettingsMenu(
