@@ -173,116 +173,127 @@ fun EmulationPanel(
             // The form scrolls between the fixed title and the fixed action row, so
             // a long PATH list never pushes Cancel | Run off the dialog.
             val formBody: @Composable ColumnScope.() -> Unit = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PanelLabel("INPUTS", colors)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "Optional",
-                        color = colors.textSecondary,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = argsInput,
-                    onValueChange = { argsInput = it },
-                    placeholder = { Text("Arguments (e.g. 0x1, 100)", fontSize = 12.sp, color = colors.textSecondary) },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = colors.primary
-                    )
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = arch.argumentHint,
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = stringInput,
-                    onValueChange = { stringInput = it },
-                    placeholder = { Text("Stack string (placed on stack)", fontSize = 12.sp, color = colors.textSecondary) },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        cursorColor = colors.primary
-                    )
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Placed on the stack before the call",
-                    color = colors.textSecondary,
-                    fontSize = 10.sp
-                )
-                if (pathToOffset != null) {
-                    Spacer(Modifier.height(12.dp))
-                    PanelLabel("TARGET", colors)
-                    Spacer(Modifier.height(6.dp))
+                ClampedCodeFontScale {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = targetInput,
-                            onValueChange = {
-                                targetInput = it
-                                pathReport = null
-                            },
-                            label = { Text("Offset") },
-                            placeholder = { Text("0x6bc98") },
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f).height(52.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.primary,
-                                unfocusedBorderColor = colors.border,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary,
-                                cursorColor = colors.primary
-                            )
+                        PanelLabel("INPUTS", colors)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "Optional",
+                            color = colors.textSecondary,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val target = parseOffset(targetInput) ?: return@OutlinedButton
-                                pathLoading = true
-                                pathToOffset(target) { report ->
-                                    pathLoading = false
-                                    pathReport = report
-                                }
-                            },
-                            enabled = parseOffset(targetInput) != null && !pathLoading,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(52.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                            border = BorderStroke(1.dp, colors.border)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = argsInput,
+                        onValueChange = { argsInput = it },
+                        placeholder = { Text("Arguments (e.g. 0x1, 100)", fontSize = 13.sp, color = colors.textSecondary) },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            cursorColor = colors.primary
+                        )
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = arch.argumentHint,
+                        color = colors.textSecondary,
+                        fontSize = 10.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = stringInput,
+                        onValueChange = { stringInput = it },
+                        placeholder = { Text("Stack string (placed on stack)", fontSize = 13.sp, color = colors.textSecondary) },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            cursorColor = colors.primary
+                        )
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Placed on the stack before the call",
+                        color = colors.textSecondary,
+                        fontSize = 10.sp
+                    )
+                    if (pathToOffset != null) {
+                        Spacer(Modifier.height(12.dp))
+                        PanelLabel("TARGET", colors)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (pathLoading) "…" else "Path",
-                                color = colors.primary,
-                                fontSize = 12.sp
+                            OutlinedTextField(
+                                value = targetInput,
+                                onValueChange = {
+                                    targetInput = it
+                                    pathReport = null
+                                },
+                                label = { Text("Offset") },
+                                placeholder = { Text("0x6bc98") },
+                                singleLine = true,
+                                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.textPrimary),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .defaultMinSize(minHeight = 48.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.primary,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary,
+                                    cursorColor = colors.primary
+                                )
                             )
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val target = parseOffset(targetInput) ?: return@OutlinedButton
+                                    pathLoading = true
+                                    pathToOffset(target) { report ->
+                                        pathLoading = false
+                                        pathReport = report
+                                    }
+                                },
+                                enabled = parseOffset(targetInput) != null && !pathLoading,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .defaultMinSize(minHeight = 48.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
+                                border = BorderStroke(1.dp, colors.border),
+                                contentPadding = PaddingValues(horizontal = 16.dp)
+                            ) {
+                                Text(
+                                    text = if (pathLoading) "…" else "Path",
+                                    color = colors.primary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(4.dp))
