@@ -1961,31 +1961,44 @@ pub fn simplify_cpp_symbol(s: &str) -> String {
     }
 
     // 2. Collapse verbose basic_string / basic_string_view:
-    while let Some(idx) = out.find("std::basic_string<char,") {
-        if let Some(end_idx) = find_matching_bracket(&out[idx + 17..]) {
-            let full_end = idx + 17 + end_idx + 1;
-            out.replace_range(idx..full_end, "std::string");
-        } else {
-            break;
+    let str_prefix = "std::basic_string<";
+    while let Some(start) = out.find(str_prefix) {
+        let after_angle = start + str_prefix.len();
+        if let Some(end_offset) = find_matching_bracket(&out[after_angle..]) {
+            let full_end = after_angle + end_offset + 1;
+            let inside = &out[after_angle..after_angle + end_offset];
+            if inside.starts_with("char") {
+                out.replace_range(start..full_end, "std::string");
+                continue;
+            }
         }
+        break;
     }
-    while let Some(idx) = out.find("std::basic_string_view<char,") {
-        if let Some(end_idx) = find_matching_bracket(&out[idx + 22..]) {
-            let full_end = idx + 22 + end_idx + 1;
-            out.replace_range(idx..full_end, "std::string_view");
-        } else {
-            break;
+
+    let view_prefix = "std::basic_string_view<";
+    while let Some(start) = out.find(view_prefix) {
+        let after_angle = start + view_prefix.len();
+        if let Some(end_offset) = find_matching_bracket(&out[after_angle..]) {
+            let full_end = after_angle + end_offset + 1;
+            let inside = &out[after_angle..after_angle + end_offset];
+            if inside.starts_with("char") {
+                out.replace_range(start..full_end, "std::string_view");
+                continue;
+            }
         }
+        break;
     }
 
     // 3. Strip verbose default allocators: ", std::allocator<...>"
-    while let Some(idx) = out.find(", std::allocator<") {
-        if let Some(end_idx) = find_matching_bracket(&out[idx + 16..]) {
-            let full_end = idx + 16 + end_idx + 1;
-            out.replace_range(idx..full_end, "");
-        } else {
-            break;
+    let alloc_prefix = ", std::allocator<";
+    while let Some(start) = out.find(alloc_prefix) {
+        let after_angle = start + alloc_prefix.len();
+        if let Some(end_offset) = find_matching_bracket(&out[after_angle..]) {
+            let full_end = after_angle + end_offset + 1;
+            out.replace_range(start..full_end, "");
+            continue;
         }
+        break;
     }
 
     // 4. Shorten verbose RTTI prefix:
