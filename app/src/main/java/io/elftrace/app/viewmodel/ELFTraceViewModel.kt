@@ -382,7 +382,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (addr == 0L) return
         val want = addr to _codeRevision.value
         if (decompileBuiltFor == want) return
-        viewModelScope.launch(nativeDispatcher) {
+        viewModelScope.launch(decompileDispatcher) {
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
