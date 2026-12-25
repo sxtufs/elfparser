@@ -471,10 +471,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 8.dp),
-                        verticalAlignment = Alignment.Top
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 text = "0x${"%08X".format(ins.address)}",
                                 fontFamily = FontFamily.Monospace,
@@ -509,8 +509,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     selectedInsn = null
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                color = colors.primary.copy(alpha = 0.14f),
-                                modifier = Modifier.padding(top = 4.dp, end = 4.dp)
+                                color = colors.card,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.padding(end = 4.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -519,13 +520,13 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     Icon(
                                         Icons.Default.ArrowForward,
                                         contentDescription = "Jump to target",
-                                        tint = colors.primary,
+                                        tint = colors.textPrimary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "Jump",
-                                        color = colors.primary,
+                                        color = colors.textPrimary,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
