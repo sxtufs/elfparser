@@ -189,8 +189,42 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     info
 }
 
+/// Try to read a Dart `OneByteString` or C-string at a file offset inside the snapshot.
+fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
+    if off >= raw.len() {
+        return None;
+    }
+    // Check for a Dart OneByteString header: [tags: u32/u64][hash: u32][len_smi: u32]
+    // or compressed-pointer layout where length Smi sits at +8 or +16.
+    for hdr in [8usize, 12, 16] {
+        if off + hdr + 2 <= raw.len() {
+            let len_smi = u32::from_le_bytes(raw[off + hdr - 4..off + hdr].try_into().ok()?);
+            if (len_smi & 1) == 0 {
+                let len = (len_smi >> 1) as usize;
+                if (2..=256).contains(&len) && off + hdr + len <= raw.len() {
+                    let slice = &raw[off + hdr..off + hdr + len];
+                    if slice.iter().all(|&b| (0x20..=0x7e).contains(&b) || b == b'\n' || b == b'\t') {
+                        if let Ok(s) = std::str::from_utf8(slice) {
+                            return Some(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Fallback: null-terminated printable ASCII string.
+    let max_end = (off + 128).min(raw.len());
+    let slice = &raw[off..max_end];
+    let nul = slice.iter().position(|&b| b == 0)?;
+    if nul >= 3 && slice[..nul].iter().all(|&b| (0x20..=0x7e).contains(&b)) {
+        return std::str::from_utf8(&slice[..nul]).ok().map(|s| s.to_string());
+    }
+    None
+}
+
 /// Try to resolve a Dart Pool Pointer offset (e.g. from `ldr x0, [x27, #0x120]`)
-/// into a known symbol, package URI, or string literal.
+/// into a known symbol, package URI, string literal, or Smi.
+/// Supports both 64-bit pointers and 32-bit compressed pointers used on Android ARM64.
 pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
     let sec = ctx
         .syms_map
@@ -222,6 +256,38 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
         return Some(format!("\"{}\"", s));
     }
 
+    // Compressed-pointer / snapshot-relative resolution:
+    // On ARM64 Flutter builds, pool slots often hold 32-bit offsets relative to
+    // `_kDartIsolateSnapshotData`, `_kDartVmSnapshotData`, or `_kDartIsolateSnapshotInstructions`.
+    let lo32 = (val & 0xFFFF_FFFF) as u64;
+    let lo32_untagged = if lo32 & 1 == 1 { lo32 - 1 } else { lo32 };
+    if (0x10..64 * 1024 * 1024).contains(&lo32_untagged) {
+        if let Some(s) = read_dart_string_at_offset(&ctx.raw, base_offset as usize + lo32_untagged as usize) {
+            return Some(format!("\"{}\"", s));
+        }
+        if let Some(vm_sec) = ctx
+            .syms_map
+            .values()
+            .find(|s| s.sym == "_kDartVmSnapshotData" || s.sym == "kDartVmSnapshotData")
+        {
+            if let Some(vm_off) = ctx.vaddr_to_offset(vm_sec.value) {
+                if let Some(s) = read_dart_string_at_offset(&ctx.raw, vm_off as usize + lo32_untagged as usize) {
+                    return Some(format!("\"{}\"", s));
+                }
+            }
+        }
+        if let Some(instr_sec) = ctx
+            .syms_map
+            .values()
+            .find(|s| s.sym == "_kDartIsolateSnapshotInstructions" || s.sym == "kDartIsolateSnapshotInstructions")
+        {
+            let code_va = instr_sec.value.wrapping_add(lo32_untagged);
+            if let Some(sym) = ctx.syms_map.get(&code_va) {
+                return Some(format!("fn:{}", sym.sym));
+            }
+        }
+    }
+
     if let Ok(s) = std::str::from_utf8(&ctx.raw[target_offset..target_offset + 8]) {
         let clean: String = s
             .chars()
@@ -230,6 +296,11 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
         if clean.len() >= 4 {
             return Some(format!("\"{}\"", clean));
         }
+    }
+
+    // Tagged Smi (even integer) when non-zero and small.
+    if (val & 1) == 0 && val != 0 && (val >> 1) <= 0x10_0000 {
+        return Some(format!("smi:{}", val >> 1));
     }
 
     None
