@@ -194,17 +194,19 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 colors.primary.copy(alpha = 0.14f)
                             } else if (index % 2 == 1 && !colors.isDark) {
                                 colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
+                            } else if (index % 2 == 1 && colors.isDark) {
+                                colors.textPrimary.copy(alpha = 0.04f)
                             } else {
                                 Color.Transparent
                             },
                             modifier = Modifier.clickable {
                                 selectedRow = if (isSelected) null else row
                             },
-                            midRule = true,
+                            midRule = false,
                             addressContent = {
                                 Text(
                                     text = "%08X".format(row.address),
-                                    color = colors.address,
+                                    color = colors.address.copy(alpha = 0.65f),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = HEX_TABLE_FONT_SIZE,
                                     fontWeight = FontWeight.Normal,
@@ -325,7 +327,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Edit Bytes @ 0x${"%08X".format(row.address)}",
+                            text = "Edit Bytes 0x${"%08X".format(row.address)}",
                             color = colors.primary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 14.sp,
@@ -334,8 +336,19 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         OutlinedTextField(
                             value = editHexInput,
                             onValueChange = { editHexInput = it },
-                            label = { Text("Hex (${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"})", fontSize = 12.sp) },
+                            label = { Text("Hex · ${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"}", fontSize = 12.sp) },
                             singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colors.textPrimary),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.primary,
+                                unfocusedBorderColor = colors.border,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary,
+                                cursorColor = colors.primary
+                            )
+                        )
                             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -761,22 +774,19 @@ internal fun HexRowLayout(
     metrics: HexTableMetrics,
     modifier: Modifier = Modifier,
     background: Color = Color.Transparent,
-    columnRules: Boolean = true,
+    columnRules: Boolean = false,
     midRule: Boolean = false,
     addressContent: @Composable () -> Unit,
     hexContent: @Composable () -> Unit,
     asciiContent: @Composable () -> Unit
 ) {
-    val colors = LocalELFTraceColors.current
-    val rule = colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA)
-    val midRuleColor = colors.textSecondary.copy(alpha = HEX_MID_RULE_ALPHA)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .background(background),
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Offset Column: NO zebra background, clean left anchor!
         Box(
             modifier = Modifier
                 .width(metrics.offsetWidth + HEX_CELL_PADDING * 2)
@@ -786,47 +796,36 @@ internal fun HexRowLayout(
             addressContent()
         }
 
-        HexColumnRule(rule = rule, painted = columnRules)
+        Spacer(Modifier.width(8.dp))
 
-        // The pane fills the row and carries its own padding, so the 4-byte rule
-        // drawn here spans the row edge to edge instead of stopping at the glyphs.
-        Box(
+        // Data section: from Hex bytes to ASCII, with the zebra / selection background!
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .then(if (midRule) Modifier.testTag(HEX_MID_RULE_CELL_TAG) else Modifier)
-                .then(
-                    if (midRule) {
-                        Modifier.drawBehind {
-                            val width = HEX_MID_RULE_WIDTH.toPx()
-                            drawRect(
-                                midRuleColor,
-                                topLeft = Offset((size.width - width) / 2f, 0f),
-                                size = Size(width, size.height)
-                            )
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = HEX_CELL_PADDING),
-            contentAlignment = Alignment.CenterStart
+                .background(background),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            hexContent()
-        }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = HEX_CELL_PADDING),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                hexContent()
+            }
 
-        // MT Manager splits the byte pane from the text pane with a double rule.
-        HexColumnRule(rule = rule, painted = columnRules)
-        Spacer(modifier = Modifier.width(HEX_PANE_GAP))
-        HexColumnRule(rule = rule, painted = columnRules)
+            Spacer(Modifier.width(10.dp))
 
-        Box(
-            modifier = Modifier
-                .width(metrics.asciiWidth + HEX_CELL_PADDING * 2)
-                .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            asciiContent()
+            Box(
+                modifier = Modifier
+                    .width(metrics.asciiWidth + HEX_CELL_PADDING * 2)
+                    .padding(horizontal = HEX_CELL_PADDING, vertical = HEX_CELL_VERTICAL_PADDING),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                asciiContent()
+            }
         }
     }
 }
@@ -903,23 +902,12 @@ internal fun HexTable(
     flingBehavior: FlingBehavior = rememberMomentumFlingBehavior(),
     rows: LazyListScope.() -> Unit
 ) {
-    val colors = LocalELFTraceColors.current
-    Column(modifier = modifier) {
-        HexColumnHeader(metrics = metrics)
-        SelectionContainer(modifier = Modifier.weight(1f)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                flingBehavior = flingBehavior,
-                content = rows
-            )
-        }
-        // Closes the column rules off, mirroring the ruler's hairline above them.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.textSecondary.copy(alpha = HEX_COLUMN_RULE_ALPHA))
+    SelectionContainer(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            flingBehavior = flingBehavior,
+            content = rows
         )
     }
 }
