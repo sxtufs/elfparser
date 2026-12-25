@@ -1638,8 +1638,22 @@ internal fun HermesHexRowView(
             HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE)
         },
         asciiContent = {
+            val dotColor = colors.textSecondary.copy(alpha = 0.45f)
+            val styledAscii = remember(row.ascii, colors.textPrimary, colors.textSecondary) {
+                buildAnnotatedString {
+                    for (ch in row.ascii) {
+                        if (ch == '.') {
+                            pushStyle(SpanStyle(color = dotColor))
+                            append(ch)
+                            pop()
+                        } else {
+                            append(ch)
+                        }
+                    }
+                }
+            }
             Text(
-                text = row.ascii.padEnd(HEX_BYTES_PER_ROW),
+                text = styledAscii,
                 color = colors.operands,
                 fontFamily = FontFamily.Monospace,
                 fontSize = HEX_TABLE_FONT_SIZE,
