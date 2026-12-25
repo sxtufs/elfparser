@@ -611,10 +611,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
                     val documentActions = listOf(
                         SheetAction(
-                            label = if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                            label = "Undo",
                             icon = Icons.AutoMirrored.Filled.Undo,
                             tint = colors.textPrimary,
-                            enabled = undoDepth > 0
+                            enabled = undoDepth > 0,
+                            count = if (undoDepth > 0) undoDepth else null
                         ) {
                             viewModel.undoLastPatch { addr ->
                                 Toast.makeText(
