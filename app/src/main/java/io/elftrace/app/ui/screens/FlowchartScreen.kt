@@ -609,7 +609,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
                 )
                 if (graph.summary.isNotEmpty()) {
                     Text(
@@ -617,7 +618,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(16.dp)
                     )
                 }
             }
@@ -626,36 +628,16 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(
-                    onClick = { scale = (scale / 1.25f).coerceAtLeast(0.25f) },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Remove,
-                        contentDescription = "Zoom Out",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
                 Text(
                     text = "${(scale * 100).roundToInt()}%",
                     color = colors.primary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 2.dp)
+                    modifier = Modifier
+                        .clickable { scale = 0.85f }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
-                IconButton(
-                    onClick = { scale = (scale * 1.25f).coerceAtMost(2.2f) },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = "Zoom In",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
                 IconButton(
                     onClick = {
                         scale = 0.85f

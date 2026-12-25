@@ -332,13 +332,12 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                lineHeight = 17.sp,
-                maxLines = 2,
-                softWrap = true,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp)
+                    .horizontalFadingEdge(20.dp)
             )
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
