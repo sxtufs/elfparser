@@ -109,8 +109,18 @@ private fun highlightOperands(
         append(opStr.substring(lastIndex))
     }
     if (!inlineComment.isNullOrEmpty()) {
-        withStyle(SpanStyle(color = colors.address.copy(alpha = 0.85f))) {
-            append("  ; $inlineComment")
+        val formatted = if (inlineComment.trimStart().startsWith(";")) {
+            "  ${inlineComment.trimStart()}"
+        } else {
+            "  ; $inlineComment"
+        }
+        val commentColor = if (colors.isDark) {
+            colors.address.copy(alpha = 0.85f)
+        } else {
+            colors.textSecondary
+        }
+        withStyle(SpanStyle(color = commentColor)) {
+            append(formatted)
         }
     }
 }
@@ -133,7 +143,11 @@ internal fun InstructionRow(
         isBranchOrCallMnemonic(ins.mnemonic) -> colors.annotation
         else -> colors.mnemonic
     }
-    val inlineComment = if (!showBytes && !ins.comment.isNullOrEmpty() && ins.op_str.length <= 24) {
+    val inlineComment = if (
+        !showBytes &&
+        !ins.comment.isNullOrEmpty() &&
+        ins.op_str.length + ins.comment.length <= 30
+    ) {
         ins.comment
     } else {
         null
@@ -152,7 +166,7 @@ internal fun InstructionRow(
         ) {
             Text(
                 text = "0x${"%08X".format(ins.address)}",
-                color = colors.address.copy(alpha = 0.7f),
+                color = colors.address.copy(alpha = if (colors.isDark) 0.7f else 0.85f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.5.sp,
                 modifier = Modifier.width(82.dp)
