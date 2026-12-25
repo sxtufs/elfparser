@@ -93,11 +93,36 @@ fun EmulationPanel(
         if (current == null) {
             Text("Emulate Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Runs ${name ?: "the function"} at 0x${"%08X".format(address)} on a sandboxed emulator. Nothing is written to the file.",
-                color = colors.textSecondary,
-                fontSize = 10.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
+            ) {
+                Text(
+                    text = "0x" + "%08X".format(address),
+                    color = colors.address,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+                if (name != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "·",
+                        color = colors.textSecondary.copy(alpha = 0.6f),
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = name,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip
+                    )
+                }
+            }
             if (constructorName != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -422,17 +447,38 @@ private fun EmuResultHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            if (showContext && name != null) {
+            if (showContext) {
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = name + "  ·  0x" + "%08X".format(current.function),
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
-                )
+                ) {
+                    Text(
+                        text = "0x" + "%08X".format(current.function),
+                        color = colors.address,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                    if (name != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "·",
+                            color = colors.textSecondary.copy(alpha = 0.6f),
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = name,
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip
+                        )
+                    }
+                }
             }
         }
         IconButton(
