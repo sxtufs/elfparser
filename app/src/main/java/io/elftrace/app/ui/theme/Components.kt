@@ -44,7 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -147,6 +152,28 @@ fun MetaChip(
         }
     }
 }
+
+/**
+ * Smoothly fades out the right edge of a header text or element using a gradient alpha mask,
+ * giving a modern, seamless edge instead of an abrupt cutoff.
+ */
+fun Modifier.horizontalFadingEdge(
+    fadeWidth: Dp = 20.dp
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val width = size.width
+        val fadePx = fadeWidth.toPx()
+        if (width > fadePx && fadePx > 0f) {
+            val brush = Brush.horizontalGradient(
+                0f to Color.Black,
+                (width - fadePx) / width to Color.Black,
+                1f to Color.Transparent
+            )
+            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+        }
+    }
 
 enum class MetaTone { Annotation, Muted, Action }
 

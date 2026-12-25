@@ -608,7 +608,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdge(20.dp)
                     )
                     Text(
                         text = "$archName   $depCount   $symCount",
