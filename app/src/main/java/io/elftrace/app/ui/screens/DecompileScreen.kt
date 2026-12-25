@@ -437,14 +437,20 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                             }
                             IconButton(
+                                enabled = decompiledCode.isNotBlank(),
                                 onClick = {
-                                    currentMatchIdx = (currentMatchIdx + 1) % matchCount
+                                    clipboardManager.setText(AnnotatedString(decompiledCode))
+                                    Toast.makeText(context, "Copied C code", Toast.LENGTH_SHORT).show()
                                 },
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy C Code",
+                                    tint = if (decompiledCode.isNotBlank()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                        }
                     }
                 }
             }

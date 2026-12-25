@@ -135,6 +135,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 }
 
                 IconButton(
+                    enabled = rows.isNotEmpty(),
                     onClick = {
                         val fullDump = rows.joinToString("\n") { row ->
                             val hexStr = row.bytes.joinToString(" ") { "%02X".format(it) }
@@ -153,7 +154,12 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Hex", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = "Copy Hex",
+                        tint = if (rows.isNotEmpty()) colors.textPrimary else colors.textSecondary.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
             }
