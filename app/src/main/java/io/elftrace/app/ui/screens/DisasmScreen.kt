@@ -517,7 +517,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        Icons.AutoMirrored.Filled.ArrowForward,
+                                        Icons.Default.ArrowForward,
                                         contentDescription = "Jump to target",
                                         tint = colors.primary,
                                         modifier = Modifier.size(14.dp)
