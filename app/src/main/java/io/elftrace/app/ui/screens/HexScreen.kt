@@ -349,9 +349,6 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 cursorColor = colors.primary
                             )
                         )
-                            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
