@@ -397,13 +397,9 @@ impl<'a> CodeGenerator<'a> {
         }
 
         let fn_display_name = if let Some((_, m_name, _)) = registered_jni {
-            if is_valid_c_ident(m_name) {
-                m_name.to_string()
-            } else {
-                func.name.clone()
-            }
+            clean_c_function_name(m_name)
         } else {
-            func.name.clone()
+            clean_c_function_name(&func.name)
         };
 
         out.push_str(&format!(
@@ -1562,6 +1558,50 @@ pub(crate) fn is_valid_c_ident(s: &str) -> bool {
         }
     }
     true
+}
+
+/// Cleans a symbol name (which may be a decorated JNI signature like
+/// `[JNI] com.tencent.wcdb.core.Database.foo(L...;)V` or a demangled C++ symbol)
+/// into a valid, idiomatic C identifier for the decompiled function prototype.
+pub(crate) fn clean_c_function_name(raw: &str) -> String {
+    let mut s = raw
+        .trim_start_matches("[JNI] ")
+        .trim_start_matches("[Dynamic JNI] ")
+        .trim_end_matches(" [Dynamic JNI]");
+    if let Some(idx) = s.find('(') {
+        s = &s[..idx];
+    }
+    if let Some(idx) = s.rfind('.') {
+        s = &s[idx + 1..];
+    }
+    if let Some(idx) = s.rfind("::") {
+        s = &s[idx + 2..];
+    }
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if is_valid_c_ident(&cleaned) {
+        cleaned
+    } else if is_valid_c_ident(raw) {
+        raw.to_string()
+    } else {
+        let fallback: String = raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !fallback.is_empty() {
+            format!("sub_{}", fallback)
+        } else {
+            "unnamed_function".to_string()
+        }
+    }
 }
 
 /// C library memory and string functions whose canonical prototypes take
