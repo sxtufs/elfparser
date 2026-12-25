@@ -491,9 +491,12 @@ fun SegmentedTabs(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.card, RoundedCornerShape(8.dp))
-            .selectableGroup()
-            .padding(2.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.card)
+            .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         labels.forEachIndexed { index, label ->
             val active = index == selected
@@ -502,21 +505,15 @@ fun SegmentedTabs(
                     .weight(1f)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
-                    .then(
-                        if (active) {
-                            Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(7.dp))
-                        } else {
-                            Modifier
-                        }
-                    )
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                    .height(30.dp)
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     color = if (active) colors.textPrimary else colors.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
