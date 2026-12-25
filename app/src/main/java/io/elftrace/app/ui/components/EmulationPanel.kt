@@ -119,10 +119,12 @@ fun EmulationPanel(
             if (constructorName != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Constructor ${constructorName} available",
-                    color = colors.textSecondary,
+                    text = "Auto-constructing instance via $constructorName",
+                    color = colors.primary,
                     fontSize = 10.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.fillMaxWidth().horizontalFadingEdge(16.dp)
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -347,22 +349,8 @@ fun EmulationPanel(
                 formBody()
                 Spacer(Modifier.height(18.dp))
             }
-            // The variant goes above the shared row, then Cancel | Run side by
             // side: the primary keeps the right edge where the thumb lands, and
             // nothing is stacked below it, so the panel ends on its action.
-            if (constructorName != null) {
-                OutlinedButton(
-                    onClick = { start(true) },
-                    enabled = !running,
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
-                    Text("Run with object", color = colors.primary, fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -386,7 +374,7 @@ fun EmulationPanel(
                     colors = colors,
                     running = running,
                     enabled = !running,
-                    onClick = { start(false) }
+                    onClick = { start(constructorName != null) }
                 )
             }
         } else {
