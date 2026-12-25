@@ -222,8 +222,22 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 HexByteCells(hexFormatted, colors.hexBytes)
                             },
                             asciiContent = {
+                                val styledAscii = remember(ascii, colors.operands, colors.textSecondary) {
+                                    buildAnnotatedString {
+                                        val dotColor = colors.textSecondary.copy(alpha = 0.45f)
+                                        for (ch in ascii) {
+                                            if (ch == '.') {
+                                                pushStyle(SpanStyle(color = dotColor))
+                                                append(ch)
+                                                pop()
+                                            } else {
+                                                append(ch)
+                                            }
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = ascii,
+                                    text = styledAscii,
                                     color = colors.operands,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = HEX_TABLE_FONT_SIZE,
@@ -489,10 +503,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    val styledAscii = remember(ascii, colors.textPrimary, colors.textSecondary) {
+                                    val styledAscii = remember(row.ascii, colors.operands, colors.textSecondary) {
                                         buildAnnotatedString {
                                             val dotColor = colors.textSecondary.copy(alpha = 0.45f)
-                                            for (ch in ascii) {
+                                            for (ch in row.ascii) {
                                                 if (ch == '.') {
                                                     pushStyle(SpanStyle(color = dotColor))
                                                     append(ch)
@@ -505,15 +519,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     }
                                     Text(
                                         text = styledAscii,
-                                        color = colors.textPrimary,
+                                        color = colors.operands,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = metrics.fontSize,
-                                        lineHeight = metrics.lineHeight,
+                                        fontSize = 11.sp,
                                         maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .width(metrics.asciiWidth)
-                                            .padding(start = metrics.asciiStartPadding)
+                                        softWrap = false
                                     )
                                     Text(
                                         "File Off -> VMA:  ${vmaFromOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
