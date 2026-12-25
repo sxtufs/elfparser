@@ -184,7 +184,7 @@ internal fun highlightPseudoC(
     activeStart: Int = -1
 ): AnnotatedString {
     val commentColor = colors.textSecondary
-    val stringColor = GreenAccent.copy(alpha = 0.85f)
+    val stringColor = if (colors.isDark) GreenAccent.copy(alpha = 0.85f) else Color(0xFF2A6F4E)
     val keywordColor = colors.mnemonic
     val labelColor = colors.primary
 
