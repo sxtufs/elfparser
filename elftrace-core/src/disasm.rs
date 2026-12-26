@@ -124,6 +124,7 @@ pub fn disassemble_with_resolver(
 
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
+    let mut pp_regs: HashMap<String, u64> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
     let mut last_rax_val: Option<u64> = None;
@@ -218,17 +219,43 @@ pub fn disassemble_with_resolver(
                 }
             }
         } else if mnem == "add" {
-            let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-            if parts.len() == 3 {
-                let src_reg = parts[1];
-                if let Some(&page) = adrp_regs.get(src_reg) {
-                    let imm_str = parts[2].trim_start_matches('#');
-                    let off_opt = if imm_str.starts_with("0x") || imm_str.starts_with("0X") {
-                        u64::from_str_radix(&imm_str[2..], 16).ok()
-                    } else {
-                        imm_str.parse::<u64>().ok()
-                    };
-                    if let Some(off) = off_opt {
+            let parts: Vec<&str> = ops.split(',').collect();
+            if parts.len() >= 3 {
+                let dst = parts[0].trim().to_lowercase();
+                let src = parts[1].trim().to_lowercase();
+                let imm_str = parts[2].trim().trim_start_matches('#');
+                let imm_val = if imm_str.starts_with("0x") || imm_str.starts_with("0X") {
+                    u64::from_str_radix(&imm_str[2..], 16).ok()
+                } else {
+                    imm_str.parse::<u64>().ok()
+                };
+                if src == "x27" {
+                    if let Some(v) = imm_val {
+                        let shifted = if parts.get(3).is_some_and(|p| p.contains("lsl #12")) {
+                            v << 12
+                        } else {
+                            v
+                        };
+                        pp_regs.insert(dst, shifted);
+                    }
+                } else if let Some(&hi_off) = pp_regs.get(&src) {
+                    if let Some(lo) = imm_val {
+                        let full_off = hi_off.wrapping_add(lo);
+                        pp_regs.insert(dst, full_off);
+                        if comment.is_none() {
+                            if let Some(res) = resolver {
+                                if let Some(desc) = res(full_off) {
+                                    comment = Some(format!("; Dart PP[#{full_off:#x}] {desc}"));
+                                } else {
+                                    comment = Some(format!("; Dart PP[#{full_off:#x}]"));
+                                }
+                            } else {
+                                comment = Some(format!("; Dart PP[#{full_off:#x}]"));
+                            }
+                        }
+                    }
+                } else if let Some(&page) = adrp_regs.get(&src) {
+                    if let Some(off) = imm_val {
                         let target_vaddr = page + off;
                         if let Some(res) = resolver {
                             if let Some(s) = res(target_vaddr) {
