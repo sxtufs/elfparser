@@ -382,7 +382,7 @@ mod tests {
         raw[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize = 64
         raw[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize = 56
         raw[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum = 1
-        // Elf64_Phdr at offset 64: PT_LOAD (1), flags R (4), offset 0, vaddr 0, filesz/memsz 512
+                                                          // Elf64_Phdr at offset 64: PT_LOAD (1), flags R (4), offset 0, vaddr 0, filesz/memsz 512
         raw[64..68].copy_from_slice(&1u32.to_le_bytes());
         raw[68..72].copy_from_slice(&4u32.to_le_bytes());
         raw[96..104].copy_from_slice(&512u64.to_le_bytes());
