@@ -1133,15 +1133,15 @@ impl ElfContext {
 
         let telfhash = compute_telfhash(&self.got_imports);
         let info = ElfInfo {
-            arch: arch_str.to_string(),
             e_machine,
+            entry,
             is_64,
-            entry_point,
-            sections,
+            soname,
+            interpreter,
+            libraries,
+            syms,
             segments,
-            dynamic_libs,
-            checksec,
-            sections_corrupted,
+            sections,
             telfhash,
         };
         // Cache the successful build. If another thread raced us, keep whichever
