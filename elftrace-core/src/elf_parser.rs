@@ -2408,9 +2408,10 @@ fn tlsh_digest(data: &[u8]) -> Option<String> {
     let q2_ratio = (((q2 as f64 * 100.0) / q3 as f64) as u8) & 0x0F;
     let q_byte = (q1_ratio << 4) | q2_ratio;
 
+    use std::fmt::Write;
     let mut out = String::with_capacity(72);
     out.push_str("T1");
-    out.push_str(&format!("{:02X}{:02X}{:02X}", checksum, l_val, q_byte));
+    let _ = write!(out, "{:02X}{:02X}{:02X}", checksum, l_val, q_byte);
     for chunk in buckets.chunks_exact(4).rev() {
         let mut byte = 0u8;
         for (idx, &cnt) in chunk.iter().enumerate() {
@@ -2425,7 +2426,7 @@ fn tlsh_digest(data: &[u8]) -> Option<String> {
             };
             byte |= code << (idx * 2);
         }
-        out.push_str(&format!("{:02X}", byte));
+        let _ = write!(out, "{:02X}", byte);
     }
     Some(out)
 }
