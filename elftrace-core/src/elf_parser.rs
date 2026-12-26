@@ -2376,6 +2376,7 @@ fn pearson_b(salt: u8, i: u8, j: u8, k: u8) -> u8 {
 }
 
 fn tlsh_digest(data: &[u8]) -> Option<String> {
+    use std::fmt::Write;
     if data.len() < 50 {
         return None;
     }
@@ -2408,7 +2409,6 @@ fn tlsh_digest(data: &[u8]) -> Option<String> {
     let q2_ratio = (((q2 as f64 * 100.0) / q3 as f64) as u8) & 0x0F;
     let q_byte = (q1_ratio << 4) | q2_ratio;
 
-    use std::fmt::Write;
     let mut out = String::with_capacity(72);
     out.push_str("T1");
     let _ = write!(out, "{:02X}{:02X}{:02X}", checksum, l_val, q_byte);
