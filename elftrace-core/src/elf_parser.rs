@@ -2322,10 +2322,10 @@ pub fn decode_relr_entries(relr_bytes: &[u8], is_64: bool) -> Vec<u64> {
 
 /// Compute a Trend Micro `telfhash`-style TLSH similarity digest over the ELF's
 /// sorted, lowercased dynamic import symbols (excluding compiler boilerplate).
-pub fn compute_telfhash(got_imports: &HashMap<u64, String>) -> Option<String> {
+pub fn compute_telfhash(got_imports: &HashMap<u64, (String, Option<u64>)>) -> Option<String> {
     let mut syms: Vec<String> = got_imports
         .values()
-        .map(|s| s.trim().to_ascii_lowercase())
+        .map(|(s, _)| s.trim().to_ascii_lowercase())
         .filter(|s| {
             !s.is_empty()
                 && !matches!(
@@ -2476,7 +2476,7 @@ mod tests {
         .iter()
         .enumerate()
         {
-            imports.insert(0x1000 + (i as u64) * 8, (*name).to_string());
+            imports.insert(0x1000 + (i as u64) * 8, ((*name).to_string(), None));
         }
         let h1 = compute_telfhash(&imports).expect("should produce telfhash");
         let h2 = compute_telfhash(&imports).expect("should be deterministic");
