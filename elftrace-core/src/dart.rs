@@ -203,7 +203,10 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
                 let len = (len_smi >> 1) as usize;
                 if (2..=256).contains(&len) && off + hdr + len <= raw.len() {
                     let slice = &raw[off + hdr..off + hdr + len];
-                    if slice.iter().all(|&b| (0x20..=0x7e).contains(&b) || b == b'\n' || b == b'\t') {
+                    if slice
+                        .iter()
+                        .all(|&b| (0x20..=0x7e).contains(&b) || b == b'\n' || b == b'\t')
+                    {
                         if let Ok(s) = std::str::from_utf8(slice) {
                             return Some(s.to_string());
                         }
@@ -217,7 +220,9 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
     let slice = &raw[off..max_end];
     let nul = slice.iter().position(|&b| b == 0)?;
     if nul >= 3 && slice[..nul].iter().all(|&b| (0x20..=0x7e).contains(&b)) {
-        return std::str::from_utf8(&slice[..nul]).ok().map(|s| s.to_string());
+        return std::str::from_utf8(&slice[..nul])
+            .ok()
+            .map(|s| s.to_string());
     }
     None
 }
@@ -262,7 +267,9 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
     let lo32 = (val & 0xFFFF_FFFF) as u64;
     let lo32_untagged = if lo32 & 1 == 1 { lo32 - 1 } else { lo32 };
     if (0x10..64 * 1024 * 1024).contains(&lo32_untagged) {
-        if let Some(s) = read_dart_string_at_offset(&ctx.raw, base_offset as usize + lo32_untagged as usize) {
+        if let Some(s) =
+            read_dart_string_at_offset(&ctx.raw, base_offset as usize + lo32_untagged as usize)
+        {
             return Some(format!("\"{}\"", s));
         }
         if let Some(vm_sec) = ctx
@@ -271,16 +278,17 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
             .find(|s| s.sym == "_kDartVmSnapshotData" || s.sym == "kDartVmSnapshotData")
         {
             if let Some(vm_off) = ctx.vaddr_to_offset(vm_sec.value) {
-                if let Some(s) = read_dart_string_at_offset(&ctx.raw, vm_off as usize + lo32_untagged as usize) {
+                if let Some(s) =
+                    read_dart_string_at_offset(&ctx.raw, vm_off as usize + lo32_untagged as usize)
+                {
                     return Some(format!("\"{}\"", s));
                 }
             }
         }
-        if let Some(instr_sec) = ctx
-            .syms_map
-            .values()
-            .find(|s| s.sym == "_kDartIsolateSnapshotInstructions" || s.sym == "kDartIsolateSnapshotInstructions")
-        {
+        if let Some(instr_sec) = ctx.syms_map.values().find(|s| {
+            s.sym == "_kDartIsolateSnapshotInstructions"
+                || s.sym == "kDartIsolateSnapshotInstructions"
+        }) {
             let code_va = instr_sec.value.wrapping_add(lo32_untagged);
             if let Some(sym) = ctx.syms_map.get(&code_va) {
                 return Some(format!("fn:{}", sym.sym));
