@@ -987,6 +987,7 @@ impl ElfContext {
         };
         ctx.auto_label_jni();
         ctx.discover_itanium_vtables();
+        ctx.discover_go_pclntab();
         Ok(ctx)
     }
 
@@ -1520,6 +1521,96 @@ impl ElfContext {
         }
 
         count
+    }
+
+    /// Recover Go function names from `.gopclntab` / `.data.rel.ro.gopclntab`
+    /// (Go 1.18–1.26+ `0xFFFFFFF0` / `0xFFFFFFF1` `pcHeader` layouts).
+    pub fn discover_go_pclntab(&mut self) -> usize {
+        use object::{Object, ObjectSection};
+        let Ok(obj) = object::File::parse(&*self.raw) else {
+            return 0;
+        };
+        let Some(sec) = obj
+            .sections()
+            .find(|s| matches!(s.name().ok(), Some(".gopclntab" | ".data.rel.ro.gopclntab")))
+        else {
+            return 0;
+        };
+        let Ok(data) = sec.data() else {
+            return 0;
+        };
+        if data.len() < 72 {
+            return 0;
+        }
+        let magic = u32::from_le_bytes(data[0..4].try_into().unwrap());
+        if magic != 0xFFFF_FFF0 && magic != 0xFFFF_FFF1 {
+            return 0;
+        }
+        let ptr_sz = data[7] as usize;
+        if ptr_sz != 4 && ptr_sz != 8 {
+            return 0;
+        }
+        let read_word = |off: usize| -> Option<u64> {
+            if ptr_sz == 8 {
+                data.get(off..off + 8)
+                    .and_then(|b| <[u8; 8]>::try_from(b).ok())
+                    .map(u64::from_le_bytes)
+            } else {
+                data.get(off..off + 4)
+                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                    .map(|b| u32::from_le_bytes(b) as u64)
+            }
+        };
+        let nfunc = read_word(8).unwrap_or(0).min(200_000) as usize;
+        let text_start = read_word(8 + ptr_sz * 2).unwrap_or(0);
+        let funcname_off = read_word(8 + ptr_sz * 3).unwrap_or(0) as usize;
+        let pcln_off = read_word(8 + ptr_sz * 7).unwrap_or(0) as usize;
+        if nfunc == 0 || funcname_off >= data.len() || pcln_off >= data.len() {
+            return 0;
+        }
+        let mut discovered = 0usize;
+        for i in 0..nfunc {
+            let entry_off = pcln_off + i * 8;
+            let Some(entry_bytes) = data.get(entry_off..entry_off + 8) else {
+                break;
+            };
+            let entry_rel = u32::from_le_bytes(entry_bytes[0..4].try_into().unwrap()) as u64;
+            let func_off = u32::from_le_bytes(entry_bytes[4..8].try_into().unwrap()) as usize;
+            let fn_va = text_start.wrapping_add(entry_rel);
+            let Some(name_off_bytes) = data.get(pcln_off + func_off + 4..pcln_off + func_off + 8)
+            else {
+                continue;
+            };
+            let name_off = u32::from_le_bytes(name_off_bytes.try_into().unwrap()) as usize;
+            let abs_name = funcname_off + name_off;
+            let Some(tail) = data.get(abs_name..abs_name.saturating_add(256).min(data.len()))
+            else {
+                continue;
+            };
+            let Some(nul) = tail.iter().position(|&b| b == 0) else {
+                continue;
+            };
+            let Ok(name) = std::str::from_utf8(&tail[..nul]) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            if let std::collections::hash_map::Entry::Vacant(e) = self.syms_map.entry(fn_va) {
+                e.insert(SymsDTO {
+                    sym: name.to_string(),
+                    value: fn_va,
+                    size: 0,
+                    thumb: false,
+                    demangled: Some(name.to_string()),
+                    jni_class: None,
+                    jni_method: None,
+                    json: None,
+                });
+                discovered += 1;
+            }
+        }
+        discovered
     }
 
     /// Recover C++ virtual function names from Itanium ABI RTTI & vtables
