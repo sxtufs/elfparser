@@ -1358,7 +1358,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             // decompiling here would delay the listing with work nobody asked for.
             _decompileText.value = ""
             _flowchartText.value = ""
-            _decompilePending.value = false
+            _decompilePending.value = true
             invalidateLazyViews()
             loadHexDump(address, 2048)
             if (sessionKey.isNotEmpty()) store.savePosition(sessionKey, address, name)
