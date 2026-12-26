@@ -44,10 +44,6 @@ default = ["asm"]
 name = "dae"
 path = "src/lib.rs"
 
-[[bin]]
-name = "dae"
-path = "src/main.rs"
-
 [[test]]
 name = "app_truth"
 path = "tests/app_truth.rs"
