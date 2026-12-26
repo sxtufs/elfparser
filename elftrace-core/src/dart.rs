@@ -264,7 +264,7 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
     // Compressed-pointer / snapshot-relative resolution:
     // On ARM64 Flutter builds, pool slots often hold 32-bit offsets relative to
     // `_kDartIsolateSnapshotData`, `_kDartVmSnapshotData`, or `_kDartIsolateSnapshotInstructions`.
-    let lo32 = (val & 0xFFFF_FFFF) as u64;
+    let lo32 = val & 0xFFFF_FFFF;
     let lo32_untagged = if lo32 & 1 == 1 { lo32 - 1 } else { lo32 };
     if (0x10..64 * 1024 * 1024).contains(&lo32_untagged) {
         if let Some(s) =
