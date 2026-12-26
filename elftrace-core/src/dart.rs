@@ -378,6 +378,11 @@ mod tests {
                 sym: "_kDartIsolateSnapshotData".to_string(),
                 value: 0x20,
                 size: 200,
+                demangled: None,
+                jni_class: None,
+                jni_method: None,
+                is_thumb: false,
+                is_plt: false,
             },
         );
 
