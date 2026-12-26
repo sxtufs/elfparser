@@ -1349,9 +1349,14 @@ fn test_self_compile_gate() {
 /// Returns Ok(()) on success, Err(<stderr>) on first failure.
 /// Does NOT panic — callers decide whether to fail based on KNOWN_FAILURES.
 fn try_compile(c_code: &str) -> Result<(), String> {
+    let pthread_decl = if c_code.contains("pthread_getspecific") {
+        "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wcast-function-type\"\nextern int64_t pthread_getspecific(uint64_t);\n"
+    } else {
+        ""
+    };
     let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\nextern int64_t pthread_getspecific();\n{}\n",
-        c_code
+        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n{}{}\n",
+        pthread_decl, c_code
     );
     let path = std::env::temp_dir().join(format!(
         "self_gate_{}.c",
