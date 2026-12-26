@@ -1001,6 +1001,40 @@ impl ElfContext {
     }
 }
 
+/// Summary of an OLLVM Control-Flow Flattening (CFF) detection check.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OllvmCffReport {
+    pub dispatcher_addr: u64,
+    pub dispatcher_in_degree: usize,
+    pub total_blocks: usize,
+    pub confidence: f32,
+}
+
+/// Detect OLLVM Control-Flow Flattening (CFF) from a function's basic-block CFG
+/// (`(block_addr, successor_addrs)`).
+pub fn detect_ollvm_cff(blocks: &[(u64, Vec<u64>)]) -> Option<OllvmCffReport> {
+    if blocks.len() < 6 {
+        return None;
+    }
+    let mut in_degree: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for (_, succs) in blocks {
+        for &s in succs {
+            *in_degree.entry(s).or_insert(0) += 1;
+        }
+    }
+    let (&dispatcher_addr, &dispatcher_in_degree) = in_degree.iter().max_by_key(|(_, deg)| *deg)?;
+    if dispatcher_in_degree < 4 || dispatcher_in_degree * 2 < blocks.len() {
+        return None;
+    }
+    let confidence = (dispatcher_in_degree as f32 / blocks.len() as f32).min(1.0);
+    Some(OllvmCffReport {
+        dispatcher_addr,
+        dispatcher_in_degree,
+        total_blocks: blocks.len(),
+        confidence,
+    })
+}
+
 #[cfg(test)]
 mod exec_regions_tests {
     use super::*;

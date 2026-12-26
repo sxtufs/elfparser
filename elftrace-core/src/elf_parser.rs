@@ -1564,9 +1564,9 @@ impl ElfContext {
         let is_exec = |va: u64| -> bool {
             let clean = va & !1;
             clean != 0
-                && segs
-                    .iter()
-                    .any(|&(start, sz, _, exec)| exec && clean >= start && clean < start.saturating_add(sz))
+                && segs.iter().any(|&(start, sz, _, exec)| {
+                    exec && clean >= start && clean < start.saturating_add(sz)
+                })
         };
 
         let mut discovered = 0usize;
@@ -1667,11 +1667,6 @@ impl ElfContext {
                     slot_idx += 1;
                     fn_off += ptr_sz;
                 }
-                off = fn_off.max(off + ptr_sz);
-            }
-        }
-        discovered
-    }
                 off = fn_off.max(off + ptr_sz);
             }
         }
