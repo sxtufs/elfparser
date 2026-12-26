@@ -5065,7 +5065,28 @@ fn apply_dynamic_relocations(
                 }
             };
             emu.mem_write(target, &value.to_le_bytes())
-                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;\n        }
+    }
+    if let Some(slice) = tables
+        .relr
+        .filter(|_| bias != 0)
+        .and_then(|(off, size)| raw.get(off..off + size))
+    {
+        for r_offset in crate::elf_parser::decode_relr_entries(slice, true) {
+            let target = bias.wrapping_add(r_offset);
+            if !mapped
+                .iter()
+                .any(|(start, end)| target >= *start && target < *end)
+            {
+                skipped += 1;
+                continue;
+            }
+            if let Ok(bytes) = emu.mem_read_as_vec(target, 8) {
+                if let Ok(word) = <[u8; 8]>::try_from(&bytes[..]) {
+                    let val = u64::from_le_bytes(word).wrapping_add(bias);
+                    let _ = emu.mem_write(target, &val.to_le_bytes());
+                }
+            }
         }
     }
     Ok(skipped)
@@ -5384,28 +5405,29 @@ fn apply_relocations(
     if bias != 0 {
         let is_64 = !guest.kind().is_32bit();
         let word = if is_64 { 8usize } else { 4usize };
-        for section in obj.sections() {
-            if section.name().ok() == Some(".relr.dyn") {
-                if let Ok(data) = section.data() {
-                    for r_offset in crate::elf_parser::decode_relr_entries(data, is_64) {
-                        let target = bias.wrapping_add(r_offset);
-                        if !mapped
-                            .iter()
-                            .any(|(start, end)| target >= *start && target < *end)
-                        {
-                            skipped += 1;
-                            continue;
-                        }
-                        if let Ok(bytes) = emu.mem_read_as_vec(target, word) {
-                            if is_64 {
-                                if let Ok(w) = <[u8; 8]>::try_from(&bytes[..]) {
-                                    let val = u64::from_le_bytes(w).wrapping_add(bias);
-                                    let _ = emu.mem_write(target, &val.to_le_bytes());
-                                }
-                            } else if let Ok(w) = <[u8; 4]>::try_from(&bytes[..]) {
-                                let val = u32::from_le_bytes(w).wrapping_add(bias as u32);
+        for section in obj
+            .sections()
+            .filter(|s| s.name().ok() == Some(".relr.dyn"))
+        {
+            if let Ok(data) = section.data() {
+                for r_offset in crate::elf_parser::decode_relr_entries(data, is_64) {
+                    let target = bias.wrapping_add(r_offset);
+                    if !mapped
+                        .iter()
+                        .any(|(start, end)| target >= *start && target < *end)
+                    {
+                        skipped += 1;
+                        continue;
+                    }
+                    if let Ok(bytes) = emu.mem_read_as_vec(target, word) {
+                        if is_64 {
+                            if let Ok(w) = <[u8; 8]>::try_from(&bytes[..]) {
+                                let val = u64::from_le_bytes(w).wrapping_add(bias);
                                 let _ = emu.mem_write(target, &val.to_le_bytes());
                             }
+                        } else if let Ok(w) = <[u8; 4]>::try_from(&bytes[..]) {
+                            let val = u32::from_le_bytes(w).wrapping_add(bias as u32);
+                            let _ = emu.mem_write(target, &val.to_le_bytes());
                         }
                     }
                 }
