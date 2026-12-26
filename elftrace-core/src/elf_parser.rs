@@ -1550,7 +1550,7 @@ impl ElfContext {
                 let (off, sz) = seg.file_range();
                 let is_exec = matches!(
                     seg.flags(),
-                    object::SegmentFlags::Elf { p_flags } if (p_flags & 1) != 0
+                    object::SegmentFlags::Elf { p_flags, .. } if (p_flags.0 & 1) != 0
                 );
                 Some((seg.address(), sz, off as usize, is_exec))
             })
@@ -1659,7 +1659,7 @@ impl ElfContext {
                                 demangled: Some(vname),
                                 jni_class: None,
                                 jni_method: None,
-                                json: String::new(),
+                                json: None,
                             },
                         );
                         discovered += 1;
