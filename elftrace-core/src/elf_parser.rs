@@ -1529,7 +1529,7 @@ impl ElfContext {
         let Ok(obj) = object::File::parse(&*self.raw) else {
             return 0;
         };
-        let is_64 = obj.is_64();
+        let is_64 = self.raw.get(4) == Some(&2);
         let ptr_sz = if is_64 { 8usize } else { 4usize };
         let read_ptr = |off: usize| -> Option<u64> {
             if is_64 {
@@ -1627,7 +1627,7 @@ impl ElfContext {
                     continue;
                 };
                 let mangled = format!("_ZTS{}", zts_body);
-                let Ok(sym) = cpp_demangle::Symbol::new(&mangled) else {
+                let Ok(sym) = cpp_demangle::Symbol::new(mangled.as_str()) else {
                     off += ptr_sz;
                     continue;
                 };
@@ -1659,7 +1659,7 @@ impl ElfContext {
                                 demangled: Some(vname),
                                 jni_class: None,
                                 jni_method: None,
-                                json: None,
+                                json: String::new(),
                             },
                         );
                         discovered += 1;
