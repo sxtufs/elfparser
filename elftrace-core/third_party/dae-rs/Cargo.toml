@@ -92,6 +92,7 @@ path = "tests/source_truth.rs"
 name = "stub_names"
 path = "tests/stub_names.rs"
 
+[dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 clap = { version = "4", features = ["derive"] }
