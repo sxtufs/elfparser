@@ -375,6 +375,75 @@ fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
 
 /// Decompile one function through the backend. `None` means "not available or
 /// the backend refused" and the caller should fall back to the in-house engine.
+/// Prepared Ghidra decompilation state so `jni_bridge` can drop `HANDLES.read()`
+/// before running the slow C++ `backend_decompile` call.
+pub struct PreparedGhidra {
+    pub address: u64,
+    pub c_name: CString,
+    pub is_64: bool,
+}
+
+pub fn prepare_decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<PreparedGhidra> {
+    let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let be = backend()?;
+    let home = sleigh_home()?;
+    let arm32 = ctx.get_info().map(|i| i.e_machine == 40).unwrap_or(false);
+    let is_64 = ctx.get_info().map(|i| i.is_64).unwrap_or(true);
+    let thumb_pointer = arm32 && address & 1 != 0;
+    let address = if thumb_pointer { address & !1 } else { address };
+    ensure_loaded(ctx, be, &home)?;
+    if thumb_pointer {
+        mark_thumb(ctx, be, address);
+    }
+    let c_name = CString::new(name).ok()?;
+    if let (Some(sig), Some((ret, kinds))) = (be.signature, known_signature(name)) {
+        unsafe {
+            sig(c_name.as_ptr(), ret, kinds.as_ptr(), kinds.len() as c_int);
+        }
+    }
+    push_jump_tables(ctx, address, be);
+    Some(PreparedGhidra {
+        address,
+        c_name,
+        is_64,
+    })
+}
+
+pub fn run_prepared_raw(prep: &PreparedGhidra) -> Option<String> {
+    let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let be = backend()?;
+    backend_decompile(be, prep.address, &prep.c_name)
+}
+
+pub fn finish_prepared(ctx: &ElfContext, prep: &PreparedGhidra, text: String) -> Option<String> {
+    let text = if text.contains("Could not recover jumptable") {
+        let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(be) = backend() {
+            if push_jump_tables(ctx, prep.address, be) {
+                if let Some(again) = backend_decompile(be, prep.address, &prep.c_name) {
+                    if !again.trim_start().starts_with("/* error") {
+                        again
+                    } else {
+                        text
+                    }
+                } else {
+                    text
+                }
+            } else {
+                text
+            }
+        } else {
+            text
+        }
+    } else {
+        text
+    };
+    if text.trim_start().starts_with("/* error") {
+        return None;
+    }
+    Some(postprocess(ctx, &text, prep.is_64))
+}
+
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // One `Engine` per process holds one image with its own mutable state, and
     // libdecomp makes no thread-safety promise: two threads inside it at once
