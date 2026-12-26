@@ -357,4 +357,50 @@ mod tests {
         let magic_bytes = DART_SNAPSHOT_MAGIC_LE.to_le_bytes();
         assert_eq!(magic_bytes, [0xf5, 0xf5, 0xdc, 0xdc]);
     }
+
+    #[test]
+    fn test_recover_dart_functions_non_flutter_returns_empty() {
+        let ctx = ElfContext::stub();
+        assert!(recover_dart_functions(&ctx).is_empty());
+    }
+
+    #[test]
+    fn test_resolve_dart_pool_offset_smi_and_one_byte_string() {
+        use crate::model::SymsDTO;
+
+        let mut ctx = ElfContext::stub();
+        // Build a synthetic 256-byte raw buffer mapped 1:1 (vaddr == file offset).
+        let mut raw = vec![0u8; 256];
+        // Place `_kDartIsolateSnapshotData` at offset 0x20.
+        ctx.syms_map.insert(
+            0x20,
+            SymsDTO {
+                sym: "_kDartIsolateSnapshotData".to_string(),
+                value: 0x20,
+                size: 200,
+            },
+        );
+
+        // Slot at pool_offset 0x08 (file offset 0x28): tagged Smi 42 -> (42 << 1) = 84.
+        raw[0x28..0x30].copy_from_slice(&84u64.to_le_bytes());
+
+        // Slot at pool_offset 0x10 (file offset 0x30): compressed offset 0x40 (tagged +1 -> 0x41)
+        // pointing to a Dart OneByteString at snapshot offset 0x40 (file offset 0x60).
+        raw[0x30..0x38].copy_from_slice(&0x41u64.to_le_bytes());
+        // OneByteString header (8 bytes): [tags: u32][len_smi: u32 = 5 << 1 = 10] + "hello"
+        raw[0x64..0x68].copy_from_slice(&10u32.to_le_bytes());
+        raw[0x68..0x6D].copy_from_slice(b"hello");
+
+        ctx.raw = std::sync::Arc::new(raw);
+
+        assert_eq!(
+            resolve_dart_pool_offset(&ctx, 0x08),
+            Some("smi:42".to_string())
+        );
+        assert_eq!(
+            resolve_dart_pool_offset(&ctx, 0x10),
+            Some("\"hello\"".to_string())
+        );
+        assert_eq!(resolve_dart_pool_offset(&ctx, 0x1000), None);
+    }
 }
