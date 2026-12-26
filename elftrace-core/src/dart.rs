@@ -199,7 +199,7 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
     for hdr in [8usize, 12, 16] {
         if off + hdr + 2 <= raw.len() {
             let len_smi = u32::from_le_bytes(raw[off + hdr - 4..off + hdr].try_into().ok()?);
-            if (len_smi & 1) == 0 {
+            if len_smi.is_multiple_of(2) {
                 let len = (len_smi >> 1) as usize;
                 if (2..=256).contains(&len) && off + hdr + len <= raw.len() {
                     let slice = &raw[off + hdr..off + hdr + len];
@@ -307,7 +307,7 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
     }
 
     // Tagged Smi (even integer) when non-zero and small.
-    if (val & 1) == 0 && val != 0 && (val >> 1) <= 0x10_0000 {
+    if val.is_multiple_of(2) && val != 0 && (val >> 1) <= 0x10_0000 {
         return Some(format!("smi:{}", val >> 1));
     }
 
