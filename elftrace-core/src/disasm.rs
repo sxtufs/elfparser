@@ -125,6 +125,7 @@ pub fn disassemble_with_resolver(
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
     let mut pp_regs: HashMap<String, u64> = HashMap::new();
+    let mut vtable_slot_regs: HashMap<String, u64> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
     let mut last_rax_val: Option<u64> = None;

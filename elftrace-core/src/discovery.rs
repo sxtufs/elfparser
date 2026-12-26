@@ -406,6 +406,72 @@ pub fn scan_vtables(
     out
 }
 
+/// Summary of an OLLVM Control-Flow Flattening (CFF) detection check.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OllvmCffReport {
+    pub dispatcher_addr: u64,
+    pub dispatcher_in_degree: usize,
+    pub total_blocks: usize,
+    pub confidence: f32,
+}
+
+/// Detect OLLVM Control-Flow Flattening (CFF) from a function's basic-block CFG
+/// (`(block_addr, successor_addrs)`).
+pub fn detect_ollvm_cff(blocks: &[(u64, Vec<u64>)]) -> Option<OllvmCffReport> {
+    if blocks.len() < 6 {
+        return None;
+    }
+    let mut in_degree: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for (_, succs) in blocks {
+        for &s in succs {
+            *in_degree.entry(s).or_insert(0) += 1;
+        }
+    }
+    let (&dispatcher_addr, &dispatcher_in_degree) = in_degree.iter().max_by_key(|(_, deg)| *deg)?;
+    if dispatcher_in_degree < 4 || dispatcher_in_degree * 2 < blocks.len() {
+        return None;
+    }
+    let confidence = (dispatcher_in_degree as f32 / blocks.len() as f32).min(1.0);
+    Some(OllvmCffReport {
+        dispatcher_addr,
+        dispatcher_in_degree,
+        total_blocks: blocks.len(),
+        confidence,
+    })
+}
+
+#[cfg(test)]
+mod cff_tests {
+    use super::detect_ollvm_cff;
+
+    #[test]
+    fn test_detect_ollvm_cff_positive_and_negative() {
+        // Flattened CFG: 6 blocks, 5 jump back to dispatcher 0x1000
+        let flattened = vec![
+            (0x1000, vec![0x1010, 0x1020, 0x1030, 0x1040]),
+            (0x1010, vec![0x1000]),
+            (0x1020, vec![0x1000]),
+            (0x1030, vec![0x1000]),
+            (0x1040, vec![0x1000]),
+            (0x1050, vec![0x1000]),
+        ];
+        let report = detect_ollvm_cff(&flattened).expect("should detect CFF");
+        assert_eq!(report.dispatcher_addr, 0x1000);
+        assert_eq!(report.dispatcher_in_degree, 5);
+
+        // Normal linear CFG
+        let normal = vec![
+            (0x2000, vec![0x2010]),
+            (0x2010, vec![0x2020]),
+            (0x2020, vec![0x2030]),
+            (0x2030, vec![0x2040]),
+            (0x2040, vec![0x2050]),
+            (0x2050, vec![]),
+        ];
+        assert!(detect_ollvm_cff(&normal).is_none());
+    }
+}
+
 /// Decode one executable region and collect the targets of *direct calls*.
 ///
 /// Pure function of (architecture, base address, bytes) so it can be tested
