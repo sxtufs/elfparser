@@ -5384,7 +5384,7 @@ fn apply_relocations(
     if bias != 0 {
         let is_64 = !guest.kind().is_32bit();
         let word = if is_64 { 8usize } else { 4usize };
-        for section in file.sections() {
+        for section in elf.sections() {
             if section.name().ok() == Some(".relr.dyn") {
                 if let Ok(data) = section.data() {
                     for r_offset in crate::elf_parser::decode_relr_entries(data, is_64) {
