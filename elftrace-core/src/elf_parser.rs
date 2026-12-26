@@ -2040,6 +2040,38 @@ fn find_matching_bracket(s: &str) -> Option<usize> {
     None
 }
 
+/// Decode ELF `RELR` (`DT_RELR` / `SHT_RELR`) compact relative relocation entries
+/// into a list of virtual addresses (`r_offset`) that require `+= load_bias`.
+pub fn decode_relr_entries(relr_bytes: &[u8], is_64: bool) -> Vec<u64> {
+    let mut offsets = Vec::new();
+    let word_sz = if is_64 { 8usize } else { 4usize };
+    let word_bits = word_sz * 8;
+    let mut next_where: u64 = 0;
+    let mut pos = 0usize;
+    while pos + word_sz <= relr_bytes.len() {
+        let entry = if is_64 {
+            u64::from_le_bytes(relr_bytes[pos..pos + 8].try_into().unwrap())
+        } else {
+            u32::from_le_bytes(relr_bytes[pos..pos + 4].try_into().unwrap()) as u64
+        };
+        pos += word_sz;
+        if (entry & 1) == 0 {
+            offsets.push(entry);
+            next_where = entry.wrapping_add(word_sz as u64);
+        } else {
+            let mut bitmap = entry >> 1;
+            for i in 0..(word_bits - 1) {
+                if (bitmap & 1) != 0 {
+                    offsets.push(next_where.wrapping_add((i * word_sz) as u64));
+                }
+                bitmap >>= 1;
+            }
+            next_where = next_where.wrapping_add(((word_bits - 1) * word_sz) as u64);
+        }
+    }
+    offsets
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2086,36 +2118,4 @@ mod tests {
             vec![0x2000, 0x2004, 0x2008]
         );
     }
-}
-
-/// Decode ELF `RELR` (`DT_RELR` / `SHT_RELR`) compact relative relocation entries
-/// into a list of virtual addresses (`r_offset`) that require `+= load_bias`.
-pub fn decode_relr_entries(relr_bytes: &[u8], is_64: bool) -> Vec<u64> {
-    let mut offsets = Vec::new();
-    let word_sz = if is_64 { 8usize } else { 4usize };
-    let word_bits = word_sz * 8;
-    let mut next_where: u64 = 0;
-    let mut pos = 0usize;
-    while pos + word_sz <= relr_bytes.len() {
-        let entry = if is_64 {
-            u64::from_le_bytes(relr_bytes[pos..pos + 8].try_into().unwrap())
-        } else {
-            u32::from_le_bytes(relr_bytes[pos..pos + 4].try_into().unwrap()) as u64
-        };
-        pos += word_sz;
-        if (entry & 1) == 0 {
-            offsets.push(entry);
-            next_where = entry.wrapping_add(word_sz as u64);
-        } else {
-            let mut bitmap = entry >> 1;
-            for i in 0..(word_bits - 1) {
-                if (bitmap & 1) != 0 {
-                    offsets.push(next_where.wrapping_add((i * word_sz) as u64));
-                }
-                bitmap >>= 1;
-            }
-            next_where = next_where.wrapping_add(((word_bits - 1) * word_sz) as u64);
-        }
-    }
-    offsets
 }
