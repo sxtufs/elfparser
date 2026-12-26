@@ -688,6 +688,21 @@ fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<HookState>>
         98 => 0,
         // __NR_ioctl (29) -> -ENOTTY (-25)
         29 => (-25i64) as u64,
+        // __NR_set_tid_address (96) -> tid
+        96 => 1000,
+        // __NR_rt_sigaction (134), __NR_rt_sigprocmask (135), __NR_prlimit64 (261), __NR_munmap (215)
+        134 | 135 | 215 | 261 => 0,
+        // __NR_uname (160): populate sysname ("Linux") and machine ("aarch64")
+        160 => {
+            let buf = uc.reg_read(RegisterARM64::X0).unwrap_or(0);
+            if buf != 0 {
+                let mut uts = [0u8; 390];
+                uts[0..5].copy_from_slice(b"Linux");
+                uts[260..267].copy_from_slice(b"aarch64");
+                let _ = uc.mem_write(buf, &uts);
+            }
+            0
+        }
         // __NR_getpid (172), __NR_gettid (178)
         172 | 178 => 1000,
         // __NR_getuid (174), __NR_geteuid (175), __NR_getgid (176), __NR_getegid (177)
