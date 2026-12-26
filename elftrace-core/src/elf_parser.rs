@@ -1521,6 +1521,144 @@ impl ElfContext {
         count
     }
 
+    /// Recover C++ virtual function names from Itanium ABI RTTI & vtables
+    /// (`[offset_to_top][typeinfo_ptr][vfn_0][vfn_1]...`) in `.data.rel.ro` / `.data`.
+    pub fn discover_itanium_vtables(&mut self) -> usize {
+        let ptr_sz = if self.is_64 { 8usize } else { 4usize };
+        let read_ptr = |off: usize| -> Option<u64> {
+            if self.is_64 {
+                self.raw_bytes
+                    .get(off..off + 8)
+                    .and_then(|b| <[u8; 8]>::try_from(b).ok())
+                    .map(u64::from_le_bytes)
+            } else {
+                self.raw_bytes
+                    .get(off..off + 4)
+                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                    .map(|b| u32::from_le_bytes(b) as u64)
+            }
+        };
+        let exec_ranges: Vec<(u64, u64)> = self
+            .segments
+            .iter()
+            .filter(|s| s.p_type == "LOAD" && s.flags.contains('X'))
+            .map(|s| (s.vaddr, s.vaddr.saturating_add(s.memsz)))
+            .collect();
+        let is_exec = |va: u64| -> bool {
+            let clean = va & !1;
+            clean != 0
+                && exec_ranges
+                    .iter()
+                    .any(|&(start, end)| clean >= start && clean < end)
+        };
+
+        let mut discovered = 0usize;
+        let data_secs: Vec<(u64, u64)> = self
+            .sections
+            .iter()
+            .filter(|s| s.name == ".data.rel.ro" || s.name == ".data")
+            .map(|s| (s.offset, s.size))
+            .collect();
+
+        for (sec_off, sec_sz) in data_secs {
+            let start = sec_off as usize;
+            let end = start
+                .saturating_add(sec_sz as usize)
+                .min(self.raw_bytes.len());
+            let mut off = start;
+            while off + ptr_sz * 3 <= end {
+                let Some(offset_to_top) = read_ptr(off) else {
+                    break;
+                };
+                let signed_top = if self.is_64 {
+                    offset_to_top as i64
+                } else {
+                    (offset_to_top as i32) as i64
+                };
+                if !(-0x1000..=0).contains(&signed_top) {
+                    off += ptr_sz;
+                    continue;
+                }
+                let Some(ti_va) = read_ptr(off + ptr_sz) else {
+                    break;
+                };
+                let Some(ti_off) = self.vaddr_to_offset(ti_va) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let Some(name_va) = read_ptr(ti_off + ptr_sz) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let Some(name_off) = self.vaddr_to_offset(name_va) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let Some(raw_tail) = self
+                    .raw_bytes
+                    .get(name_off..name_off.saturating_add(256).min(self.raw_bytes.len()))
+                else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let Some(nul) = raw_tail.iter().position(|&b| b == 0) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                if nul < 2 || !raw_tail[..nul].iter().all(|b| b.is_ascii_graphic()) {
+                    off += ptr_sz;
+                    continue;
+                }
+                let Ok(zts_body) = std::str::from_utf8(&raw_tail[..nul]) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let mangled = format!("_ZTS{}", zts_body);
+                let Ok(sym) = cpp_demangle::Symbol::new(&mangled) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let class_name = simplify_cpp_symbol(&sym.to_string());
+                let class_name = class_name
+                    .strip_prefix("typeinfo name for ")
+                    .unwrap_or(&class_name)
+                    .to_string();
+
+                let mut slot_idx = 0usize;
+                let mut fn_off = off + ptr_sz * 2;
+                while fn_off + ptr_sz <= end && slot_idx < 256 {
+                    let Some(fn_va) = read_ptr(fn_off) else {
+                        break;
+                    };
+                    if !is_exec(fn_va) {
+                        break;
+                    }
+                    let clean_va = fn_va & !1;
+                    if !self.syms_map.contains_key(&clean_va) {
+                        let vname = format!("{}::vfunc_{}", class_name, slot_idx);
+                        self.syms_map.insert(
+                            clean_va,
+                            SymsDTO {
+                                sym: vname.clone(),
+                                demangled: Some(vname),
+                                addr: clean_va,
+                                size: 0,
+                                is_plt: false,
+                                is_thumb: !self.is_64 && (fn_va & 1) != 0,
+                                is_discovered: true,
+                            },
+                        );
+                        discovered += 1;
+                    }
+                    slot_idx += 1;
+                    fn_off += ptr_sz;
+                }
+                off = fn_off.max(off + ptr_sz);
+            }
+        }
+        discovered
+    }
+
     /// Automatically discover and label dynamic JNI `RegisterNatives` registrations.
     ///
     /// Combines static table detection in data sections (`scan_dynamic_jni`) with
