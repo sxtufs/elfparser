@@ -1546,13 +1546,13 @@ impl ElfContext {
         };
         let segs: Vec<(u64, u64, usize, bool)> = obj
             .segments()
-            .filter_map(|seg| {
+            .map(|seg| {
                 let (off, sz) = seg.file_range();
                 let is_exec = matches!(
                     seg.flags(),
                     object::SegmentFlags::Elf { p_flags, .. } if (p_flags.0 & 1) != 0
                 );
-                Some((seg.address(), sz, off as usize, is_exec))
+                (seg.address(), sz, off as usize, is_exec)
             })
             .collect();
         let va_to_off = |va: u64| -> Option<usize> {
