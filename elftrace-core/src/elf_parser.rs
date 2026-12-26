@@ -1569,6 +1569,8 @@ impl ElfContext {
                 })
         };
 
+        let mut known_addrs: std::collections::HashSet<u64> =
+            self.syms_map.iter().map(|s| s.value).collect();
         let mut discovered = 0usize;
         let data_secs: Vec<(usize, usize)> = obj
             .sections()
@@ -1651,21 +1653,18 @@ impl ElfContext {
                         break;
                     }
                     let clean_va = fn_va & !1;
-                    if !self.syms_map.contains_key(&clean_va) {
+                    if known_addrs.insert(clean_va) {
                         let vname = format!("{}::vfunc_{}", class_name, slot_idx);
-                        self.syms_map.insert(
-                            clean_va,
-                            SymsDTO {
-                                sym: vname.clone(),
-                                value: clean_va,
-                                size: 0,
-                                thumb: !is_64 && (fn_va & 1) != 0,
-                                demangled: Some(vname),
-                                jni_class: None,
-                                jni_method: None,
-                                json: None,
-                            },
-                        );
+                        self.syms_map.push(SymsDTO {
+                            sym: vname.clone(),
+                            value: clean_va,
+                            size: 0,
+                            thumb: !is_64 && (fn_va & 1) != 0,
+                            demangled: Some(vname),
+                            jni_class: None,
+                            jni_method: None,
+                            json: None,
+                        });
                         discovered += 1;
                     }
                     slot_idx += 1;
