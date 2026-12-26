@@ -412,8 +412,6 @@ dependencies = [
 [[package]]
 name = "dae-rs"
 version = "0.1.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67fda3c18213d56b0c750532fb009ae56de627dbfa2b94da78bff1ee60d0336d"
 dependencies = [
  "clap",
  "mimalloc",
