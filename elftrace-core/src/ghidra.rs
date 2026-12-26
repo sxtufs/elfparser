@@ -441,7 +441,7 @@ pub fn finish_prepared(ctx: &ElfContext, prep: &PreparedGhidra, text: String) ->
     if text.trim_start().starts_with("/* error") {
         return None;
     }
-    Some(postprocess(ctx, &text, prep.is_64))
+    Some(annotate_c_listing(&text, ctx, prep.is_64))
 }
 
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
