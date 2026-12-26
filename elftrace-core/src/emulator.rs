@@ -4827,12 +4827,12 @@ fn write_bool_arg(
 /// The `PT_DYNAMIC` tables a loader needs when the section header table is
 /// gone: the symbol table, the string table and the relocation arrays.
 struct DynamicTables {
+    symtab: usize,
+    strtab: usize,
+    syment: usize,
+    count: usize,
     rela: Vec<(usize, usize)>,
     relr: Option<(usize, usize)>,
-    symtab: usize,
-    syment: usize,
-    strtab: usize,
-    strsz: usize,
 }
 
 fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
@@ -4895,6 +4895,8 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     let mut relasz = None;
     let mut jmprel = None;
     let mut pltrelsz = None;
+    let mut relr = None;
+    let mut relrsz = None;
     let dyn_end = (dyn_off as usize).checked_add(dyn_sz as usize);
     let mut o = dyn_off as usize;
     while o
@@ -4913,6 +4915,8 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
             8 => relasz = Some(val),
             11 => syment = val as usize,
             23 => jmprel = Some(val),
+            35 => relrsz = Some(val as usize),
+            36 => relr = Some(val),
             _ => {}
         }
         o += entsize;
@@ -4938,22 +4942,19 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
             rela_entries.push((off, sz as usize));
         }
     }
-    let relr_range = if relr != 0 && relrsz > 0 {
-        vaddr_to_offset(raw, relr).and_then(|off| {
-            off.checked_add(relrsz)
-                .filter(|&end| end <= raw.len())
-                .map(|_| (off, relrsz))
-        })
-    } else {
-        None
+    let relr_range = match (relr.and_then(va_to_off), relrsz) {
+        (Some(off), Some(sz)) if sz > 0 && off.checked_add(sz).is_some_and(|e| e <= raw.len()) => {
+            Some((off, sz))
+        }
+        _ => None,
     };
     Some(DynamicTables {
-        rela: tables,
-        relr: relr_range,
-        symtab: vaddr_to_offset(raw, symtab)?,
+        symtab,
+        strtab,
         syment,
-        strtab: vaddr_to_offset(raw, strtab)?,
-        strsz,
+        count,
+        rela: rela_entries,
+        relr: relr_range,
     })
 }
 
@@ -5378,6 +5379,37 @@ fn apply_relocations(
         } else {
             emu.mem_write(target, &value.to_le_bytes())
                 .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        }
+    }
+    if bias != 0 {
+        let is_64 = !guest.kind().is_32bit();
+        let word = if is_64 { 8usize } else { 4usize };
+        for section in file.sections() {
+            if section.name().ok() == Some(".relr.dyn") {
+                if let Ok(data) = section.data() {
+                    for r_offset in crate::elf_parser::decode_relr_entries(data, is_64) {
+                        let target = bias.wrapping_add(r_offset);
+                        if !mapped
+                            .iter()
+                            .any(|(start, end)| target >= *start && target < *end)
+                        {
+                            skipped += 1;
+                            continue;
+                        }
+                        if let Ok(bytes) = emu.mem_read_as_vec(target, word) {
+                            if is_64 {
+                                if let Ok(w) = <[u8; 8]>::try_from(&bytes[..]) {
+                                    let val = u64::from_le_bytes(w).wrapping_add(bias);
+                                    let _ = emu.mem_write(target, &val.to_le_bytes());
+                                }
+                            } else if let Ok(w) = <[u8; 4]>::try_from(&bytes[..]) {
+                                let val = u32::from_le_bytes(w).wrapping_add(bias as u32);
+                                let _ = emu.mem_write(target, &val.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(skipped)

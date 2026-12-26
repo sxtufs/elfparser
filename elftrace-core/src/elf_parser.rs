@@ -1630,68 +1630,10 @@ impl ElfContext {
                     }
                 }
                 _ => {}
-        }
-    }
-    out
-}
-
-/// Decode ELF `RELR` (`DT_RELR` / `SHT_RELR`) compact relative relocation entries
-/// into a list of virtual addresses (`r_offset`) that require `+= load_bias`.
-pub fn decode_relr_entries(relr_bytes: &[u8], is_64: bool) -> Vec<u64> {
-    let mut offsets = Vec::new();
-    let word_sz = if is_64 { 8usize } else { 4usize };
-    let word_bits = word_sz * 8;
-    let mut next_where: u64 = 0;
-    let mut pos = 0usize;
-    while pos + word_sz <= relr_bytes.len() {
-            let entry = if is_64 {
-                u64::from_le_bytes(relr_bytes[pos..pos + 8].try_into().unwrap())
-            } else {
-                u32::from_le_bytes(relr_bytes[pos..pos + 4].try_into().unwrap()) as u64
-            };
-            pos += word_sz;
-            if (entry & 1) == 0 {
-                offsets.push(entry);
-                next_where = entry.wrapping_add(word_sz as u64);
-            } else {
-                let mut bitmap = entry >> 1;
-                for i in 0..(word_bits - 1) {
-                    if (bitmap & 1) != 0 {
-                        offsets.push(next_where.wrapping_add((i * word_sz) as u64));
-                    }
-                    bitmap >>= 1;
-                }
-                next_where = next_where.wrapping_add(((word_bits - 1) * word_sz) as u64);
             }
+        }
+        out
     }
-    offsets
-}
-
-#[cfg(test)]
-mod relr_tests {
-    use super::decode_relr_entries;
-
-    #[test]
-    fn test_decode_relr_entries_64bit_and_32bit() {
-            // 64-bit: base 0x1000, then bitmap 0b101 (bits 0 and 2 -> 0x1008, 0x1018)
-            let mut bytes64 = Vec::new();
-            bytes64.extend_from_slice(&0x1000u64.to_le_bytes());
-            bytes64.extend_from_slice(&((0b101u64 << 1) | 1).to_le_bytes());
-            assert_eq!(
-                decode_relr_entries(&bytes64, true),
-                vec![0x1000, 0x1008, 0x1018]
-            );
-
-            // 32-bit: base 0x2000, then bitmap 0b11 (bits 0 and 1 -> 0x2004, 0x2008)
-            let mut bytes32 = Vec::new();
-            bytes32.extend_from_slice(&0x2000u32.to_le_bytes());
-            bytes32.extend_from_slice(&((0b11u32 << 1) | 1).to_le_bytes());
-            assert_eq!(
-                decode_relr_entries(&bytes32, false),
-                vec![0x2000, 0x2004, 0x2008]
-            );
-    }
-}
 
     pub fn rename_function(&mut self, address: u64, new_name: &str) -> bool {
         let clean_addr = address & !1;
@@ -2123,4 +2065,57 @@ mod tests {
             "com::camerasideas::instashot::videoengine::MediaMuxer::writeSampleData(int, std::string const&)"
         );
     }
+
+    #[test]
+    fn test_decode_relr_entries_64bit_and_32bit() {
+        // 64-bit: base 0x1000, then bitmap 0b101 (bits 0 and 2 -> 0x1008, 0x1018)
+        let mut bytes64 = Vec::new();
+        bytes64.extend_from_slice(&0x1000u64.to_le_bytes());
+        bytes64.extend_from_slice(&((0b101u64 << 1) | 1).to_le_bytes());
+        assert_eq!(
+            decode_relr_entries(&bytes64, true),
+            vec![0x1000, 0x1008, 0x1018]
+        );
+
+        // 32-bit: base 0x2000, then bitmap 0b11 (bits 0 and 1 -> 0x2004, 0x2008)
+        let mut bytes32 = Vec::new();
+        bytes32.extend_from_slice(&0x2000u32.to_le_bytes());
+        bytes32.extend_from_slice(&((0b11u32 << 1) | 1).to_le_bytes());
+        assert_eq!(
+            decode_relr_entries(&bytes32, false),
+            vec![0x2000, 0x2004, 0x2008]
+        );
+    }
+}
+
+/// Decode ELF `RELR` (`DT_RELR` / `SHT_RELR`) compact relative relocation entries
+/// into a list of virtual addresses (`r_offset`) that require `+= load_bias`.
+pub fn decode_relr_entries(relr_bytes: &[u8], is_64: bool) -> Vec<u64> {
+    let mut offsets = Vec::new();
+    let word_sz = if is_64 { 8usize } else { 4usize };
+    let word_bits = word_sz * 8;
+    let mut next_where: u64 = 0;
+    let mut pos = 0usize;
+    while pos + word_sz <= relr_bytes.len() {
+        let entry = if is_64 {
+            u64::from_le_bytes(relr_bytes[pos..pos + 8].try_into().unwrap())
+        } else {
+            u32::from_le_bytes(relr_bytes[pos..pos + 4].try_into().unwrap()) as u64
+        };
+        pos += word_sz;
+        if (entry & 1) == 0 {
+            offsets.push(entry);
+            next_where = entry.wrapping_add(word_sz as u64);
+        } else {
+            let mut bitmap = entry >> 1;
+            for i in 0..(word_bits - 1) {
+                if (bitmap & 1) != 0 {
+                    offsets.push(next_where.wrapping_add((i * word_sz) as u64));
+                }
+                bitmap >>= 1;
+            }
+            next_where = next_where.wrapping_add(((word_bits - 1) * word_sz) as u64);
+        }
+    }
+    offsets
 }
