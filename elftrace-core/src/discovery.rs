@@ -726,6 +726,28 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
             .map(|(base, data)| base.saturating_add(data.len() as u64))
     };
 
+    let mut dwarf_names: HashMap<u64, String> = HashMap::new();
+    for df in crate::dwarf::extract_dwarf_functions(&ctx.raw) {
+        if df.size > 0 {
+            fde_sizes.entry(df.address).or_insert(df.size);
+        }
+        dwarf_names.entry(df.address).or_insert(df.name);
+    }
+
+    // Dart AOT (`libapp.so`) cluster recovery via `dae`: recovers real Dart
+    // class/method names and exact code sizes without needing the Dart SDK.
+    if crate::dart::analyze_dart(ctx).is_flutter {
+        for (vaddr, size, name) in crate::dart::recover_dart_functions(ctx) {
+            if !ctx.syms_map.contains_key(&vaddr) {
+                new_starts.insert(vaddr);
+            }
+            if size > 0 {
+                fde_sizes.entry(vaddr).or_insert(size);
+            }
+            dwarf_names.entry(vaddr).or_insert(name);
+        }
+    }
+
     let mut functions: Vec<DiscoveredFunction> = new_starts
         .iter()
         .map(|(&addr, &thumb)| {
@@ -757,7 +779,10 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
                 .unwrap_or(0);
             DiscoveredFunction {
                 address: addr,
-                name: synthesized_name(addr),
+                name: dwarf_names
+                    .get(&addr)
+                    .cloned()
+                    .unwrap_or_else(|| synthesized_name(addr)),
                 size,
                 thumb,
             }

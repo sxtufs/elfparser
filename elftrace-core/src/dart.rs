@@ -45,6 +45,42 @@ pub struct DartInfo {
     pub total_strings: usize,
 }
 
+/// Recover real Dart class/method names and code sizes from `libapp.so` using `dae`.
+/// Returns `(vaddr, size, name)` tuples in ELF virtual-address space.
+pub fn recover_dart_functions(ctx: &ElfContext) -> Vec<(u64, u64, String)> {
+    let raw = &*ctx.raw;
+    let s = dae::locale::messages(dae::locale::Lang::En);
+    let Ok(platform) = dae::cli::resolve_platform(raw, None, &s) else {
+        return Vec::new();
+    };
+    let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform) else {
+        return Vec::new();
+    };
+    let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+    let Ok(analyzer) = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback) else {
+        return Vec::new();
+    };
+
+    let mut size_by_ep: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    for &(ep, idx) in analyzer.func_eps.values() {
+        let sz = analyzer.code_size(idx);
+        if sz > 0 {
+            size_by_ep.entry(ep).or_insert(sz);
+        }
+    }
+
+    let mut out = Vec::with_capacity(analyzer.name_by_ep.len());
+    for (&ep, name) in &analyzer.name_by_ep {
+        if ep == 0 || name.is_empty() {
+            continue;
+        }
+        let vaddr = ctx.offset_to_vaddr(ep).unwrap_or(ep);
+        let size = size_by_ep.get(&ep).copied().unwrap_or(0);
+        out.push((vaddr, size, name.clone()));
+    }
+    out
+}
+
 /// Analyze an open ELF binary for embedded Dart AOT snapshots.
 pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     let mut info = DartInfo::default();
