@@ -2412,7 +2412,7 @@ fn tlsh_digest(data: &[u8]) -> Option<String> {
     let mut out = String::with_capacity(72);
     out.push_str("T1");
     let _ = write!(out, "{:02X}{:02X}{:02X}", checksum, l_val, q_byte);
-    for chunk in buckets.chunks_exact(4).rev() {
+    for chunk in buckets.as_chunks::<4>().0.iter().rev() {
         let mut byte = 0u8;
         for (idx, &cnt) in chunk.iter().enumerate() {
             let code = if cnt <= q1 {
