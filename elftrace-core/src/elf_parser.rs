@@ -1569,8 +1569,6 @@ impl ElfContext {
                 })
         };
 
-        let mut known_addrs: std::collections::HashSet<u64> =
-            self.syms_map.iter().map(|s| s.value).collect();
         let mut discovered = 0usize;
         let data_secs: Vec<(usize, usize)> = obj
             .sections()
@@ -1653,9 +1651,11 @@ impl ElfContext {
                         break;
                     }
                     let clean_va = fn_va & !1;
-                    if known_addrs.insert(clean_va) {
+                    if let std::collections::hash_map::Entry::Vacant(e) =
+                        self.syms_map.entry(clean_va)
+                    {
                         let vname = format!("{}::vfunc_{}", class_name, slot_idx);
-                        self.syms_map.push(SymsDTO {
+                        e.insert(SymsDTO {
                             sym: vname.clone(),
                             value: clean_va,
                             size: 0,
