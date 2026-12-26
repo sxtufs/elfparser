@@ -1350,7 +1350,7 @@ fn test_self_compile_gate() {
 /// Does NOT panic — callers decide whether to fail based on KNOWN_FAILURES.
 fn try_compile(c_code: &str) -> Result<(), String> {
     let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n{}\n",
+        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\nextern void *pthread_getspecific(unsigned int);\n{}\n",
         c_code
     );
     let path = std::env::temp_dir().join(format!(
