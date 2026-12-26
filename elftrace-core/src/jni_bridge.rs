@@ -254,25 +254,54 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
             .unwrap()
             .as_raw() as jstring;
     }
-    let output = with_ctx(handle, |ctx| {
-        let vaddr = address as u64;
-        match mode {
-            1 => decompile_to_c(ctx, vaddr),
+    let vaddr = address as u64;
+    let output = if mode == 1 || mode == 4 {
+        let prep = with_ctx(handle, |ctx| {
+            let range = crate::decompiler::find_function_range(ctx, vaddr);
+            crate::ghidra::prepare_decompile(ctx, vaddr, &range.name)
+        })
+        .flatten();
+        if let Some(prep) = prep {
+            if let Some(raw_c) = crate::ghidra::run_prepared_raw(&prep) {
+                with_ctx(handle, |ctx| {
+                    crate::ghidra::finish_prepared(ctx, &prep, raw_c).unwrap_or_else(|| {
+                        if mode == 4 {
+                            crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr)
+                        } else {
+                            crate::decompiler::decompile_to_c_in_house(ctx, vaddr)
+                        }
+                    })
+                })
+            } else {
+                with_ctx(handle, |ctx| {
+                    if mode == 4 {
+                        crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr)
+                    } else {
+                        crate::decompiler::decompile_to_c_in_house(ctx, vaddr)
+                    }
+                })
+            }
+        } else {
+            with_ctx(handle, |ctx| {
+                if mode == 4 {
+                    crate::decompiler::decompile_to_c_structured(ctx, vaddr)
+                } else {
+                    decompile_to_c(ctx, vaddr)
+                }
+            })
+        }
+    } else {
+        with_ctx(handle, |ctx| match mode {
             2 => generate_disassembly_text(ctx, vaddr),
             3 => generate_flowchart_text(ctx, vaddr),
-            // Mode 4: structured decompiler. Emits real if/while/do-while and (via
-            // jump-table recovery) `switch` statements instead of the linear
-            // per-block listing mode 1 produces. Kept as a separate mode so the
-            // existing Decompile output is unchanged for callers that expect it.
-            4 => crate::decompiler::decompile_to_c_structured(ctx, vaddr),
             // Mode 5: the same structured listing without the Ghidra backend. The
-            // backend parses its sleigh spec on first use, which can take minutes
-            // on a phone, so the screen shows this text at once and swaps in the
-            // mode 4 text when that lands.
+            // self-compile gate and the structuring tests call this directly so
+            // they exercise the Rust structurer even when the native backend is
+            // present.
             5 => crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr),
-            _ => format!("// Unknown mode: {}\n", mode),
-        }
-    });
+            _ => decompile_to_c(ctx, vaddr),
+        })
+    };
     let output = output.unwrap_or_else(|| "// Error: invalid ELF handle\n".to_string());
     env.new_string(output).unwrap().as_raw() as jstring
 }
