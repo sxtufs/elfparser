@@ -5065,7 +5065,8 @@ fn apply_dynamic_relocations(
                 }
             };
             emu.mem_write(target, &value.to_le_bytes())
-                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;\n        }
+                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
+        }
     }
     if let Some(slice) = tables
         .relr
