@@ -552,7 +552,7 @@ fun SheetActionTile(
     tint: Color? = null,
     enabled: Boolean = true,
     count: Int? = null,
-    height: Dp = 54.dp,
+    height: Dp = 44.dp,
     inline: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
