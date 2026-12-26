@@ -739,7 +739,7 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     if crate::dart::analyze_dart(ctx).is_flutter {
         for (vaddr, size, name) in crate::dart::recover_dart_functions(ctx) {
             if !ctx.syms_map.contains_key(&vaddr) {
-                new_starts.insert(vaddr);
+                new_starts.insert(vaddr, false);
             }
             if size > 0 {
                 fde_sizes.entry(vaddr).or_insert(size);
