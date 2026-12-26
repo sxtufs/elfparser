@@ -4827,11 +4827,12 @@ fn write_bool_arg(
 /// The `PT_DYNAMIC` tables a loader needs when the section header table is
 /// gone: the symbol table, the string table and the relocation arrays.
 struct DynamicTables {
-    symtab: usize,
-    strtab: usize,
-    syment: usize,
-    count: usize,
     rela: Vec<(usize, usize)>,
+    relr: Option<(usize, usize)>,
+    symtab: usize,
+    syment: usize,
+    strtab: usize,
+    strsz: usize,
 }
 
 fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
@@ -4937,12 +4938,22 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
             rela_entries.push((off, sz as usize));
         }
     }
+    let relr_range = if relr != 0 && relrsz > 0 {
+        vaddr_to_offset(raw, relr).and_then(|off| {
+            off.checked_add(relrsz)
+                .filter(|&end| end <= raw.len())
+                .map(|_| (off, relrsz))
+        })
+    } else {
+        None
+    };
     Some(DynamicTables {
-        symtab,
-        strtab,
+        rela: tables,
+        relr: relr_range,
+        symtab: vaddr_to_offset(raw, symtab)?,
         syment,
-        count: count.min(200_000),
-        rela: rela_entries,
+        strtab: vaddr_to_offset(raw, strtab)?,
+        strsz,
     })
 }
 
