@@ -65,6 +65,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // Dedicated single-threaded dispatcher for Ghidra/Sleigh decompilation so a
     // slow function never blocks Flowchart, Disasm, or Patching on nativeDispatcher.
     private val decompileDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private var decompileJob: Job? = null
+    private var flowchartJob: Job? = null
 
     /**
      * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
@@ -372,6 +374,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /// library, seconds on a phone), so it is not redone here: the screen that
     /// shows it asks for a rebuild through [requestDecompile] / [requestFlowchart].
     private fun markCodeChanged() {
+        decompileJob?.cancel()
+        flowchartJob?.cancel()
         _codeRevision.value += 1
     }
 
@@ -382,7 +386,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (addr == 0L) return
         val want = addr to _codeRevision.value
         if (decompileBuiltFor == want) return
-        viewModelScope.launch(decompileDispatcher) {
+        decompileJob?.cancel()
+        decompileJob = viewModelScope.launch(decompileDispatcher) {
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
