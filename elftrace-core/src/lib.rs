@@ -18,6 +18,7 @@ pub mod dataflow;
 pub mod decompiler;
 pub mod disasm;
 pub mod discovery;
+pub mod dwarf;
 pub mod elf_parser;
 pub mod emulator;
 pub mod ghidra;
