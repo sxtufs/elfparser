@@ -396,6 +396,14 @@ mod tests {
         raw[0x64..0x68].copy_from_slice(&10u32.to_le_bytes());
         raw[0x68..0x6D].copy_from_slice(b"hello");
 
+        ctx.segments.push(crate::model::ElfSegmentDTO {
+            p_type: "PT_LOAD".to_string(),
+            flags: "R--".to_string(),
+            vaddr: 0,
+            offset: 0,
+            filesz: 256,
+            memsz: 256,
+        });
         ctx.raw = crate::elf_parser::RawImage::Owned(raw);
 
         assert_eq!(
