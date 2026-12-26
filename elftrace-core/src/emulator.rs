@@ -669,6 +669,25 @@ fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<HookState>>
             }
             0
         }
+        // __NR_getrandom (278)
+        278 => {
+            let buf = uc.reg_read(RegisterARM64::X0).unwrap_or(0);
+            let len = a1.min(4096) as usize;
+            if buf != 0 && len > 0 {
+                let mut bytes = vec![0u8; len];
+                for (i, b) in bytes.iter_mut().enumerate() {
+                    *b = ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 24) as u8;
+                }
+                let _ = uc.mem_write(buf, &bytes);
+            }
+            len as u64
+        }
+        // __NR_readlinkat (78), __NR_newfstatat (79) -> -ENOENT (-2)
+        78 | 79 => (-2i64) as u64,
+        // __NR_futex (98) -> 0
+        98 => 0,
+        // __NR_ioctl (29) -> -ENOTTY (-25)
+        29 => (-25i64) as u64,
         // __NR_getpid (172), __NR_gettid (178)
         172 | 178 => 1000,
         // __NR_getuid (174), __NR_geteuid (175), __NR_getgid (176), __NR_getegid (177)
