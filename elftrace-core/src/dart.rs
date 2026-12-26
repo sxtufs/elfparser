@@ -369,15 +369,32 @@ mod tests {
         use crate::model::SymsDTO;
 
         let mut ctx = ElfContext::stub();
-        // Build a synthetic 256-byte raw buffer mapped 1:1 (vaddr == file offset).
-        let mut raw = vec![0u8; 256];
-        // Place `_kDartIsolateSnapshotData` at offset 0x20.
+        // Minimal valid 64-bit little-endian ELF with one PT_LOAD segment (vaddr 0 -> offset 0).
+        let mut raw = vec![0u8; 512];
+        raw[0..4].copy_from_slice(b"\x7fELF");
+        raw[4] = 2; // ELFCLASS64
+        raw[5] = 1; // ELFDATA2LSB
+        raw[6] = 1; // EV_CURRENT
+        raw[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+        raw[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
+        raw[20..24].copy_from_slice(&1u32.to_le_bytes()); // EV_CURRENT
+        raw[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff = 64
+        raw[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize = 64
+        raw[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize = 56
+        raw[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum = 1
+        // Elf64_Phdr at offset 64: PT_LOAD (1), flags R (4), offset 0, vaddr 0, filesz/memsz 512
+        raw[64..68].copy_from_slice(&1u32.to_le_bytes());
+        raw[68..72].copy_from_slice(&4u32.to_le_bytes());
+        raw[96..104].copy_from_slice(&512u64.to_le_bytes());
+        raw[104..112].copy_from_slice(&512u64.to_le_bytes());
+
+        // Place `_kDartIsolateSnapshotData` at offset 0x100.
         ctx.syms_map.insert(
-            0x20,
+            0x100,
             SymsDTO {
                 sym: "_kDartIsolateSnapshotData".to_string(),
-                value: 0x20,
-                size: 200,
+                value: 0x100,
+                size: 256,
                 thumb: false,
                 demangled: None,
                 jni_class: None,
@@ -386,24 +403,16 @@ mod tests {
             },
         );
 
-        // Slot at pool_offset 0x08 (file offset 0x28): tagged Smi 42 -> (42 << 1) = 84.
-        raw[0x28..0x30].copy_from_slice(&84u64.to_le_bytes());
+        // Slot at pool_offset 0x08 (file offset 0x108): tagged Smi 42 -> (42 << 1) = 84.
+        raw[0x108..0x110].copy_from_slice(&84u64.to_le_bytes());
 
-        // Slot at pool_offset 0x10 (file offset 0x30): compressed offset 0x40 (tagged +1 -> 0x41)
-        // pointing to a Dart OneByteString at snapshot offset 0x40 (file offset 0x60).
-        raw[0x30..0x38].copy_from_slice(&0x41u64.to_le_bytes());
+        // Slot at pool_offset 0x10 (file offset 0x110): compressed offset 0x40 (tagged +1 -> 0x41)
+        // pointing to a Dart OneByteString at snapshot offset 0x40 (file offset 0x140).
+        raw[0x110..0x118].copy_from_slice(&0x41u64.to_le_bytes());
         // OneByteString header (8 bytes): [tags: u32][len_smi: u32 = 5 << 1 = 10] + "hello"
-        raw[0x64..0x68].copy_from_slice(&10u32.to_le_bytes());
-        raw[0x68..0x6D].copy_from_slice(b"hello");
+        raw[0x144..0x148].copy_from_slice(&10u32.to_le_bytes());
+        raw[0x148..0x14D].copy_from_slice(b"hello");
 
-        ctx.segments.push(crate::model::ElfSegmentDTO {
-            p_type: "PT_LOAD".to_string(),
-            flags: "R--".to_string(),
-            vaddr: 0,
-            offset: 0,
-            filesz: 256,
-            memsz: 256,
-        });
         ctx.raw = crate::elf_parser::RawImage::Owned(raw);
 
         assert_eq!(
