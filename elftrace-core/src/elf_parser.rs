@@ -1631,7 +1631,7 @@ impl ElfContext {
                     off += ptr_sz;
                     continue;
                 };
-                let Ok(class_name) = sym.demangle(&cpp_demangle::DemangleOptions::default()) else {
+                let Ok(class_name) = sym.demangle() else {
                     off += ptr_sz;
                     continue;
                 };
