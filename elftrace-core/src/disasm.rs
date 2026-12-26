@@ -270,8 +270,7 @@ pub fn disassemble_with_resolver(
                                 }
                             } else if let Some(off) = off_opt {
                                 let base_lower = base_reg.to_lowercase();
-                                if base_lower == "x27" || (e_machine == 183 && base_lower == "x26")
-                                {
+                                if base_lower == "x27" {
                                     if let Some(res) = resolver {
                                         if let Some(desc) = res(off) {
                                             comment = Some(format!("; Dart PP[#{off:#x}] {desc}"));
@@ -281,6 +280,11 @@ pub fn disassemble_with_resolver(
                                     } else {
                                         comment = Some(format!("; Dart PP[#{off:#x}]"));
                                     }
+                                } else if e_machine == 183
+                                    && base_lower == "x26"
+                                    && resolver.is_some()
+                                {
+                                    comment = Some(format!("; Dart THR[+{off:#x}]"));
                                 } else if mnem == "ldr"
                                     && base_lower != "sp"
                                     && base_lower != "x29"

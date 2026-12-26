@@ -332,16 +332,6 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
         }
     }
 
-    if let Ok(s) = std::str::from_utf8(&ctx.raw[target_offset..target_offset + 8]) {
-        let clean: String = s
-            .chars()
-            .filter(|c| c.is_ascii_graphic() || *c == ' ')
-            .collect();
-        if clean.len() >= 4 {
-            return Some(format!("\"{}\"", clean));
-        }
-    }
-
     // Tagged Smi (even integer) when non-zero and small.
     if val.is_multiple_of(2) && val != 0 && (val >> 1) <= 0x10_0000 {
         return Some(format!("smi:{}", val >> 1));
