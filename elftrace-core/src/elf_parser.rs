@@ -1631,7 +1631,11 @@ impl ElfContext {
                     off += ptr_sz;
                     continue;
                 };
-                let class_name = simplify_cpp_symbol(&sym.to_string());
+                let Ok(class_name) = sym.demangle(&cpp_demangle::DemangleOptions::default()) else {
+                    off += ptr_sz;
+                    continue;
+                };
+                let class_name = simplify_cpp_symbol(&class_name);
                 let class_name = class_name
                     .strip_prefix("typeinfo name for ")
                     .unwrap_or(&class_name)
