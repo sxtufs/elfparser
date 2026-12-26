@@ -986,6 +986,7 @@ impl ElfContext {
             image_id,
         };
         ctx.auto_label_jni();
+        ctx.discover_itanium_vtables();
         Ok(ctx)
     }
 
@@ -1524,53 +1525,65 @@ impl ElfContext {
     /// Recover C++ virtual function names from Itanium ABI RTTI & vtables
     /// (`[offset_to_top][typeinfo_ptr][vfn_0][vfn_1]...`) in `.data.rel.ro` / `.data`.
     pub fn discover_itanium_vtables(&mut self) -> usize {
-        let ptr_sz = if self.is_64 { 8usize } else { 4usize };
+        use object::{Object, ObjectSection, ObjectSegment};
+        let Ok(obj) = object::File::parse(&*self.raw) else {
+            return 0;
+        };
+        let is_64 = obj.is_64();
+        let ptr_sz = if is_64 { 8usize } else { 4usize };
         let read_ptr = |off: usize| -> Option<u64> {
-            if self.is_64 {
-                self.raw_bytes
+            if is_64 {
+                self.raw
                     .get(off..off + 8)
                     .and_then(|b| <[u8; 8]>::try_from(b).ok())
                     .map(u64::from_le_bytes)
             } else {
-                self.raw_bytes
+                self.raw
                     .get(off..off + 4)
                     .and_then(|b| <[u8; 4]>::try_from(b).ok())
                     .map(|b| u32::from_le_bytes(b) as u64)
             }
         };
-        let exec_ranges: Vec<(u64, u64)> = self
-            .segments
-            .iter()
-            .filter(|s| s.p_type == "LOAD" && s.flags.contains('X'))
-            .map(|s| (s.vaddr, s.vaddr.saturating_add(s.memsz)))
+        let segs: Vec<(u64, u64, usize, bool)> = obj
+            .segments()
+            .filter_map(|seg| {
+                let (off, sz) = seg.file_range();
+                let is_exec = matches!(
+                    seg.flags(),
+                    object::SegmentFlags::Elf { p_flags } if (p_flags & 1) != 0
+                );
+                Some((seg.address(), sz, off as usize, is_exec))
+            })
             .collect();
+        let va_to_off = |va: u64| -> Option<usize> {
+            segs.iter()
+                .find(|&&(start, sz, _, _)| va >= start && va < start.saturating_add(sz))
+                .map(|&(start, _, off, _)| off + (va - start) as usize)
+                .filter(|&o| o < self.raw.len())
+        };
         let is_exec = |va: u64| -> bool {
             let clean = va & !1;
             clean != 0
-                && exec_ranges
+                && segs
                     .iter()
-                    .any(|&(start, end)| clean >= start && clean < end)
+                    .any(|&(start, sz, _, exec)| exec && clean >= start && clean < start.saturating_add(sz))
         };
 
         let mut discovered = 0usize;
-        let data_secs: Vec<(u64, u64)> = self
-            .sections
-            .iter()
-            .filter(|s| s.name == ".data.rel.ro" || s.name == ".data")
-            .map(|s| (s.offset, s.size))
+        let data_secs: Vec<(usize, usize)> = obj
+            .sections()
+            .filter(|s| matches!(s.name().ok(), Some(".data.rel.ro" | ".data")))
+            .filter_map(|s| s.file_range().map(|(o, sz)| (o as usize, sz as usize)))
             .collect();
 
-        for (sec_off, sec_sz) in data_secs {
-            let start = sec_off as usize;
-            let end = start
-                .saturating_add(sec_sz as usize)
-                .min(self.raw_bytes.len());
+        for (start, sec_sz) in data_secs {
+            let end = start.saturating_add(sec_sz).min(self.raw.len());
             let mut off = start;
             while off + ptr_sz * 3 <= end {
                 let Some(offset_to_top) = read_ptr(off) else {
                     break;
                 };
-                let signed_top = if self.is_64 {
+                let signed_top = if is_64 {
                     offset_to_top as i64
                 } else {
                     (offset_to_top as i32) as i64
@@ -1582,7 +1595,7 @@ impl ElfContext {
                 let Some(ti_va) = read_ptr(off + ptr_sz) else {
                     break;
                 };
-                let Some(ti_off) = self.vaddr_to_offset(ti_va) else {
+                let Some(ti_off) = va_to_off(ti_va) else {
                     off += ptr_sz;
                     continue;
                 };
@@ -1590,13 +1603,13 @@ impl ElfContext {
                     off += ptr_sz;
                     continue;
                 };
-                let Some(name_off) = self.vaddr_to_offset(name_va) else {
+                let Some(name_off) = va_to_off(name_va) else {
                     off += ptr_sz;
                     continue;
                 };
                 let Some(raw_tail) = self
-                    .raw_bytes
-                    .get(name_off..name_off.saturating_add(256).min(self.raw_bytes.len()))
+                    .raw
+                    .get(name_off..name_off.saturating_add(256).min(self.raw.len()))
                 else {
                     off += ptr_sz;
                     continue;
@@ -1640,12 +1653,13 @@ impl ElfContext {
                             clean_va,
                             SymsDTO {
                                 sym: vname.clone(),
-                                demangled: Some(vname),
-                                addr: clean_va,
+                                value: clean_va,
                                 size: 0,
-                                is_plt: false,
-                                is_thumb: !self.is_64 && (fn_va & 1) != 0,
-                                is_discovered: true,
+                                thumb: !is_64 && (fn_va & 1) != 0,
+                                demangled: Some(vname),
+                                jni_class: None,
+                                jni_method: None,
+                                json: None,
                             },
                         );
                         discovered += 1;
@@ -1653,6 +1667,11 @@ impl ElfContext {
                     slot_idx += 1;
                     fn_off += ptr_sz;
                 }
+                off = fn_off.max(off + ptr_sz);
+            }
+        }
+        discovered
+    }
                 off = fn_off.max(off + ptr_sz);
             }
         }
