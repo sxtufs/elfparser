@@ -692,10 +692,14 @@ impl ElfContext {
                             } else {
                                 0
                             };
-                            if (w0 & 0x9F00_001F) == 0x9000_0010
+                            let is_adrp_ldr_br = (w0 & 0x9F00_001F) == 0x9000_0010
                                 && (w1 & 0xFFC0_03FF) == 0xF940_0211
-                                && (w2 == 0xD61F_0220 || w3 == 0xD61F_0220)
-                            {
+                                && (w2 == 0xD61F_0220 || w3 == 0xD61F_0220);
+                            let is_adrp_add_ldr_br = (w0 & 0x9F00_001F) == 0x9000_0010
+                                && (w1 & 0xFFC0_03FF) == 0x9100_0210
+                                && w2 == 0xF940_0211
+                                && w3 == 0xD61F_0220;
+                            if is_adrp_ldr_br || is_adrp_add_ldr_br {
                                 let pc = region_va + off as u64;
                                 let immlo = ((w0 >> 29) & 0x3) as i64;
                                 let immhi = ((w0 >> 5) & 0x7_FFFF) as i64;
@@ -704,8 +708,12 @@ impl ElfContext {
                                     imm21 |= !0x1F_FFFF;
                                 }
                                 let page = ((pc & !0xFFF) as i64).wrapping_add(imm21 << 12) as u64;
-                                let uimm12 = (((w1 >> 10) & 0xFFF) as u64) * 8;
-                                let got_addr = page.wrapping_add(uimm12);
+                                let byte_off = if is_adrp_add_ldr_br {
+                                    ((w1 >> 10) & 0xFFF) as u64
+                                } else {
+                                    (((w1 >> 10) & 0xFFF) as u64) * 8
+                                };
+                                let got_addr = page.wrapping_add(byte_off);
                                 let stub_start = if off >= 4 {
                                     let prev = u32::from_le_bytes(
                                         plt_bytes[off - 4..off].try_into().unwrap(),
