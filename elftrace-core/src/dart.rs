@@ -378,11 +378,11 @@ mod tests {
                 sym: "_kDartIsolateSnapshotData".to_string(),
                 value: 0x20,
                 size: 200,
+                thumb: false,
                 demangled: None,
                 jni_class: None,
                 jni_method: None,
-                is_thumb: false,
-                is_plt: false,
+                json: None,
             },
         );
 
@@ -396,7 +396,7 @@ mod tests {
         raw[0x64..0x68].copy_from_slice(&10u32.to_le_bytes());
         raw[0x68..0x6D].copy_from_slice(b"hello");
 
-        ctx.raw = std::sync::Arc::new(raw);
+        ctx.raw = crate::elf_parser::RawImage::Owned(raw);
 
         assert_eq!(
             resolve_dart_pool_offset(&ctx, 0x08),
