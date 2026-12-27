@@ -67,11 +67,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cargo-audit
-          key: cargo-audit-0.21.2-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-audit-0.22.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-audit
         if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --version 0.21.2 --locked
+        run: cargo install cargo-audit --version 0.22.1 --locked
 
       - name: Rust security audit
         run: cargo audit --file elftrace-core/Cargo.lock --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0387
