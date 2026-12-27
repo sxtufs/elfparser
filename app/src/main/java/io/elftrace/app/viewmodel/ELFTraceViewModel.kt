@@ -1488,23 +1488,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(fn?.value ?: code, fn?.displayName ?: "sub_%08X".format(code))
     }
 
-    fun recoverFunctions(onComplete: (DiscoveryResult) -> Unit = {}) {
-        viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value ?: run {
-                launch(Dispatchers.Main) { onComplete(DiscoveryResult(error = "No binary loaded")) }
-                return@launch
-            }
-            val res = b.discoverFunctions()
-            if (res.error == null) {
-                _stringXrefs.value = res.stringRefs
-                if (res.added > 0) {
-                    _elfInfo.value = b.getInfo()
-                }
-            }
-            launch(Dispatchers.Main) { onComplete(res) }
-        }
-    }
-
     fun toggleBookmark(address: Long, name: String) {
         if (sessionKey.isEmpty() || address == 0L) return
         viewModelScope.launch(nativeDispatcher) {

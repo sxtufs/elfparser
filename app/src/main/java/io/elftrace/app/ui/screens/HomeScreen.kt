@@ -599,19 +599,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             il2cppPicker.launch(arrayOf("application/json", "*/*"))
                         },
                         OverflowAction("Bookmarks") { showBookmarksDialog = true },
-                        OverflowAction("Recover Functions") {
-                            viewModel.recoverFunctions { res ->
-                                val msg = when {
-                                    res.error != null -> res.error
-                                    res.added == 0 -> "No new functions" +
-                                        (if (res.truncated) " — partial scan" else "")
-                                    else -> "Recovered ${res.added} new " +
-                                        (if (res.added == 1) "function" else "functions") +
-                                        (if (res.truncated) " — partial scan" else "")
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
                         // Only meaningful while a package is the source, so an
                         // APK's Java natives cannot be offered over a bare .so.
                         apkSource?.let {

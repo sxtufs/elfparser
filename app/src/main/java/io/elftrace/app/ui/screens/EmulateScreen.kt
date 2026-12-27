@@ -56,7 +56,6 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val fileName by viewModel.currentFileName.collectAsState()
     var filter by rememberSaveable(fileName) { mutableStateOf("") }
     var selected by remember { mutableStateOf<SymsDTO?>(null) }
-    var recovering by remember { mutableStateOf(false) }
 
     val functions = remember(info, filter) {
         val image = info ?: return@remember emptyList()
@@ -144,28 +143,6 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Eyebrow("${functions.size} FUNCTIONS")
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(
-                    onClick = {
-                        recovering = true
-                        viewModel.recoverFunctions { res ->
-                            recovering = false
-                            val msg = when {
-                                res.error != null -> res.error
-                                res.added == 0 -> "No new functions"
-                                else -> "Recovered ${res.added} new " +
-                                    (if (res.added == 1) "function" else "functions")
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = info != null && !recovering,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -178,7 +155,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.padding(top = 12.dp)
                 )
                 functions.isEmpty() -> Text(
-                    "No functions matched. Recover Functions finds starts in a stripped binary.",
+                    "No functions matched the filter.",
                     color = colors.textSecondary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 12.dp)
