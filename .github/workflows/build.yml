@@ -68,7 +68,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: elftrace-core
           # Transitive rsa/crypto-bigint advisories (no 0.10 stable release yet)
-          ignore: RUSTSEC-2023-0071,RUSTSEC-2026-0387
+          ignore: RUSTSEC-2023-0071 RUSTSEC-2026-0387
 
       # Cache the installed cargo-ndk binary so we don't recompile it from
       # source on every run (rust-cache does not cover `cargo install` bins).
