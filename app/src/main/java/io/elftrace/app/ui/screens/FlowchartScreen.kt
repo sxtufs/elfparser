@@ -983,6 +983,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 CfgEdgeKind.FALSE -> Triple("F: B${e.toId}", RedAccent, false)
                                                 CfgEdgeKind.JUMP -> Triple("B${e.toId}", colors.primary, true)
                                                 CfgEdgeKind.FALLTHROUGH -> Triple("B${e.toId}", colors.textSecondary, true)
+                                                CfgEdgeKind.SWITCH -> Triple(
+                                                    e.label?.let { "$it: B${e.toId}" } ?: "B${e.toId}",
+                                                    colors.keyword,
+                                                    true
+                                                )
                                             }
                                             // A bordered chip, so the label reads as a
                                             // control: tap to centre the block it names.
