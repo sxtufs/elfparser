@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
@@ -30,13 +30,13 @@ jobs:
           df -h /
 
       - name: Set up Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: false
 
@@ -64,13 +64,13 @@ jobs:
 
       - name: Cache cargo-audit binary
         id: cargo-audit-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-0.22.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Cache RustSec advisory DB
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/advisory-db
           key: cargo-advisory-db-${{ github.run_id }}
@@ -87,7 +87,7 @@ jobs:
       # source on every run (rust-cache does not cover `cargo install` bins).
       - name: Cache cargo-ndk binary
         id: cargo-ndk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-ndk
           key: cargo-ndk-3.5.4-${{ runner.os }}-${{ runner.arch }}
@@ -253,7 +253,7 @@ jobs:
         run: python3 tools/check_native_alignment.py app/build/outputs/apk/release/*.apk
 
       - name: Upload Release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ELFTrace-Release
           path: app/build/outputs/apk/release/*.apk
