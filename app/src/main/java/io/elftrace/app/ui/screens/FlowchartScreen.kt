@@ -985,7 +985,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 CfgEdgeKind.FALLTHROUGH -> Triple("B${e.toId}", colors.textSecondary, true)
                                                 CfgEdgeKind.SWITCH -> Triple(
                                                     e.label?.let { "$it: B${e.toId}" } ?: "B${e.toId}",
-                                                    colors.keyword,
+                                                    colors.annotation,
                                                     true
                                                 )
                                             }
