@@ -12,17 +12,12 @@ naming:
 comments:
   active: false
 
-formatting:
-  active: false
-
 coroutines:
   active: true
 
 potential-bugs:
   active: true
   ImplicitDefaultLocale:
-    active: false
-  LoopWithTooManyJumpStatements:
     active: false
   UnreachableCode:
     active: false
