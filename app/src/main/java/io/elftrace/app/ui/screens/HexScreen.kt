@@ -168,8 +168,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        // 8-byte rows, edge to edge: the zebra stripes and the column rules run
-        // the full width, with no card around them.
+        // 8-byte rows, edge to edge with a uniform background for clean readability.
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -188,7 +187,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         items = rows,
                         key = { _, row -> row.address },
                         contentType = { _, _ -> "hex_row" }
-                    ) { index, row ->
+                    ) { _, row ->
                         val hexFormatted = row.bytes.joinToString(" ") { "%02X".format(it) }
 
                         // ImHex-style: non-printable bytes render as dimmed dots so every byte column stays aligned.
@@ -202,10 +201,6 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             metrics = metrics,
                             background = if (isSelected) {
                                 colors.primary.copy(alpha = 0.14f)
-                            } else if (index % 2 == 1 && !colors.isDark) {
-                                colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
-                            } else if (index % 2 == 1 && colors.isDark) {
-                                colors.textPrimary.copy(alpha = 0.04f)
                             } else {
                                 Color.Transparent
                             },
