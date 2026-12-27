@@ -987,6 +987,7 @@ impl ElfContext {
             got_imports,
             revision: 1,
             image_id,
+            dart_pool: std::sync::RwLock::new(HashMap::new()),
         };
         ctx.auto_label_jni();
         ctx.discover_itanium_vtables();
