@@ -936,10 +936,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             coroutineScope.launch(Dispatchers.IO) {
                                                 withContext(Dispatchers.Main) { isExtractingSo = true }
                                                 val extracted = File(context.cacheDir, "extracted_$simpleName")
+                                                val apkUri = selectedApkUri
                                                 val ok = if (entry.apkPath != null) {
                                                     extractSoFromFile(entry.apkPath, entry.entryName, extracted)
+                                                } else if (apkUri != null) {
+                                                    extractSoFromUri(context, apkUri, entry.entryName, extracted)
                                                 } else {
-                                                    extractSoFromUri(context, selectedApkUri!!, entry.entryName, extracted)
+                                                    false
                                                 }
                                                 withContext(Dispatchers.Main) {
                                                     isExtractingSo = false

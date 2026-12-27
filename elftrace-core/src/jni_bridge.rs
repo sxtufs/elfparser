@@ -547,7 +547,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_init0(
     _class: JClass,
     path: JString,
 ) -> jlong {
-    handle_init(&mut env, path)
+    std::panic::catch_unwind(AssertUnwindSafe(|| handle_init(&mut env, path))).unwrap_or(0)
 }
 
 #[no_mangle]
@@ -600,7 +600,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_autoLabelJni0(
     if handle <= 0 {
         return 0;
     }
-    with_ctx_mut(handle, |ctx| ctx.auto_label_jni() as jint).unwrap_or(0)
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        with_ctx_mut(handle, |ctx| ctx.auto_label_jni() as jint).unwrap_or(0)
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -653,7 +656,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_write0(
     address: jlong,
     bytes: jbyteArray,
 ) -> jboolean {
-    handle_write(&env, handle, address, bytes)
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        handle_write(&env, handle, address, bytes)
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
