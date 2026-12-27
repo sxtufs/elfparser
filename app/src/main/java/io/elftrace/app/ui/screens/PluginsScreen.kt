@@ -212,7 +212,8 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     onRemove = { viewModel.removePlugin(plugin.manifest.id) },
                     onJumpToAddress = { addr, sym, ruleType ->
                         val isData = ruleType == "string" || ruleType == "str" ||
-                            ruleType == "byte_pattern" || ruleType == "bytes"
+                            ruleType == "byte_pattern" || ruleType == "bytes" ||
+                            viewModel.elfInfo.value?.isExecutable(addr) == false
                         viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
                         if (isData) {
                             // String/byte findings are data in .rodata; disassembling

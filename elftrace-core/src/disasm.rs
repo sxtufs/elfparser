@@ -249,8 +249,6 @@ pub fn disassemble_with_resolver(
                                 } else {
                                     comment = Some(format!("; Dart PP[#{full_off:#x}]"));
                                 }
-                            } else {
-                                comment = Some(format!("; Dart PP[#{full_off:#x}]"));
                             }
                         }
                     }
@@ -304,8 +302,6 @@ pub fn disassemble_with_resolver(
                                         } else {
                                             comment = Some(format!("; Dart PP[#{off:#x}]"));
                                         }
-                                    } else {
-                                        comment = Some(format!("; Dart PP[#{off:#x}]"));
                                     }
                                 } else if e_machine == 183
                                     && base_lower == "x26"
