@@ -59,6 +59,29 @@ pub fn disassemble_with_resolver(
     resolver: Option<&dyn Fn(u64) -> Option<String>>,
     is_jni_function: bool,
 ) -> Result<CodeIns, String> {
+    disassemble_with_resolver_and_dart(
+        code_bytes,
+        address,
+        size,
+        e_machine,
+        thumb,
+        resolver,
+        is_jni_function,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn disassemble_with_resolver_and_dart(
+    code_bytes: &[u8],
+    address: u64,
+    size: u64,
+    e_machine: u32,
+    thumb: bool,
+    resolver: Option<&dyn Fn(u64) -> Option<String>>,
+    is_jni_function: bool,
+    is_dart: bool,
+) -> Result<CodeIns, String> {
     let mut cs = match e_machine {
         183 => Capstone::new()
             .arm64()
@@ -239,15 +262,17 @@ pub fn disassemble_with_resolver(
                         pp_regs.insert(dst, shifted);
                     }
                 } else if let Some(&hi_off) = pp_regs.get(&src) {
-                    if let Some(lo) = imm_val {
-                        let full_off = hi_off.wrapping_add(lo);
-                        pp_regs.insert(dst, full_off);
-                        if comment.is_none() {
-                            if let Some(res) = resolver {
-                                if let Some(desc) = res(full_off) {
-                                    comment = Some(format!("; Dart PP[#{full_off:#x}] {desc}"));
-                                } else {
-                                    comment = Some(format!("; Dart PP[#{full_off:#x}]"));
+                    if is_dart {
+                        if let Some(lo) = imm_val {
+                            let full_off = hi_off.wrapping_add(lo);
+                            pp_regs.insert(dst, full_off);
+                            if comment.is_none() {
+                                if let Some(res) = resolver {
+                                    if let Some(desc) = res(full_off) {
+                                        comment = Some(format!("; Dart PP[#{full_off:#x}] {desc}"));
+                                    } else {
+                                        comment = Some(format!("; Dart PP[#{full_off:#x}]"));
+                                    }
                                 }
                             }
                         }
@@ -295,7 +320,7 @@ pub fn disassemble_with_resolver(
                                 }
                             } else if let Some(off) = off_opt {
                                 let base_lower = base_reg.to_lowercase();
-                                if base_lower == "x27" {
+                                if is_dart && base_lower == "x27" {
                                     if let Some(res) = resolver {
                                         if let Some(desc) = res(off) {
                                             comment = Some(format!("; Dart PP[#{off:#x}] {desc}"));
@@ -303,7 +328,8 @@ pub fn disassemble_with_resolver(
                                             comment = Some(format!("; Dart PP[#{off:#x}]"));
                                         }
                                     }
-                                } else if e_machine == 183
+                                } else if is_dart
+                                    && e_machine == 183
                                     && base_lower == "x26"
                                     && resolver.is_some()
                                 {

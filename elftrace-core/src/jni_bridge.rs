@@ -229,7 +229,11 @@ unsafe fn handle_disasm(
             ctx.get_string_at_vaddr(v)
                 .map(|s| crate::decompiler::c_string_literal(&s))
         };
-        match crate::disasm::disassemble_with_resolver(
+        let is_dart = ctx
+            .syms_map
+            .values()
+            .any(|s| s.sym.contains("_kDartVmSnapshot") || s.sym.contains("_kDartIsolateSnapshot"));
+        match crate::disasm::disassemble_with_resolver_and_dart(
             code_slice,
             vaddr,
             clamped_size,
@@ -237,6 +241,7 @@ unsafe fn handle_disasm(
             is_thumb,
             Some(&symbol_resolver),
             is_jni,
+            is_dart,
         ) {
             Ok(code_ins) => {
                 serde_json::to_string(&code_ins).unwrap_or_else(|_| "{\"data\":[]}".to_string())
