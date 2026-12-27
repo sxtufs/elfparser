@@ -260,7 +260,7 @@ internal fun parseCfgText(text: String): CfgGraph {
     val insnRegex = Regex("""^\s*(0x[0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$""")
     val trueRegex = Regex("""\[TRUE\]\s+branch\s*->\s*Block\s+(\d+)""")
     val falseRegex = Regex("""\[FALSE\]\s+fallthrough\s+to\s+Block\s+(\d+)""")
-    val jumpRegex = Regex("""\(jump\s*->\s*(?:Block\s+(\d+)|(0x[0-9a-fA-F]+))\)""")
+    val jumpRegex = Regex("""\(jump\s*->\s*(?:Block\s+(\d+)|(0x[0-9a-fA-F]+))""")
     val fallRegex = Regex("""\(fallthrough\s+to\s+Block\s+(\d+)\)""")
     val switchCaseRegex = Regex("""case\s+([^->]+)\s*->\s*Block\s+(\d+)""")
     val switchDefaultRegex = Regex("""\[DEFAULT\]\s*->\s*Block\s+(\d+)""")
