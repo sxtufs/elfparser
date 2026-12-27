@@ -57,12 +57,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal enum class CfgEdgeKind { TRUE, FALSE, JUMP, FALLTHROUGH }
+internal enum class CfgEdgeKind { TRUE, FALSE, JUMP, FALLTHROUGH, SWITCH }
 
 internal data class CfgEdge(
     val fromId: Int,
     val toId: Int,
-    val kind: CfgEdgeKind
+    val kind: CfgEdgeKind,
+    val label: String? = null
 )
 
 internal data class CfgInsn(
@@ -260,6 +261,8 @@ internal fun parseCfgText(text: String): CfgGraph {
     val falseRegex = Regex("""\[FALSE\]\s+fallthrough\s+to\s+Block\s+(\d+)""")
     val jumpRegex = Regex("""\(jump\s*->\s*Block\s+(\d+)\)""")
     val fallRegex = Regex("""\(fallthrough\s+to\s+Block\s+(\d+)\)""")
+    val switchCaseRegex = Regex("""case\s+([^->]+)\s*->\s*Block\s+(\d+)""")
+    val switchDefaultRegex = Regex("""\[DEFAULT\]\s*->\s*Block\s+(\d+)""")
     val returnHintRegex = Regex("""^;\s*returns\s+(.+)$""")
 
     fun flushBlock() {
@@ -332,6 +335,21 @@ internal fun parseCfgText(text: String): CfgGraph {
         if (fallMatch != null) {
             fallMatch.groupValues[1].toIntOrNull()?.let { to ->
                 edges.add(CfgEdge(id, to, CfgEdgeKind.FALLTHROUGH))
+            }
+            continue
+        }
+        val caseMatch = switchCaseRegex.find(trimmed)
+        if (caseMatch != null) {
+            val caseVal = caseMatch.groupValues[1].trim()
+            caseMatch.groupValues[2].toIntOrNull()?.let { to ->
+                edges.add(CfgEdge(id, to, CfgEdgeKind.SWITCH, "case $caseVal"))
+            }
+            continue
+        }
+        val defaultMatch = switchDefaultRegex.find(trimmed)
+        if (defaultMatch != null) {
+            defaultMatch.groupValues[1].toIntOrNull()?.let { to ->
+                edges.add(CfgEdge(id, to, CfgEdgeKind.SWITCH, "default"))
             }
             continue
         }
