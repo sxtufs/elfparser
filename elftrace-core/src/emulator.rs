@@ -824,6 +824,8 @@ struct HookState {
     stuck_loop: Option<u64>,
     /// Per-block snapshots for no-progress loop detection.
     spin: SpinSlots,
+    /// Number of unmapped indirect calls recovered via LR return stub.
+    unmapped_call_recoveries: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -6326,7 +6328,10 @@ pub fn emulate_function(
             // On-the-fly return stub for unmapped indirect calls (Unidbg/Speakeasy pattern):
             // never map a zeroed page for FETCH_UNMAPPED (executing 0x00000000 hits `udf #0`).
             // If LR points to valid mapped code, simulate `ret 0` and continue.
-            if access == MemType::FETCH_UNMAPPED && st.fault.is_none() {
+            if access == MemType::FETCH_UNMAPPED
+                && st.fault.is_none()
+                && st.unmapped_call_recoveries < 16
+            {
                 let recovered = match fault_guest {
                     Guest::Arm64 => {
                         let lr = uc.reg_read(RegisterARM64::X30).unwrap_or(0);
@@ -6344,7 +6349,15 @@ pub fn emulate_function(
                         let mut probe = [0u8; 2];
                         if lr >= PAGE && uc.mem_read(lr & !1, &mut probe).is_ok() {
                             let _ = uc.reg_write(RegisterARM::R0, 0);
-                            let _ = uc.reg_write(RegisterARM::PC, lr);
+                            if let Ok(cpsr) = uc.reg_read(RegisterARM::CPSR) {
+                                let next_cpsr = if (lr & 1) != 0 {
+                                    cpsr | 0x20
+                                } else {
+                                    cpsr & !0x20
+                                };
+                                let _ = uc.reg_write(RegisterARM::CPSR, next_cpsr);
+                            }
+                            let _ = uc.reg_write(RegisterARM::PC, lr & !1);
                             true
                         } else {
                             false
@@ -6353,6 +6366,7 @@ pub fn emulate_function(
                     _ => false,
                 };
                 if recovered {
+                    st.unmapped_call_recoveries += 1;
                     return true;
                 }
             }
