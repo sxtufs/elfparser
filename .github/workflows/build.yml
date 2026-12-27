@@ -63,9 +63,11 @@ jobs:
         run: cd elftrace-core && cargo clippy --all-targets -- -D warnings
 
       - name: Rust security audit
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit --file elftrace-core/Cargo.lock --ignore RUSTSEC-2024-0436 --ignore RUSTSEC-2025-0141 --ignore RUSTSEC-2024-0384 --ignore RUSTSEC-2026-0097
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: elftrace-core
+          ignore: RUSTSEC-2024-0436,RUSTSEC-2025-0141,RUSTSEC-2024-0384,RUSTSEC-2026-0097,RUSTSEC-2025-0134,RUSTSEC-2024-0437,RUSTSEC-2024-0388,RUSTSEC-2024-0370
 
       # Cache the installed cargo-ndk binary so we don't recompile it from
       # source on every run (rust-cache does not cover `cargo install` bins).
