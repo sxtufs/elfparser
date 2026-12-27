@@ -248,6 +248,7 @@ internal fun parseCfgText(text: String): CfgGraph {
     val summaryLines = mutableListOf<String>()
     val blocks = mutableListOf<CfgBlock>()
     val edges = mutableListOf<CfgEdge>()
+    val pendingRawJumps = mutableListOf<Pair<Int, Long>>()
 
     var curId: Int? = null
     var curRange = ""
@@ -332,19 +333,7 @@ internal fun parseCfgText(text: String): CfgGraph {
             } else {
                 val hexAddr = jumpMatch.groupValues[2].removePrefix("0x").toLongOrNull(16)
                 if (hexAddr != null) {
-                    val targetBlock = blocks.find { b ->
-                        val parts = b.rangeLabel.split("-").map { it.trim().removePrefix("0x").toLongOrNull(16) }
-                        if (parts.size == 2 && parts[0] != null && parts[1] != null) {
-                            hexAddr >= parts[0]!! && hexAddr <= parts[1]!!
-                        } else if (parts.isNotEmpty() && parts[0] != null) {
-                            hexAddr == parts[0]
-                        } else {
-                            false
-                        }
-                    }
-                    if (targetBlock != null) {
-                        edges.add(CfgEdge(id, targetBlock.id, CfgEdgeKind.JUMP))
-                    }
+                    pendingRawJumps.add(id to hexAddr)
                 }
             }
             continue
