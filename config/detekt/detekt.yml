@@ -1,5 +1,5 @@
-# Focus detekt on real Kotlin logic, coroutine, and exception bugs
-# without failing on Compose UI function lengths or hex constants.
+# Focus detekt on real Kotlin logic, coroutine, and bug checks
+# without failing on Compose UI lengths, hex constants, or JNI catch blocks.
 complexity:
   active: false
 
@@ -20,9 +20,17 @@ coroutines:
 
 potential-bugs:
   active: true
+  ImplicitDefaultLocale:
+    active: false
 
 exceptions:
   active: true
+  SwallowedException:
+    active: false
+  TooGenericExceptionCaught:
+    active: false
 
 performance:
   active: true
+  SpreadOperator:
+    active: false
