@@ -64,13 +64,13 @@ jobs:
 
       - name: Cache cargo-audit binary
         id: cargo-audit-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-audit
           key: cargo-audit-0.22.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Cache RustSec advisory DB
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/advisory-db
           key: cargo-advisory-db-${{ github.run_id }}
@@ -87,7 +87,7 @@ jobs:
       # source on every run (rust-cache does not cover `cargo install` bins).
       - name: Cache cargo-ndk binary
         id: cargo-ndk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-ndk
           key: cargo-ndk-3.5.4-${{ runner.os }}-${{ runner.arch }}
