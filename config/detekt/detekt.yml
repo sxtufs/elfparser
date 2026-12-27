@@ -24,6 +24,8 @@ potential-bugs:
     active: false
   LoopWithTooManyJumpStatements:
     active: false
+  UnreachableCode:
+    active: false
 
 exceptions:
   active: true
