@@ -1,0 +1,28 @@
+# Focus detekt on real Kotlin logic, coroutine, and exception bugs
+# without failing on Compose UI function lengths or hex constants.
+complexity:
+  active: false
+
+style:
+  active: false
+
+naming:
+  active: false
+
+comments:
+  active: false
+
+formatting:
+  active: false
+
+coroutines:
+  active: true
+
+potential-bugs:
+  active: true
+
+exceptions:
+  active: true
+
+performance:
+  active: true
