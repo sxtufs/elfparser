@@ -803,7 +803,13 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     // Dart AOT (`libapp.so`) cluster recovery via `dae`: recovers real Dart
     // class/method names and exact code sizes without needing the Dart SDK.
     if crate::dart::analyze_dart(ctx).is_flutter {
-        for (vaddr, size, name) in crate::dart::recover_dart_functions(ctx) {
+        let (funcs, pool) = crate::dart::recover_dart_snapshot(ctx);
+        if !pool.is_empty() {
+            if let Ok(mut guard) = ctx.dart_pool.write() {
+                *guard = pool;
+            }
+        }
+        for (vaddr, size, name) in funcs {
             if !ctx.syms_map.contains_key(&vaddr) {
                 new_starts.insert(vaddr, false);
             }
