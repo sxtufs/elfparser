@@ -22,6 +22,8 @@ potential-bugs:
   active: true
   ImplicitDefaultLocale:
     active: false
+  LoopWithTooManyJumpStatements:
+    active: false
 
 exceptions:
   active: true
