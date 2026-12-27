@@ -1,4 +1,5 @@
-# Transitive rsa 0.9.x Marvin Attack (no 0.10 stable release yet)
+# Transitive rsa 0.9.x / crypto-bigint advisories (no 0.10 stable release yet)
 CVE-2023-49092
 GHSA-c38w-74pq-36hr
 RUSTSEC-2023-0071
+RUSTSEC-2026-0387
