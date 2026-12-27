@@ -101,11 +101,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "0x${"%08X".format(startAddress)}",
+                    text = "%08X".format(startAddress),
                     color = colors.address,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Normal
+                    fontWeight = FontWeight.Medium
                 )
             }
 
@@ -200,7 +200,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         HexRowLayout(
                             metrics = metrics,
                             background = if (isSelected) {
-                                colors.primary.copy(alpha = 0.14f)
+                                colors.primary.copy(alpha = if (colors.isDark) 0.12f else 0.10f)
                             } else {
                                 Color.Transparent
                             },
@@ -212,7 +212,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             addressContent = {
                                 Text(
                                     text = "%08X".format(row.address),
-                                    color = colors.address.copy(alpha = 0.65f),
+                                    color = colors.address.copy(alpha = if (colors.isDark) 0.55f else 0.65f),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = HEX_TABLE_FONT_SIZE,
                                     fontWeight = FontWeight.Normal,
@@ -224,9 +224,9 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 HexByteCells(hexFormatted, colors.hexBytes)
                             },
                             asciiContent = {
-                                val styledAscii = remember(ascii, colors.operands, colors.textSecondary) {
+                                val styledAscii = remember(ascii, colors.operands, colors.textSecondary, colors.isDark) {
                                     buildAnnotatedString {
-                                        val dotColor = colors.textSecondary.copy(alpha = 0.45f)
+                                        val dotColor = colors.textSecondary.copy(alpha = if (colors.isDark) 0.20f else 0.35f)
                                         for (ch in ascii) {
                                             if (ch == '.') {
                                                 pushStyle(SpanStyle(color = dotColor))
@@ -795,10 +795,13 @@ internal fun HexRowLayout(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(background)
+            .then(modifier)
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Offset Column: NO zebra background, clean left anchor!
+        // Offset Column
         Box(
             modifier = Modifier
                 .width(metrics.offsetWidth + HEX_CELL_PADDING * 2)
@@ -810,12 +813,11 @@ internal fun HexRowLayout(
 
         HexColumnRule(rule = rule, painted = columnRules)
 
-        // Data section: from Hex bytes to ASCII, with the zebra / selection background!
+        // Data section: from Hex bytes to ASCII
         Row(
-            modifier = modifier
+            modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .background(background),
+                .fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -941,6 +943,7 @@ internal fun HexTable(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 flingBehavior = flingBehavior,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
                 content = rows
             )
         }
