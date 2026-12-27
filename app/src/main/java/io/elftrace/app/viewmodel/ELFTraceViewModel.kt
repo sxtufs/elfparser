@@ -597,6 +597,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // Restore this binary's workspace. Renames first, then the patch
         // journal: replaying through the normal native path keeps undo and
         // the views consistent with what the user left behind.
+        // Discover stripped function starts and string cross-references before
+        // the initial UI render so the symbol list renders once without jumping.
+        val discovery = b.discoverFunctions()
+        if (discovery.error == null) {
+            _stringXrefs.value = discovery.stringRefs
+        }
+
         if (sessionKey.isNotEmpty()) {
             for (r in store.renames(sessionKey)) b.renameFunction(r.address, r.name)
             for (j in store.journal(sessionKey)) {
