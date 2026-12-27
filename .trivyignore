@@ -1,0 +1,4 @@
+# Transitive rsa 0.9.x Marvin Attack (no 0.10 stable release yet)
+CVE-2023-49092
+GHSA-c38w-74pq-36hr
+RUSTSEC-2023-0071
