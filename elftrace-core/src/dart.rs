@@ -86,11 +86,11 @@ pub fn recover_dart_snapshot(
 
     let mut pool = std::collections::HashMap::new();
     if let Some(entries) = analyzer.iso.objectpool_entries.as_ref() {
-        let refs = dae::decompiler::PoolRefs::new(&analyzer);
-        for i in 0..entries.len() {
-            let off = 0x10 + (i as u64) * 8;
-            if let Some(label) = refs.value_at(off).filter(|l| !l.is_empty()) {
-                pool.insert(off, label.to_string());
+        for (i, ent) in entries.iter().enumerate() {
+            let mut label = String::new();
+            dae::export::ppobjs::pp_describe(&analyzer, &mut label, ent);
+            if !label.is_empty() {
+                pool.insert(dae::export::ppobjs::pp_offset(i), label);
             }
         }
     }
