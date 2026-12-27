@@ -84,10 +84,14 @@ pub fn recover_dart_snapshot(
         funcs.push((vaddr, size, name.clone()));
     }
 
-    let mut pool = std::collections::HashMap::with_capacity(analyzer.pool_entries.len());
-    for entry in &analyzer.pool_entries {
-        if !entry.label.is_empty() {
-            pool.insert(entry.offset, entry.label.clone());
+    let mut pool = std::collections::HashMap::new();
+    if let Some(entries) = analyzer.iso.objectpool_entries.as_ref() {
+        let refs = dae::decompiler::PoolRefs::new(&analyzer);
+        for i in 0..entries.len() {
+            let off = 0x10 + (i as u64) * 8;
+            if let Some(label) = refs.value_at(off).filter(|l| !l.is_empty()) {
+                pool.insert(off, label.to_string());
+            }
         }
     }
 
