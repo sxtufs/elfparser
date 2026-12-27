@@ -6323,6 +6323,39 @@ pub fn emulate_function(
                 Guest::X86_64 | Guest::X86_32 => uc.reg_read(RegisterX86::RIP).unwrap_or(0),
             };
             let mut st = unmapped.borrow_mut();
+            // On-the-fly return stub for unmapped indirect calls (Unidbg/Speakeasy pattern):
+            // never map a zeroed page for FETCH_UNMAPPED (executing 0x00000000 hits `udf #0`).
+            // If LR points to valid mapped code, simulate `ret 0` and continue.
+            if access == MemType::FETCH_UNMAPPED && st.fault.is_none() {
+                let recovered = match fault_guest {
+                    Guest::Arm64 => {
+                        let lr = uc.reg_read(RegisterARM64::X30).unwrap_or(0);
+                        let mut probe = [0u8; 4];
+                        if lr >= PAGE && uc.mem_read(lr, &mut probe).is_ok() {
+                            let _ = uc.reg_write(RegisterARM64::X0, 0);
+                            let _ = uc.reg_write(RegisterARM64::PC, lr);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Guest::Arm32 { .. } => {
+                        let lr = uc.reg_read(RegisterARM::LR).unwrap_or(0);
+                        let mut probe = [0u8; 2];
+                        if lr >= PAGE && uc.mem_read(lr & !1, &mut probe).is_ok() {
+                            let _ = uc.reg_write(RegisterARM::R0, 0);
+                            let _ = uc.reg_write(RegisterARM::PC, lr);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if recovered {
+                    return true;
+                }
+            }
             if st.fault.is_none()
                 && satisfy_memory_fault(
                     uc,
