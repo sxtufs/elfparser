@@ -54,34 +54,16 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
     var refFilter by rememberSaveable(fileName) { mutableStateOf("all") }
-    var decryptedReport by remember(fileName) { mutableStateOf<io.elftrace.app.core.models.DecryptReport?>(null) }
-    var isDecrypting by remember(fileName) { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
     val stringXrefs by viewModel.stringXrefs.collectAsState()
     val xrefFor = remember(stringXrefs) {
         stringXrefs.associate { it.strAddr to it.codeAddr }
     }
 
-    val decryptedItems = remember(decryptedReport) {
-        decryptedReport?.strings?.map { d ->
-            StringItem(
-                paddr = d.functionAddress,
-                vaddr = d.address,
-                size = d.string.length,
-                string = d.string
-            )
-        } ?: emptyList()
-    }
-
-    val filtered = remember(search, stringsList, refFilter, xrefFor, decryptedItems) {
+    val filtered = remember(search, stringsList, refFilter, xrefFor) {
         val cleanHex = hexQueryOf(search)
-        val base = when (refFilter) {
-            "decrypted" -> decryptedItems
-            else -> stringsList
-        }
-        val searched = if (search.isBlank()) base
+        val searched = if (search.isBlank()) stringsList
         else {
-            base.filter { item ->
+            stringsList.filter { item ->
                 item.string.contains(search, ignoreCase = true) ||
                 (cleanHex != null && addressHex(item.vaddr).contains(cleanHex, ignoreCase = true))
             }
@@ -164,68 +146,64 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             ChoiceChip(label = "All", selected = refFilter == "all", onClick = { refFilter = "all" })
             ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
             ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
-            ChoiceChip(
-                label = "Decrypted",
-                selected = refFilter == "decrypted",
-                onClick = {
-                    refFilter = "decrypted"
-                    if (decryptedReport == null && !isDecrypting) {
-                        isDecrypting = true
-                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            val rep = viewModel.bridge.value?.decryptStrings()
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                decryptedReport = rep
-                                isDecrypting = false
-                            }
-                        }
-                    }
-                }
-            )
         }
     }
     }
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
-        LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            flingBehavior = rememberMomentumFlingBehavior(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            itemsIndexed(
-                items = filtered,
-                key = { idx, it -> "${idx}_${it.vaddr}_${it.paddr}" },
-                contentType = { _, _ -> "string" }
-            ) { _, item ->
-                FlatRow(
-                    onClick = {
-                        val codeAddr = xrefFor[item.vaddr]
-                        if (codeAddr != null) {
-                            viewModel.jumpToStringReference(item.vaddr)
-                            viewModel.codeSubTab.value = 0
-                            viewModel.navigateTo(Screen.Code)
-                        } else {
-                            selectedString = item
-                            viewModel.loadXrefsFor(item.vaddr) { list ->
-                                xrefsList = list
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = modifier.fillMaxSize().padding(top = 28.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Text(
+                    text = if (search.isNotBlank()) "No strings match \"$search\"" else "No strings found",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = modifier.fillMaxSize(),
+                flingBehavior = rememberMomentumFlingBehavior(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                itemsIndexed(
+                    items = filtered,
+                    key = { idx, it -> "${idx}_${it.vaddr}_${it.paddr}" },
+                    contentType = { _, _ -> "string" }
+                ) { _, item ->
+                    FlatRow(
+                        onClick = {
+                            val codeAddr = xrefFor[item.vaddr]
+                            if (codeAddr != null) {
+                                viewModel.jumpToStringReference(item.vaddr)
+                                viewModel.codeSubTab.value = 0
+                                viewModel.navigateTo(Screen.Code)
+                            } else {
+                                selectedString = item
+                                viewModel.loadXrefsFor(item.vaddr) { list ->
+                                    xrefsList = list
+                                }
                             }
-                        }
-                    },
-                    onClickLabel = "Show cross-references for 0x${"%08X".format(item.vaddr)}"
-                ) {
-                    Text(
-                        text = "0x${"%08X".format(item.vaddr)}",
-                        color = colors.address,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        modifier = Modifier.width(90.dp)
-                    )
-                    Text(
-                        text = item.string,
-                        color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
+                        },
+                        onClickLabel = "Show cross-references for 0x${"%08X".format(item.vaddr)}"
+                    ) {
+                        Text(
+                            text = "0x${"%08X".format(item.vaddr)}",
+                            color = colors.address,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.width(90.dp)
+                        )
+                        Text(
+                            text = item.string,
+                            color = colors.textPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
