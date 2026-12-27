@@ -1536,9 +1536,10 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "0x${"%08X".format(fn.offset)}",
+                text = "%08X".format(fn.offset),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
                 color = colors.address
             )
             Spacer(Modifier.width(16.dp))
@@ -1563,8 +1564,8 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
                     flingBehavior = rememberMomentumFlingBehavior(),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(rows) { index, row ->
-                        HermesHexRowView(row, metrics = metrics, zebra = index % 2 == 1)
+                    itemsIndexed(rows) { _, row ->
+                        HermesHexRowView(row, metrics = metrics, zebra = false)
                     }
                 }
             }
@@ -1618,17 +1619,13 @@ internal fun HermesHexRowView(
     val colors = LocalELFTraceColors.current
     HexRowLayout(
         metrics = metrics,
-        background = if (zebra) {
-            if (colors.isDark) colors.textPrimary.copy(alpha = 0.04f) else colors.textPrimary.copy(alpha = HEX_ZEBRA_ALPHA)
-        } else {
-            Color.Transparent
-        },
+        background = Color.Transparent,
         columnRules = false,
         midRule = false,
         addressContent = {
             Text(
                 text = "%08X".format(row.address),
-                color = colors.address.copy(alpha = 0.65f),
+                color = colors.address.copy(alpha = if (colors.isDark) 0.55f else 0.65f),
                 fontFamily = FontFamily.Monospace,
                 fontSize = HEX_TABLE_FONT_SIZE,
                 fontWeight = FontWeight.Normal,
@@ -1640,8 +1637,8 @@ internal fun HermesHexRowView(
             HexByteCells(row.hex, colors.hexBytes, HEX_TABLE_FONT_SIZE)
         },
         asciiContent = {
-            val dotColor = colors.textSecondary.copy(alpha = 0.45f)
-            val styledAscii = remember(row.ascii, colors.textPrimary, colors.textSecondary) {
+            val dotColor = colors.textSecondary.copy(alpha = if (colors.isDark) 0.20f else 0.35f)
+            val styledAscii = remember(row.ascii, colors.textPrimary, colors.textSecondary, colors.isDark) {
                 buildAnnotatedString {
                     for (ch in row.ascii) {
                         if (ch == '.') {
