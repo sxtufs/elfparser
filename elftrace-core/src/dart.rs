@@ -286,6 +286,12 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
 /// into a known symbol, package URI, string literal, or Smi.
 /// Supports both 64-bit pointers and 32-bit compressed pointers used on Android ARM64.
 pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
+    if let Ok(pool) = ctx.dart_pool.read() {
+        if let Some(label) = pool.get(&pool_offset) {
+            return Some(label.clone());
+        }
+    }
+
     let sec = ctx
         .syms_map
         .values()

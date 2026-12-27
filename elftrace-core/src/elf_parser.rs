@@ -434,6 +434,8 @@ pub struct ElfContext {
     /// be rewritten between opens, so the bridge keys its image on the bytes
     /// rather than on the path.
     image_id: u64,
+    /// Parsed Dart AOT Object Pool (`PP` byte offset -> label) from `dae-rs`.
+    pub dart_pool: std::sync::RwLock<HashMap<u64, String>>,
 }
 
 /// FNV-1a over the image bytes: a cheap identity for the loaded snapshot.
@@ -468,6 +470,7 @@ impl ElfContext {
             dynamic_memory: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             revision: 0,
             image_id: 0,
+            dart_pool: std::sync::RwLock::new(HashMap::new()),
         }
     }
 
