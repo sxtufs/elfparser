@@ -259,7 +259,7 @@ internal fun parseCfgText(text: String): CfgGraph {
     val insnRegex = Regex("""^\s*(0x[0-9a-fA-F]+):\s+(\S+)(?:\s+(.*))?$""")
     val trueRegex = Regex("""\[TRUE\]\s+branch\s*->\s*Block\s+(\d+)""")
     val falseRegex = Regex("""\[FALSE\]\s+fallthrough\s+to\s+Block\s+(\d+)""")
-    val jumpRegex = Regex("""\(jump\s*->\s*Block\s+(\d+)\)""")
+    val jumpRegex = Regex("""\(jump\s*->\s*(?:Block\s+(\d+)|(0x[0-9a-fA-F]+))\)""")
     val fallRegex = Regex("""\(fallthrough\s+to\s+Block\s+(\d+)\)""")
     val switchCaseRegex = Regex("""case\s+([^->]+)\s*->\s*Block\s+(\d+)""")
     val switchDefaultRegex = Regex("""\[DEFAULT\]\s*->\s*Block\s+(\d+)""")
@@ -326,8 +326,26 @@ internal fun parseCfgText(text: String): CfgGraph {
         }
         val jumpMatch = jumpRegex.find(trimmed)
         if (jumpMatch != null) {
-            jumpMatch.groupValues[1].toIntOrNull()?.let { to ->
-                edges.add(CfgEdge(id, to, CfgEdgeKind.JUMP))
+            val blockNum = jumpMatch.groupValues[1].toIntOrNull()
+            if (blockNum != null) {
+                edges.add(CfgEdge(id, blockNum, CfgEdgeKind.JUMP))
+            } else {
+                val hexAddr = jumpMatch.groupValues[2].removePrefix("0x").toLongOrNull(16)
+                if (hexAddr != null) {
+                    val targetBlock = blocks.find { b ->
+                        val parts = b.rangeLabel.split("-").map { it.trim().removePrefix("0x").toLongOrNull(16) }
+                        if (parts.size == 2 && parts[0] != null && parts[1] != null) {
+                            hexAddr >= parts[0]!! && hexAddr <= parts[1]!!
+                        } else if (parts.isNotEmpty() && parts[0] != null) {
+                            hexAddr == parts[0]
+                        } else {
+                            false
+                        }
+                    }
+                    if (targetBlock != null) {
+                        edges.add(CfgEdge(id, targetBlock.id, CfgEdgeKind.JUMP))
+                    }
+                }
             }
             continue
         }
