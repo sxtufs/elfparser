@@ -66,9 +66,7 @@ jobs:
         uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock: elftrace-core/Cargo.lock
-          # Transitive unmaintained/advisory crates from unicorn-engine & dae-rs
-          ignore: RUSTSEC-2024-0436,RUSTSEC-2025-0141,RUSTSEC-2024-0384,RUSTSEC-2026-0097
+          args: --file elftrace-core/Cargo.lock
 
       # Cache the installed cargo-ndk binary so we don't recompile it from
       # source on every run (rust-cache does not cover `cargo install` bins).
