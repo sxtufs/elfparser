@@ -62,13 +62,19 @@ jobs:
       - name: Rust lint (clippy)
         run: cd elftrace-core && cargo clippy --all-targets -- -D warnings
 
-      - name: Rust security audit
-        uses: rustsec/audit-check@v2
+      - name: Cache cargo-audit binary
+        id: cargo-audit-cache
+        uses: actions/cache@v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          working-directory: elftrace-core
-          # Transitive rsa/crypto-bigint advisories (no 0.10 stable release yet)
-          ignore: RUSTSEC-2023-0071 RUSTSEC-2026-0387
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.21.2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.21.2 --locked
+
+      - name: Rust security audit
+        run: cargo audit --file elftrace-core/Cargo.lock --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0387
 
       # Cache the installed cargo-ndk binary so we don't recompile it from
       # source on every run (rust-cache does not cover `cargo install` bins).
