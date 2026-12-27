@@ -50,6 +50,7 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("UnreachableCode")
 @Composable
 fun HexScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current

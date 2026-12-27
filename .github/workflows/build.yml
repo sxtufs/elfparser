@@ -223,7 +223,7 @@ jobs:
       - name: Make Gradlew Executable
         run: chmod +x gradlew
 
-      - name: Run Kotlin unit tests, Android Lint, and Detekt
+      - name: Kotlin tests, Lint & Detekt
         run: ./gradlew testDebugUnitTest lintDebug detekt --stacktrace
 
       - name: Build Release APK
