@@ -5,8 +5,8 @@ use jni::{JNIEnv, JavaVM};
 use crate::decompiler::{decompile_to_c, generate_disassembly_text, generate_flowchart_text};
 use crate::elf_parser::ElfContext;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
 /// The VM `JNI_OnLoad` captured, kept so a call on the MCP server thread can
