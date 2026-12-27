@@ -45,25 +45,29 @@ pub struct DartInfo {
     pub total_strings: usize,
 }
 
+pub struct DartSnapshotRecovery {
+    pub functions: Vec<(u64, u64, String)>,
+    pub pool: std::collections::HashMap<u64, String>,
+}
+
 /// Recover real Dart class/method names, code sizes, and Object Pool (`PP`)
 /// entries from `libapp.so` using `dae`.
-pub fn recover_dart_snapshot(
-    ctx: &ElfContext,
-) -> (
-    Vec<(u64, u64, String)>,
-    std::collections::HashMap<u64, String>,
-) {
+pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
+    let empty = || DartSnapshotRecovery {
+        functions: Vec::new(),
+        pool: std::collections::HashMap::new(),
+    };
     let raw = &*ctx.raw;
     let s = dae::locale::messages(dae::locale::Lang::En);
     let Ok(platform) = dae::cli::resolve_platform(raw, None, &s) else {
-        return (Vec::new(), std::collections::HashMap::new());
+        return empty();
     };
     let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform) else {
-        return (Vec::new(), std::collections::HashMap::new());
+        return empty();
     };
     let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
     let Ok(analyzer) = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback) else {
-        return (Vec::new(), std::collections::HashMap::new());
+        return empty();
     };
 
     let mut size_by_ep: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
@@ -95,13 +99,16 @@ pub fn recover_dart_snapshot(
         }
     }
 
-    (funcs, pool)
+    DartSnapshotRecovery {
+        functions: funcs,
+        pool,
+    }
 }
 
 /// Recover real Dart class/method names and code sizes from `libapp.so` using `dae`.
 /// Returns `(vaddr, size, name)` tuples in ELF virtual-address space.
 pub fn recover_dart_functions(ctx: &ElfContext) -> Vec<(u64, u64, String)> {
-    recover_dart_snapshot(ctx).0
+    recover_dart_snapshot(ctx).functions
 }
 
 /// Analyze an open ELF binary for embedded Dart AOT snapshots.
