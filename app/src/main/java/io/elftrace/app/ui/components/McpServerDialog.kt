@@ -303,7 +303,7 @@ private fun ServerBody(
     if (running) {
         Spacer(Modifier.height(14.dp))
         EndpointRow(
-            label = "Local address (ADB forward · No token needed)",
+            label = "Local address",
             value = McpServer.localUrl(context),
             onCopied = {
                 copyToClipboard(context, McpServer.localUrl(context))
@@ -312,7 +312,7 @@ private fun ServerBody(
         )
         if (McpServer.lanAddress() != null) {
             EndpointRow(
-                label = "LAN address (Wi-Fi · Token protected)",
+                label = "LAN address",
                 value = url,
                 onCopied = {
                     copyToClipboard(context, url)
@@ -369,23 +369,6 @@ private fun SettingsBody(
         fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
     )
     Spacer(Modifier.height(12.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Require token for local clients",
-                color = colors.textPrimary, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "Wi-Fi connections always require the token. Turn this on to also require the token for local loopback (ADB) connections.",
-                color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
-            )
-        }
-        ThemedSwitch(checked = tokenRequired, onCheckedChange = onTokenRequiredChange)
-    }
-
-    Spacer(Modifier.height(12.dp))
     FieldLabel("Token")
     CopyRow(
         value = token,
@@ -395,6 +378,12 @@ private fun SettingsBody(
             copyToClipboard(context, token)
             Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
         }
+    )
+    Text(
+        "Required for Wi-Fi / LAN connections. Localhost needs no token.",
+        color = colors.textSecondary,
+        fontSize = 10.sp,
+        modifier = Modifier.padding(top = 4.dp)
     )
     Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")
