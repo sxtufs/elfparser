@@ -99,9 +99,10 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
             }
         }
 
-        if (showSearch) {
-            Spacer(Modifier.height(4.dp))
-            BasicTextField(
+        AnimatedVisibility(visible = showSearch) {
+            Column {
+                Spacer(Modifier.height(4.dp))
+                BasicTextField(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
@@ -149,6 +150,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                     }
                 }
             )
+            }
         }
 
         Spacer(Modifier.height(4.dp))
