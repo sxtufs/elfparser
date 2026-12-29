@@ -688,16 +688,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             currentApkPackageName = null
         } else {
             val apkPath = source.paths.firstOrNull()
-            if (apkPath != null) {
-                viewModelScope.launch(nativeDispatcher) {
-                    val pkg = runCatching {
+            val apkUri = source.uri
+            viewModelScope.launch(nativeDispatcher) {
+                val pkg = runCatching {
+                    val pm = getApplication<Application>().packageManager
+                    if (apkPath != null) {
                         @Suppress("DEPRECATION")
-                        getApplication<Application>().packageManager
-                            .getPackageArchiveInfo(apkPath, 0)?.packageName
-                    }.getOrNull()
-                    if (!pkg.isNullOrBlank() && _apkSource.value?.key == source.key) {
-                        currentApkPackageName = pkg
+                        pm.getPackageArchiveInfo(apkPath, 0)?.packageName
+                    } else if (apkUri != null) {
+                        val tmp = java.io.File.createTempFile("apk_pkg_", ".apk", getApplication<Application>().cacheDir)
+                        try {
+                            getApplication<Application>().contentResolver
+                                .openInputStream(android.net.Uri.parse(apkUri))
+                                ?.use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
+                            @Suppress("DEPRECATION")
+                            pm.getPackageArchiveInfo(tmp.absolutePath, 0)?.packageName
+                        } finally {
+                            tmp.delete()
+                        }
+                    } else {
+                        null
                     }
+                }.getOrNull()
+                if (!pkg.isNullOrBlank() && _apkSource.value?.key == source.key) {
+                    currentApkPackageName = pkg
                 }
             }
         }
