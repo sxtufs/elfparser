@@ -3028,6 +3028,48 @@ fn satisfy_memory_fault(
     state: &mut HookState,
     allow_page_zero: bool,
 ) -> bool {
+    // Recover from indirect calls (`blr xN` / `blx rN`) to unmapped or null
+    // targets (including `0x0` from zeroed vtable/callback slots) by returning
+    // 0 to `LR` instead of faulting or executing zeroed memory.
+    if access == MemType::FETCH_UNMAPPED && state.unmapped_call_recoveries < 16 {
+        match state.guest {
+            Guest::Arm64 => {
+                if let Ok(lr) = uc.reg_read(RegisterARM64::X30) {
+                    if lr >= PAGE && lr != addr {
+                        state.unmapped_call_recoveries += 1;
+                        state.warnings.push(format!(
+                            "unmapped call to {addr:#x}; stubbed return 0 to LR ({lr:#x})"
+                        ));
+                        let _ = uc.reg_write(RegisterARM64::X0, 0);
+                        let _ = uc.reg_write(RegisterARM64::PC, lr);
+                        return true;
+                    }
+                }
+            }
+            Guest::Arm32 { .. } => {
+                if let Ok(lr) = uc.reg_read(RegisterARM::LR) {
+                    if lr >= PAGE && (lr & !1) != (addr & !1) {
+                        state.unmapped_call_recoveries += 1;
+                        state.warnings.push(format!(
+                            "unmapped call to {addr:#x}; stubbed return 0 to LR ({lr:#x})"
+                        ));
+                        let _ = uc.reg_write(RegisterARM::R0, 0);
+                        if let Ok(cpsr) = uc.reg_read(RegisterARM::CPSR) {
+                            let next_cpsr = if (lr & 1) != 0 {
+                                cpsr | 0x20
+                            } else {
+                                cpsr & !0x20
+                            };
+                            let _ = uc.reg_write(RegisterARM::CPSR, next_cpsr);
+                        }
+                        let _ = uc.reg_write(RegisterARM::PC, lr & !1);
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     if addr < PAGE {
         if !allow_page_zero {
             return false;
