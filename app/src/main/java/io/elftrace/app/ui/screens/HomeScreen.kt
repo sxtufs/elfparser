@@ -132,8 +132,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showInstalledPicker by remember { mutableStateOf(false) }
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(false) }
+    val prefs = remember(context) {
+        context.getSharedPreferences("elftrace_prefs", android.content.Context.MODE_PRIVATE)
+    }
     var symFilter by rememberSaveable { mutableStateOf("all") } // "all", "funcs", "jni"
-    var symSort by rememberSaveable { mutableStateOf("addr") } // "addr", "size", "name"
+    var symSort by rememberSaveable {
+        mutableStateOf(prefs.getString("sym_sort", "addr") ?: "addr")
+    } // "addr", "size", "name"
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
@@ -717,6 +722,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             "size" -> "name"
                             else -> "addr"
                         }
+                        prefs.edit().putString("sym_sort", symSort).apply()
                     }
                 ) {
                     Row(
