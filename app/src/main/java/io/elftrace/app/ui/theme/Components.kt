@@ -671,8 +671,7 @@ fun OverflowMenu(
             onDismissRequest = { open = false },
             containerColor = colors.card,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, colors.border),
-            modifier = Modifier.widthIn(min = 184.dp)
+            border = BorderStroke(1.dp, colors.border)
         ) {
             actions.forEach { action ->
                 DropdownMenuItem(
