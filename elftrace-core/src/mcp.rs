@@ -4036,12 +4036,27 @@ fn handle_connection(
 
     // Token auth before anything else: the in-app server may listen on Wi-Fi,
     // where every neighbour could otherwise read the user's binaries.
-    if let Some(expected) = token {
-        if !request_has_token(&request, expected) {
+    // Loopback connections (adb forward, local apps) skip auth under wifi_only mode.
+    let is_loopback = stream
+        .peer_addr()
+        .map(|addr| addr.ip().is_loopback())
+        .unwrap_or(false);
+
+    if let Some(token_spec) = token {
+        let (strict_auth, expected) = match token_spec.strip_prefix("wifi_only:") {
+            Some(t) => (false, t),
+            None => (true, token_spec),
+        };
+        let requires_token = strict_auth || !is_loopback;
+        if requires_token && !request_has_token(&request, expected) {
             return write_response(
                 &mut stream,
                 401,
-                "missing or invalid access token",
+                if strict_auth {
+                    "missing or invalid access token"
+                } else {
+                    "missing or invalid access token (required for Wi-Fi / LAN connections)"
+                },
                 allowed_origin,
             );
         }

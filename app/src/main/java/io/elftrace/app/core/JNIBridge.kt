@@ -473,13 +473,17 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
     override fun close() {
         // Synchronised so a close queued from teardown cannot interleave with a
-        // second close. The flag is set before the native free: a caller that
-        // races in afterwards sees "closed" instead of a dangling handle.
-        synchronized(this) {
+        // second close or a re-open. The handle is atomically zeroed inside the
+        // lock before native finalize0 runs, so any racing thread sees a closed
+        // state instead of a dangling handle.
+        val handleToFree = synchronized(this) {
             if (isClosed) return
             isClosed = true
+            val h = nativeHandle
+            nativeHandle = 0L
+            h
         }
-        if (nativeHandle != 0L) finalize0(nativeHandle)
+        if (handleToFree != 0L) finalize0(handleToFree)
     }
 
     // NOTE: no Kotlin finalize() override. It ran on the GC finalizer thread,

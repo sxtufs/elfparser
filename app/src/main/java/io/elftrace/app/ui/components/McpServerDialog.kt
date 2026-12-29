@@ -303,7 +303,7 @@ private fun ServerBody(
     if (running) {
         Spacer(Modifier.height(14.dp))
         EndpointRow(
-            label = "Local address",
+            label = "Local address (ADB forward · No token needed)",
             value = McpServer.localUrl(context),
             onCopied = {
                 copyToClipboard(context, McpServer.localUrl(context))
@@ -312,7 +312,7 @@ private fun ServerBody(
         )
         if (McpServer.lanAddress() != null) {
             EndpointRow(
-                label = "LAN address",
+                label = "LAN address (Wi-Fi · Token protected)",
                 value = url,
                 onCopied = {
                     copyToClipboard(context, url)
@@ -370,35 +370,32 @@ private fun SettingsBody(
     )
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "Enable token",
-            color = colors.textPrimary, fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f)
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Require token for local clients",
+                color = colors.textPrimary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Wi-Fi connections always require the token. Turn this on to also require the token for local loopback (ADB) connections.",
+                color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+            )
+        }
         ThemedSwitch(checked = tokenRequired, onCheckedChange = onTokenRequiredChange)
     }
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "When enabled, MCP clients need an access token to connect. " +
-            "Paste the token directly into the Token field. " +
-            "For an Authorization request header, use Bearer <token>.",
-        color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
-    )
 
-    if (tokenRequired) {
-        Spacer(Modifier.height(12.dp))
-        FieldLabel("Token")
-        CopyRow(
-            value = token,
-            monospace = true,
-            maxLines = 3,
-            onCopied = {
-                copyToClipboard(context, token)
-                Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("Token")
+    CopyRow(
+        value = token,
+        monospace = true,
+        maxLines = 3,
+        onCopied = {
+            copyToClipboard(context, token)
+            Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
+        }
+    )
     Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")
     Spacer(Modifier.height(4.dp))
