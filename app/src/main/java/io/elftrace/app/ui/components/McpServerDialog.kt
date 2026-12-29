@@ -380,7 +380,7 @@ private fun SettingsBody(
         }
     )
     Text(
-        "Required for Wi-Fi / LAN connections. Localhost needs no token.",
+        "Required for Wi-Fi connections. Localhost needs no token.",
         color = colors.textSecondary,
         fontSize = 10.sp,
         modifier = Modifier.padding(top = 4.dp)
