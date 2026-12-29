@@ -161,6 +161,9 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 /// not take, a host without its shared object, or an address it refuses to
 /// decode.
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
+    if let Some(dart_code) = crate::dart::decompile_dart_function(ctx, address) {
+        return dart_code;
+    }
     let range = find_function_range(ctx, address);
     // Pass the address as the caller gave it: an odd one is a Thumb pointer, and
     // the backend reads the bit as the mode before normalising.
@@ -216,6 +219,9 @@ fn decompile_linear_in_house(ctx: &ElfContext, address: u64) -> String {
 }
 
 pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
+    if let Some(dart_code) = crate::dart::decompile_dart_function(ctx, address) {
+        return dart_code;
+    }
     // Prefer the native backend when it is present and configured; the
     // in-house engine stays as the fallback for other architectures and for
     // hosts without the shared object.

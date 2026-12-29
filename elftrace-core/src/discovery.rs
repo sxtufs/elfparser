@@ -809,6 +809,11 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
                 *guard = recovered.pool;
             }
         }
+        if !recovered.thread_fields.is_empty() {
+            if let Ok(mut guard) = ctx.dart_thread.write() {
+                *guard = recovered.thread_fields;
+            }
+        }
         for (vaddr, size, name) in recovered.functions {
             if !ctx.syms_map.contains_key(&vaddr) {
                 new_starts.insert(vaddr, false);

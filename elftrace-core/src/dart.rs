@@ -33,6 +33,19 @@ pub struct DartSnapshotSection {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartPoolRef {
+    pub address: u64,
+    pub function: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartPoolEntry {
+    pub offset: String,
+    pub value: String,
+    pub refs: Vec<DartPoolRef>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DartInfo {
     pub is_flutter: bool,
@@ -43,11 +56,40 @@ pub struct DartInfo {
     pub package_uris: Vec<String>,
     pub sample_strings: Vec<String>,
     pub total_strings: usize,
+    #[serde(default)]
+    pub pool_entries: Vec<DartPoolEntry>,
 }
 
 pub struct DartSnapshotRecovery {
     pub functions: Vec<(u64, u64, String)>,
     pub pool: std::collections::HashMap<u64, String>,
+    pub thread_fields: std::collections::HashMap<u64, String>,
+}
+
+fn parse_dart_thread_fields(header: &str) -> std::collections::HashMap<u64, String> {
+    let mut fields = std::collections::HashMap::new();
+    let Some(start) = header.find("typedef struct DartThread {") else {
+        return fields;
+    };
+    let rest = &header[start..];
+    let Some(end) = rest.find("} DartThread;") else {
+        return fields;
+    };
+    let body = &rest[..end];
+    let mut offset: u64 = 0;
+    for line in body.lines().skip(1) {
+        let trimmed = line.trim().trim_end_matches(';').trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") {
+            continue;
+        }
+        if let Some(name) = trimmed.split_whitespace().last() {
+            if !name.starts_with("pad") {
+                fields.insert(offset, name.to_string());
+            }
+            offset += 8;
+        }
+    }
+    fields
 }
 
 /// Recover real Dart class/method names, code sizes, and Object Pool (`PP`)
@@ -56,6 +98,7 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
     let empty = || DartSnapshotRecovery {
         functions: Vec::new(),
         pool: std::collections::HashMap::new(),
+        thread_fields: std::collections::HashMap::new(),
     };
     let raw = &*ctx.raw;
     let s = dae::locale::messages(dae::locale::Lang::En);
@@ -99,9 +142,70 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
         }
     }
 
+    let mut thread_fields = std::collections::HashMap::new();
+    let tmp_dir = std::env::temp_dir().join(format!("elftrace_dae_{}", std::process::id()));
+    if std::fs::create_dir_all(&tmp_dir).is_ok() {
+        if dae::export::r2::write(&analyzer, &[], &tmp_dir).is_ok() {
+            if let Ok(hdr) = std::fs::read_to_string(tmp_dir.join("r2_dart_struct.h")) {
+                thread_fields = parse_dart_thread_fields(&hdr);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
     DartSnapshotRecovery {
         functions: funcs,
         pool,
+        thread_fields,
+    }
+}
+
+/// Decompile a single Dart AOT function containing `address` (ELF virtual address)
+/// into structured pseudo-Dart using `dae::decompiler::render`.
+pub fn decompile_dart_function(ctx: &ElfContext, address: u64) -> Option<String> {
+    if !ctx.is_dart {
+        return None;
+    }
+    let raw = &*ctx.raw;
+    let s = dae::locale::messages(dae::locale::Lang::En);
+    let platform = dae::cli::resolve_platform(raw, None, &s).ok()?;
+    let (offs, used_fallback) = dae::platform::locate_snapshots(raw, &platform).ok()?;
+    let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+    let analyzer = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback).ok()?;
+
+    let all = analyzer.build_functions(true);
+    let mut matched: Option<(String, String, dae::analyzer::FuncEntry)> = None;
+    for (lib, classes) in all {
+        for (cls, funcs) in classes {
+            for f in funcs {
+                let vaddr = ctx.offset_to_vaddr(f.ep).unwrap_or(f.ep);
+                let sz = analyzer.code_size(f.idx).max(4);
+                if address == vaddr || (address >= vaddr && address < vaddr + sz) {
+                    matched = Some((lib.clone(), cls.clone(), f));
+                    break;
+                }
+            }
+            if matched.is_some() {
+                break;
+            }
+        }
+        if matched.is_some() {
+            break;
+        }
+    }
+
+    let (lib, cls, entry) = matched?;
+    let picked: dae::analyzer::LibGroups = vec![(lib, vec![(cls, vec![entry])])];
+    let (files, _) = dae::decompiler::render(&analyzer, &picked).ok()?;
+    let (_, text) = files.into_iter().next()?;
+    let body = match dae::decompiler::split_rendered(&text) {
+        Some((_, b)) => b.trim_start().to_string(),
+        None => text,
+    };
+    if body.trim().is_empty() {
+        None
+    } else {
+        Some(body)
     }
 }
 
@@ -252,6 +356,57 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     info.sample_strings = sample_strings;
     info.total_strings = total_strings;
 
+    // Populate Object Pool (`PP`) entries + XREFs via `dae::decompiler::PoolRefs`.
+    let raw = &*ctx.raw;
+    let s = dae::locale::messages(dae::locale::Lang::En);
+    if let Ok(platform) = dae::cli::resolve_platform(raw, None, &s) {
+        if let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform) {
+            let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+            if let Ok(analyzer) =
+                dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback)
+            {
+                let pr = dae::decompiler::PoolRefs::new(&analyzer);
+                let mut targets = std::collections::BTreeMap::new();
+                for (off, val, is_str) in pr.values_containing("") {
+                    if targets.len() >= 200 {
+                        break;
+                    }
+                    if is_str
+                        || val.contains("package:")
+                        || val.contains("http")
+                        || val.contains("::")
+                    {
+                        targets.insert(off, val);
+                    }
+                }
+                if !targets.is_empty() {
+                    let all_libs = analyzer.build_functions(false);
+                    let hits = pr.find_refs(&analyzer, &all_libs, &targets);
+                    let mut refs_by_off: std::collections::HashMap<u64, Vec<DartPoolRef>> =
+                        std::collections::HashMap::new();
+                    for hit in hits {
+                        let vaddr = ctx.offset_to_vaddr(hit.func_ep).unwrap_or(hit.func_ep);
+                        let list = refs_by_off.entry(hit.pool_off).or_default();
+                        if list.len() < 8 && !list.iter().any(|r| r.address == vaddr) {
+                            list.push(DartPoolRef {
+                                address: vaddr,
+                                function: hit.func_name,
+                            });
+                        }
+                    }
+                    info.pool_entries = targets
+                        .into_iter()
+                        .map(|(off, value)| DartPoolEntry {
+                            offset: format!("0x{off:x}"),
+                            value,
+                            refs: refs_by_off.remove(&off).unwrap_or_default(),
+                        })
+                        .collect();
+                }
+            }
+        }
+    }
+
     info
 }
 
@@ -297,11 +452,18 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
 /// into a known symbol, package URI, string literal, or Smi.
 /// Supports both 64-bit pointers and 32-bit compressed pointers used on Android ARM64.
 pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
-    if let Ok(pool) = ctx.dart_pool.read() {
-        if let Some(label) = pool.get(&pool_offset) {
-            return Some(label.clone());
-        }
-    }
+    ctx.dart_pool
+        .read()
+        .ok()
+        .and_then(|guard| guard.get(&pool_offset).cloned())
+}
+
+pub fn resolve_dart_thread_offset(ctx: &ElfContext, thread_offset: u64) -> Option<String> {
+    ctx.dart_thread
+        .read()
+        .ok()
+        .and_then(|guard| guard.get(&thread_offset).cloned())
+}
 
     let sec = ctx
         .syms_map

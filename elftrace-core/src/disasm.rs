@@ -333,7 +333,13 @@ pub fn disassemble_with_resolver_and_dart(
                                     && base_lower == "x26"
                                     && resolver.is_some()
                                 {
-                                    comment = Some(format!("; Dart THR[+{off:#x}]"));
+                                    if let Some(field) = resolver
+                                        .and_then(|ctx| crate::dart::resolve_dart_thread_offset(ctx, off))
+                                    {
+                                        comment = Some(format!("; Dart THR[+{off:#x}] {field}"));
+                                    } else {
+                                        comment = Some(format!("; Dart THR[+{off:#x}]"));
+                                    }
                                 } else if mnem == "ldr"
                                     && base_lower != "sp"
                                     && base_lower != "x29"

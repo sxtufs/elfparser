@@ -436,6 +436,8 @@ pub struct ElfContext {
     image_id: u64,
     /// Parsed Dart AOT Object Pool (`PP` byte offset -> label) from `dae-rs`.
     pub dart_pool: std::sync::RwLock<HashMap<u64, String>>,
+    /// Parsed DartThread (`THR` byte offset -> field name) from `dae-rs`.
+    pub dart_thread: std::sync::RwLock<HashMap<u64, String>>,
 }
 
 /// FNV-1a over the image bytes: a cheap identity for the loaded snapshot.
@@ -471,6 +473,7 @@ impl ElfContext {
             revision: 0,
             image_id: 0,
             dart_pool: std::sync::RwLock::new(HashMap::new()),
+            dart_thread: std::sync::RwLock::new(HashMap::new()),
         }
     }
 
@@ -988,6 +991,7 @@ impl ElfContext {
             revision: 1,
             image_id,
             dart_pool: std::sync::RwLock::new(HashMap::new()),
+            dart_thread: std::sync::RwLock::new(HashMap::new()),
         };
         ctx.auto_label_jni();
         ctx.discover_itanium_vtables();
