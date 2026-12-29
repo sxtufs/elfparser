@@ -486,6 +486,112 @@ internal fun layoutCfgGraph(
 }
 
 @Composable
+private fun FlowchartSearchBar(
+    searchQuery: String,
+    onQueryChange: (String) -> Unit,
+    matchedCount: Int,
+    matchIndex: Int,
+    onPrevMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClose: () -> Unit,
+    colors: ELFTraceColors
+) {
+    var searchFocused by remember { mutableStateOf(false) }
+    Column {
+        Spacer(Modifier.height(4.dp))
+        BasicTextField(
+            value = searchQuery,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                fontSize = 14.sp,
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace
+            ),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { searchFocused = it.isFocused },
+            decorationBox = { inner ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .border(
+                            1.dp,
+                            if (searchFocused) colors.primary else colors.border,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                "Search block, address, or instruction",
+                                fontSize = 13.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                        inner()
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Text(
+                            text = if (matchedCount == 0) "0/0"
+                            else "${matchIndex.coerceIn(0, matchedCount - 1) + 1}/$matchedCount",
+                            color = if (matchedCount == 0) colors.fault else colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        IconButton(
+                            enabled = matchedCount > 0,
+                            onClick = onPrevMatch,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Previous Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            enabled = matchedCount > 0,
+                            onClick = onNextMatch,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Next Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Search",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
 fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -757,117 +863,31 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         }
 
         AnimatedVisibility(visible = showSearch) {
-            var searchFocused by remember { mutableStateOf(false) }
-            Column {
-                Spacer(Modifier.height(4.dp))
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        matchIndex = 0
-                    },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 14.sp,
-                        color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { searchFocused = it.isFocused },
-                    decorationBox = { inner ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .border(
-                                    1.dp,
-                                    if (searchFocused) colors.primary else colors.border,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .padding(horizontal = 12.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        "Search block, address, or instruction",
-                                        fontSize = 13.sp,
-                                        color = colors.textSecondary,
-                                        maxLines = 1
-                                    )
-                                }
-                                inner()
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                Text(
-                                    text = if (matchedBlockIds.isEmpty()) "0/0"
-                                    else "${matchIndex.coerceIn(0, matchedBlockIds.lastIndex) + 1}/${matchedBlockIds.size}",
-                                    color = if (matchedBlockIds.isEmpty()) colors.fault else colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
-                                )
-                                IconButton(
-                                    enabled = matchedBlockIds.isNotEmpty(),
-                                    onClick = {
-                                        if (matchedBlockIds.isNotEmpty()) {
-                                            matchIndex = (matchIndex - 1 + matchedBlockIds.size) % matchedBlockIds.size
-                                        }
-                                    },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.KeyboardArrowUp,
-                                        contentDescription = "Previous Match",
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    enabled = matchedBlockIds.isNotEmpty(),
-                                    onClick = {
-                                        if (matchedBlockIds.isNotEmpty()) {
-                                            matchIndex = (matchIndex + 1) % matchedBlockIds.size
-                                        }
-                                    },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Next Match",
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    showSearch = false
-                                    searchQuery = ""
-                                    matchIndex = 0
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Close Search",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
+            FlowchartSearchBar(
+                searchQuery = searchQuery,
+                onQueryChange = {
+                    searchQuery = it
+                    matchIndex = 0
+                },
+                matchedCount = matchedBlockIds.size,
+                matchIndex = matchIndex,
+                onPrevMatch = {
+                    if (matchedBlockIds.isNotEmpty()) {
+                        matchIndex = (matchIndex - 1 + matchedBlockIds.size) % matchedBlockIds.size
                     }
-                )
-            }
+                },
+                onNextMatch = {
+                    if (matchedBlockIds.isNotEmpty()) {
+                        matchIndex = (matchIndex + 1) % matchedBlockIds.size
+                    }
+                },
+                onClose = {
+                    showSearch = false
+                    searchQuery = ""
+                    matchIndex = 0
+                },
+                colors = colors
+            )
         }
 
         Spacer(Modifier.height(4.dp))
