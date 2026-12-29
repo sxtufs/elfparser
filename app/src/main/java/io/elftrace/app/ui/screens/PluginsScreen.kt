@@ -182,25 +182,14 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
         }
 
         if (bridge == null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Text(
+                text = "Load a .so or APK in Files to run plugins.",
+                color = colors.textSecondary,
+                fontSize = 12.sp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = "Load a .so or APK in Files to run plugins.",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
+            )
             Spacer(Modifier.height(6.dp))
         }
 

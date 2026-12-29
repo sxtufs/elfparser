@@ -109,7 +109,7 @@ fun ChoiceChip(
     ) {
         Text(
             text = label,
-            color = if (selected) colors.textPrimary else colors.textSecondary,
+            color = if (selected) colors.textPrimary.copy(alpha = 0.88f) else colors.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
@@ -285,7 +285,7 @@ fun SelectableChip(
             disabledLabelColor = colors.textSecondary.copy(alpha = 0.45f),
             selectedContainerColor = colors.card,
             disabledSelectedContainerColor = colors.card,
-            selectedLabelColor = colors.textPrimary
+            selectedLabelColor = colors.textPrimary.copy(alpha = 0.88f)
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,

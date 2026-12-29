@@ -793,7 +793,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 "name" -> "Name"
                                 else -> "Addr"
                             },
-                            color = if (sortActive) colors.textPrimary else colors.textSecondary,
+                            color = if (sortActive) colors.textPrimary.copy(alpha = 0.88f) else colors.textSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (sortActive) FontWeight.SemiBold else FontWeight.Normal
                         )
@@ -1708,7 +1708,7 @@ internal fun SettingsMenu(
     // A floating popup: its own elevated surface plus a hairline and a real
     // shadow, so it reads as a layer above the page in both themes instead of
     // as another card in the column.
-    val itemPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 2.dp, bottom = 2.dp)
+    val itemPadding = PaddingValues(start = 14.dp, end = 22.dp, top = 2.dp, bottom = 2.dp)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
