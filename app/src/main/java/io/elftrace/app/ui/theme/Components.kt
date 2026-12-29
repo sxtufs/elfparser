@@ -109,7 +109,7 @@ fun ChoiceChip(
     ) {
         Text(
             text = label,
-            color = if (selected) colors.primary else colors.textSecondary,
+            color = if (selected) colors.textPrimary else colors.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,

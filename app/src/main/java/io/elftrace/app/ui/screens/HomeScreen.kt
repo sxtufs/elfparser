@@ -793,7 +793,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 "name" -> "Name"
                                 else -> "Addr"
                             },
-                            color = if (sortActive) colors.primary else colors.textSecondary,
+                            color = if (sortActive) colors.textPrimary else colors.textSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (sortActive) FontWeight.SemiBold else FontWeight.Normal
                         )
