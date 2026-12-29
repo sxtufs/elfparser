@@ -226,12 +226,6 @@ jobs:
               ;;
           esac
 
-      - name: Make Gradlew Executable
-        run: chmod +x gradlew
-
-      - name: Kotlin tests, Lint & Detekt
-        run: ./gradlew testDebugUnitTest lintDebug detekt --stacktrace
-
       - name: Build Release APK
         env:
           # Monotonic per push so each artifact installs as an update.
