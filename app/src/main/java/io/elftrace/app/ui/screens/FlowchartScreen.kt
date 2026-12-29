@@ -493,7 +493,6 @@ private fun FlowchartSearchBar(
     matchIndex: Int,
     onPrevMatch: () -> Unit,
     onNextMatch: () -> Unit,
-    onClose: () -> Unit,
     colors: ELFTraceColors
 ) {
     var searchFocused by remember { mutableStateOf(false) }
@@ -576,14 +575,6 @@ private fun FlowchartSearchBar(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                    }
-                    IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close Search",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }
@@ -800,8 +791,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        Icons.Default.Search,
-                        contentDescription = "Search Graph",
+                        if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = if (showSearch) "Close Search" else "Search Graph",
                         tint = if (showSearch) colors.primary else colors.textSecondary,
                         modifier = Modifier.size(17.dp)
                     )
@@ -881,11 +872,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     if (matchedBlockIds.isNotEmpty()) {
                         matchIndex = (matchIndex + 1) % matchedBlockIds.size
                     }
-                },
-                onClose = {
-                    showSearch = false
-                    searchQuery = ""
-                    matchIndex = 0
                 },
                 colors = colors
             )
