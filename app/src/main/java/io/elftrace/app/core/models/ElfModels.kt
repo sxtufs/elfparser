@@ -464,15 +464,27 @@ data class DartSnapshotSection(
     val size: Long = 0
 )
 
+data class DartPoolRef(
+    val address: Long = 0,
+    val function: String = ""
+)
+
+data class DartPoolEntry(
+    val offset: String = "",
+    val value: String = "",
+    val refs: List<DartPoolRef> = emptyList()
+)
+
 data class DartInfo(
-    @SerializedName("is_flutter") val isFlutter: Boolean = false,
+    val is_flutter: Boolean = false,
     val magic: String? = null,
-    @SerializedName("vm_hash") val vmHash: String? = null,
+    val vm_hash: String? = null,
     val features: String? = null,
     val sections: List<DartSnapshotSection> = emptyList(),
-    @SerializedName("package_uris") val packageUris: List<String> = emptyList(),
-    @SerializedName("sample_strings") val sampleStrings: List<String> = emptyList(),
-    @SerializedName("total_strings") val totalStrings: Int = 0
+    val package_uris: List<String> = emptyList(),
+    val sample_strings: List<String> = emptyList(),
+    val total_strings: Int = 0,
+    val pool_entries: List<DartPoolEntry> = emptyList()
 )
 
 data class DumpedPayload(
