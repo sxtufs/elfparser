@@ -844,6 +844,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             if (q.isEmpty()) emptyList()
             else graph.blocks.filter { b ->
                 "B${b.id}".equals(q, ignoreCase = true) ||
+                    "Block ${b.id}".contains(q, ignoreCase = true) ||
                     b.rangeLabel.contains(q, ignoreCase = true) ||
                     b.instructions.any { ins ->
                         ins.addr.contains(q, ignoreCase = true) ||
@@ -862,7 +863,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        AnimatedVisibility(visible = showSearch) {
+        if (showSearch) {
             FlowchartSearchBar(
                 searchQuery = searchQuery,
                 onQueryChange = {

@@ -757,7 +757,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             Spacer(Modifier.height(4.dp))
 
-            AnimatedVisibility(visible = showSearch) {
+            if (showSearch) {
                 var searchFocused by remember { mutableStateOf(false) }
                 BasicTextField(
                     value = searchQuery,

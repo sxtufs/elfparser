@@ -457,7 +457,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        AnimatedVisibility(visible = showSearch) {
+        if (showSearch) {
             DecompileSearchBar(
                 searchQuery = searchQuery,
                 onQueryChange = { searchQuery = it },

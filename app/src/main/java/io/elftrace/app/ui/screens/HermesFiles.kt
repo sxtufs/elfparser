@@ -99,7 +99,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
             }
         }
 
-        AnimatedVisibility(visible = showSearch) {
+        if (showSearch) {
             Column {
                 Spacer(Modifier.height(4.dp))
                 BasicTextField(
