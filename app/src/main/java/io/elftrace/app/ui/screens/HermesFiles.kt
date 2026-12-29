@@ -50,8 +50,8 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
     val selected by viewModel.hermesSelected.collectAsState()
     val windowLayout = rememberWindowLayout()
     val focusManager = LocalFocusManager.current
-    var showSearch by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
 
     LaunchedEffect(query) {

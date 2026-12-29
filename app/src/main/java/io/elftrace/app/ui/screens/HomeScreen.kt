@@ -111,7 +111,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             viewModel.clearHermesError()
         }
     }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showNativeLinks by remember { mutableStateOf(false) }
 
