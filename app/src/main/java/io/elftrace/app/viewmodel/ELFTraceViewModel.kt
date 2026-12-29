@@ -690,7 +690,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val apkPath = source.paths.firstOrNull()
             if (apkPath != null) {
                 viewModelScope.launch(nativeDispatcher) {
-                    val pkg = runCatching { _bridge.value?.apkInfo(apkPath)?.package_name }.getOrNull()
+                    val pkg = runCatching {
+                        @Suppress("DEPRECATION")
+                        getApplication<Application>().packageManager
+                            .getPackageArchiveInfo(apkPath, 0)?.packageName
+                    }.getOrNull()
                     if (!pkg.isNullOrBlank() && _apkSource.value?.key == source.key) {
                         currentApkPackageName = pkg
                     }
