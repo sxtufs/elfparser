@@ -131,8 +131,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showInstalledPicker by remember { mutableStateOf(false) }
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(false) }
-    var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
-    var symSort by remember { mutableStateOf("addr") } // "addr", "size", "name"
+    var symFilter by rememberSaveable { mutableStateOf("all") } // "all", "funcs", "jni"
+    var symSort by rememberSaveable { mutableStateOf("addr") } // "addr", "size", "name"
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
@@ -674,7 +674,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(8.dp))
 
-            var showSearch by remember { mutableStateOf(false) }
+            var showSearch by rememberSaveable { mutableStateOf(false) }
 
             // Filter chips with the search toggle at the right. The strip scrolls
             // sideways on a narrow phone so the last chip is never clipped by the
