@@ -287,12 +287,29 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * native dispatcher; the report lands on the main thread.
      */
     fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
-        viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value
-            val report = b?.emulateFunction(address, argsJson)
-                ?: EmulationReport(error = "No file is open")
-            launch(Dispatchers.Main) { onResult(report) }
+        val b = bridge ?: return
+        val pkg = _apkInfo.value?.packageName?.takeIf { it.isNotBlank() }
+        val enrichedJson = if (pkg != null) {
+            runCatching {
+                val obj = org.json.JSONObject(argsJson.ifBlank { "{}" })
+                if (!obj.has("java_env")) {
+                    obj.put(
+                        "java_env",
+                        org.json.JSONObject()
+                            .put("package_name", pkg)
+                            .put("code_path", "/data/app/$pkg/base.apk")
+                    )
+                }
+                obj.toString()
+            }.getOrDefault(argsJson)
+        } else {
+            argsJson
         }
+        viewModelScope.launch(nativeDispatcher) {
+            val report = b.emulateFunction(address, enrichedJson)
+            withContext(Dispatchers.Main) { onResult(report) }
+        }
+    }
     }
 
     /** Static branch decisions from the function entry to [address]. */

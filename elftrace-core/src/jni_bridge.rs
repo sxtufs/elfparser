@@ -1033,6 +1033,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                     limit.clamp(10_000, crate::emulator::MAX_INSTRUCTIONS_LIMIT);
             }
 
+            if let Some(je) = args_json.get("java_env") {
+                if let Some(pkg) = je.get("package_name").and_then(|v| v.as_str()) {
+                    let code_path = je
+                        .get("code_path")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("/data/app/base.apk");
+                    options.java_env = Some(crate::emulator::JavaEnv {
+                        package_name: pkg.to_string(),
+                        code_path: code_path.to_string(),
+                    });
+                }
+            }
             if let Some(timeout) = args_json.get("timeout_ms").and_then(|v| v.as_u64()) {
                 options.timeout_ms = timeout.clamp(50, crate::emulator::MAX_TIMEOUT_MS);
             }
