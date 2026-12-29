@@ -948,10 +948,19 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         val isLast = index == node.block.instructions.lastIndex
                                         // The native side only hints blocks that end in `ret`.
                                         val hint = if (isLast) node.block.returnHint else null
+                                        val isInsnMatch = searchQuery.isNotBlank() && (
+                                            insn.addr.contains(searchQuery.trim(), ignoreCase = true) ||
+                                                insn.mnemonic.contains(searchQuery.trim(), ignoreCase = true) ||
+                                                insn.operands.contains(searchQuery.trim(), ignoreCase = true)
+                                            )
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(cardDims.insnRow),
+                                                .height(cardDims.insnRow)
+                                                .then(
+                                                    if (isInsnMatch) Modifier.background(colors.annotationBg, RoundedCornerShape(3.dp))
+                                                    else Modifier
+                                                ),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
