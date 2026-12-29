@@ -137,6 +137,7 @@ private fun highlightOperands(
 internal fun InstructionRow(
     ins: Instruction,
     isCurrent: Boolean,
+    isSearchMatch: Boolean = false,
     showBytes: Boolean = true,
     onClick: () -> Unit
 ) {
