@@ -128,11 +128,9 @@ object McpServer {
                 PackageManager.PERMISSION_GRANTED
         }
 
-    /** The token to hand the native server. When tokenRequired is false, Wi-Fi connections still require the token while loopback/ADB connections skip authentication. */
-    fun activeToken(context: Context): String {
-        val t = token(context)
-        return if (tokenRequired(context)) t else "wifi_only:$t"
-    }
+    /** The token to hand the native server: empty means "no auth". */
+    fun activeToken(context: Context): String =
+        if (tokenRequired(context)) token(context) else ""
 
     /**
      * Wi-Fi and USB tethering first: those are the interfaces another device can

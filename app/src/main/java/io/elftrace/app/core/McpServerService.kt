@@ -90,7 +90,11 @@ class McpServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val token = McpServer.activeToken(this)
+        val token = if (McpServer.tokenRequired(this)) {
+            McpServer.token(this)
+        } else {
+            "wifi_only:${McpServer.token(this)}"
+        }
         // The home folder is the one tree the AI may read and write; the engine
         // denies everything outside it, so nothing is registered besides this.
         val home = McpServer.homeFolder(this)
