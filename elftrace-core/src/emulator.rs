@@ -7591,6 +7591,7 @@ pub fn decrypt_strings(raw: &[u8]) -> Result<DecryptReport, String> {
         capture_writes: true,
         construct_this: false,
         synthetic_this: false,
+        synthetic_args: false,
         string_args: Vec::new(),
         object_args: Vec::new(),
         java_env: None,

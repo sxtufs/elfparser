@@ -2379,6 +2379,7 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         capture_writes: optional_bool(args, "capture_writes", true),
         construct_this: optional_bool(args, "construct_this", false),
         synthetic_this: optional_bool(args, "synthetic_this", false),
+        synthetic_args: false,
         stop_at: match args.get("stop_at") {
             None | Some(Value::Null) => None,
             _ => Some(address_arg(args, "stop_at")?),
