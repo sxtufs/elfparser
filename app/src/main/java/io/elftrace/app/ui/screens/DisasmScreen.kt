@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -497,35 +496,35 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                         if (branchTarget != null) {
                             Surface(
-                                onClick = onClick,
-                                enabled = enabled,
+                                onClick = {
+                                    viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
+                                    selectedInsn = null
+                                },
                                 shape = RoundedCornerShape(8.dp),
                                 color = colors.card,
-                                border = BorderStroke(1.dp, colors.border),
-                                modifier = modifier.height(32.dp)
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.padding(end = 4.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = if (enabled) colors.primary else colors.textSecondary.copy(alpha = 0.4f),
+                                        Icons.Default.ArrowForward,
+                                        contentDescription = "Jump to target",
+                                        tint = colors.textPrimary,
                                         modifier = Modifier.size(14.dp)
                                     )
-                                    Spacer(Modifier.width(5.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = label,
-                                        color = if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.4f),
+                                        text = "Jump",
+                                        color = colors.textPrimary,
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
+                        }
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(instructionLine))
@@ -1701,7 +1700,6 @@ private fun ActionPill(
     label: String,
     icon: ImageVector,
     modifier: Modifier,
-    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
@@ -1712,15 +1710,15 @@ private fun ActionPill(
             containerColor = colors.surface,
             contentColor = colors.primary
         ),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.height(32.dp)
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             label,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
             maxLines = 1
