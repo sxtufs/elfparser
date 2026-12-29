@@ -157,11 +157,16 @@ internal fun InstructionRow(
     } else {
         null
     }
+    val rowBg = when {
+        isCurrent -> colors.primary.copy(alpha = 0.10f)
+        isSearchMatch -> colors.annotationBg
+        else -> Color.Transparent
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(4.dp))
-            .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .background(rowBg)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 3.dp)
     ) {
