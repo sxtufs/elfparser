@@ -996,6 +996,7 @@ impl ElfContext {
         ctx.auto_label_jni();
         ctx.discover_itanium_vtables();
         ctx.discover_go_pclntab();
+        ctx.discover_dart_snapshot();
         Ok(ctx)
     }
 
@@ -1621,6 +1622,47 @@ impl ElfContext {
             }
         }
         discovered
+    }
+
+    /// Recover real Dart class/method names and Object Pool entries from
+    /// embedded Dart AOT snapshots (`libapp.so`) using `dae-rs`.
+    pub fn discover_dart_snapshot(&mut self) -> usize {
+        if !crate::dart::analyze_dart(self).is_flutter {
+            return 0;
+        }
+        let recovered = crate::dart::recover_dart_snapshot(self);
+        if !recovered.pool.is_empty() {
+            if let Ok(mut guard) = self.dart_pool.write() {
+                *guard = recovered.pool;
+            }
+        }
+        if !recovered.thread_fields.is_empty() {
+            if let Ok(mut guard) = self.dart_thread.write() {
+                *guard = recovered.thread_fields;
+            }
+        }
+        let count = recovered.functions.len();
+        for (vaddr, size, name) in recovered.functions {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.syms_map.entry(vaddr) {
+                e.insert(SymsDTO {
+                    sym: name,
+                    value: vaddr,
+                    size,
+                    thumb: false,
+                    demangled: None,
+                    jni_class: None,
+                    jni_method: None,
+                    json: None,
+                });
+            } else if size > 0 {
+                if let Some(existing) = self.syms_map.get_mut(&vaddr) {
+                    if existing.size == 0 {
+                        existing.size = size;
+                    }
+                }
+            }
+        }
+        count
     }
 
     /// Recover C++ virtual function names from Itanium ABI RTTI & vtables
