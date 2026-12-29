@@ -448,22 +448,25 @@ fn read_dart_string_at_offset(raw: &[u8], off: usize) -> Option<String> {
     None
 }
 
-/// Try to resolve a Dart Pool Pointer offset (e.g. from `ldr x0, [x27, #0x120]`)
-/// into a known symbol, package URI, string literal, or Smi.
-/// Supports both 64-bit pointers and 32-bit compressed pointers used on Android ARM64.
-pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
-    ctx.dart_pool
-        .read()
-        .ok()
-        .and_then(|guard| guard.get(&pool_offset).cloned())
-}
-
 pub fn resolve_dart_thread_offset(ctx: &ElfContext, thread_offset: u64) -> Option<String> {
     ctx.dart_thread
         .read()
         .ok()
         .and_then(|guard| guard.get(&thread_offset).cloned())
 }
+
+/// Try to resolve a Dart Pool Pointer offset (e.g. from `ldr x0, [x27, #0x120]`)
+/// into a known symbol, package URI, string literal, or Smi.
+/// Supports both 64-bit pointers and 32-bit compressed pointers used on Android ARM64.
+pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<String> {
+    if let Some(hit) = ctx
+        .dart_pool
+        .read()
+        .ok()
+        .and_then(|guard| guard.get(&pool_offset).cloned())
+    {
+        return Some(hit);
+    }
 
     let sec = ctx
         .syms_map
