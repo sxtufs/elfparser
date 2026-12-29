@@ -230,6 +230,87 @@ internal fun highlightPseudoC(
 }
 
 @Composable
+private fun DecompileSearchBar(
+    searchQuery: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    currentMatchIdx: Int,
+    onPrevMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    colors: ELFTraceColors
+) {
+    var searchFocused by remember { mutableStateOf(false) }
+    Column {
+        Spacer(Modifier.height(4.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = colors.card,
+            border = BorderStroke(1.dp, if (searchFocused) colors.primary else colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search code",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = LocalTextStyle.current.copy(
+                            color = colors.textPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp
+                        ),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { searchFocused = it.isFocused }
+                    )
+                }
+                if (searchQuery.isNotBlank()) {
+                    Text(
+                        text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
+                        color = colors.primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    if (matchCount > 1) {
+                        IconButton(onClick = onPrevMatch, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = onNextMatch, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -376,85 +457,19 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         }
 
         AnimatedVisibility(visible = showSearch) {
-            var searchFocused by remember { mutableStateOf(false) }
-            Column {
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.card,
-                    border = BorderStroke(1.dp, if (searchFocused) colors.primary else colors.border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "Search code",
-                                    color = colors.textSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                textStyle = LocalTextStyle.current.copy(
-                                    color = colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp
-                                ),
-                                cursorBrush = SolidColor(colors.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { searchFocused = it.isFocused }
-                            )
-                        }
-                        if (searchQuery.isNotBlank()) {
-                            Text(
-                                text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
-                                color = colors.primary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            if (matchCount > 1) {
-                                IconButton(
-                                    onClick = {
-                                        currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
-                                    },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        currentMatchIdx = (currentMatchIdx + 1) % matchCount
-                                    },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            DecompileSearchBar(
+                searchQuery = searchQuery,
+                onQueryChange = { searchQuery = it },
+                matchCount = matchCount,
+                currentMatchIdx = currentMatchIdx,
+                onPrevMatch = {
+                    currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
+                },
+                onNextMatch = {
+                    currentMatchIdx = (currentMatchIdx + 1) % matchCount
+                },
+                colors = colors
+            )
         }
 
         Spacer(Modifier.height(4.dp))
