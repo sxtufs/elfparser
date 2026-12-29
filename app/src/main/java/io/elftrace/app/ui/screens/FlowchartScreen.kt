@@ -757,19 +757,19 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(4.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+                color = colors.card,
+                border = BorderStroke(0.5.dp, colors.border.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth().height(36.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.Search,
                         contentDescription = null,
                         tint = colors.textSecondary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     BasicTextField(
@@ -789,9 +789,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         decorationBox = { inner ->
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    "Search block, address, mnemonic, operand...",
-                                    color = colors.textSecondary.copy(alpha = 0.6f),
-                                    fontSize = 12.sp,
+                                    "Search block, addr, insn...",
+                                    color = colors.textSecondary.copy(alpha = 0.55f),
+                                    fontSize = 11.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

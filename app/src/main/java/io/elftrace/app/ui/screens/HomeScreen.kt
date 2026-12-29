@@ -25,6 +25,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
@@ -699,13 +701,14 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                     }
                 }
-                ChoiceChip(
-                    label = when (symSort) {
-                        "size" -> "Size ↓"
-                        "name" -> "Name ↑"
-                        else -> "Addr ↑"
-                    },
-                    selected = symSort != "addr",
+                val sortActive = symSort != "addr"
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (sortActive) colors.primary.copy(alpha = 0.14f) else colors.card,
+                    border = BorderStroke(
+                        1.dp,
+                        if (sortActive) colors.primary.copy(alpha = 0.5f) else colors.border
+                    ),
                     onClick = {
                         symSort = when (symSort) {
                             "addr" -> "size"
@@ -713,7 +716,30 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             else -> "addr"
                         }
                     }
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = when (symSort) {
+                                "size" -> "Size"
+                                "name" -> "Name"
+                                else -> "Addr"
+                            },
+                            color = if (sortActive) colors.primary else colors.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (sortActive) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        Icon(
+                            imageVector = if (symSort == "size") Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                            contentDescription = "Sort order",
+                            tint = if (sortActive) colors.primary else colors.textSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     showSearch = !showSearch
