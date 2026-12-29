@@ -287,7 +287,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * native dispatcher; the report lands on the main thread.
      */
     fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
-        val pkg = _apkInfo.value?.packageName?.takeIf { it.isNotBlank() }
+        val pkg = _apkSource.value?.info?.packageName?.takeIf { it.isNotBlank() }
         val enrichedJson = if (pkg != null) {
             runCatching {
                 val obj = org.json.JSONObject(argsJson.ifBlank { "{}" })
