@@ -6009,6 +6009,9 @@ pub fn emulate_function(
     }
     let synthetic = opts.synthetic_this && registers.is_empty() && !opts.construct_this;
     if synthetic {
+        let width = if guest.kind().is_32bit() { 4 } else { 8 };
+        let synth_vtable = heap_base + PAGE;
+        let _ = emu.mem_write(heap_base, &synth_vtable.to_le_bytes()[..width]);
         registers.push(heap_base);
     }
     // Java string arguments: the text goes into the array arena (unused until
