@@ -509,6 +509,48 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        val matchedIndices = remember(instructions, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) emptyList()
+            else instructions.indices.filter { idx ->
+                val ins = instructions[idx]
+                "0x${"%08X".format(ins.address)}".contains(q, ignoreCase = true) ||
+                    ins.mnemonic.contains(q, ignoreCase = true) ||
+                    ins.op_str.contains(q, ignoreCase = true) ||
+                    (ins.comment?.contains(q, ignoreCase = true) == true)
+            }
+        }
+
+        LaunchedEffect(matchedIndices, currentMatchIdx) {
+            if (matchedIndices.isNotEmpty()) {
+                val safeIdx = currentMatchIdx.coerceIn(0, matchedIndices.lastIndex)
+                listState.animateScrollToItem(matchedIndices[safeIdx])
+            }
+        }
+
+        if (showSearch) {
+            DisasmSearchBar(
+                searchQuery = searchQuery,
+                onQueryChange = {
+                    searchQuery = it
+                    currentMatchIdx = 0
+                },
+                matchedCount = matchedIndices.size,
+                matchIndex = currentMatchIdx,
+                onPrevMatch = {
+                    if (matchedIndices.isNotEmpty()) {
+                        currentMatchIdx = (currentMatchIdx - 1 + matchedIndices.size) % matchedIndices.size
+                    }
+                },
+                onNextMatch = {
+                    if (matchedIndices.isNotEmpty()) {
+                        currentMatchIdx = (currentMatchIdx + 1) % matchedIndices.size
+                    }
+                },
+                colors = colors
+            )
+        }
+
         Spacer(Modifier.height(6.dp))
 
         // Disassembly list with native text selection.
@@ -527,9 +569,17 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         key = { it.address },
                         contentType = { "instruction" }
                     ) { ins ->
+                        val q = searchQuery.trim()
+                        val isSearchMatch = q.isNotEmpty() && (
+                            "0x${"%08X".format(ins.address)}".contains(q, ignoreCase = true) ||
+                                ins.mnemonic.contains(q, ignoreCase = true) ||
+                                ins.op_str.contains(q, ignoreCase = true) ||
+                                (ins.comment?.contains(q, ignoreCase = true) == true)
+                            )
                         InstructionRow(
                             ins = ins,
                             isCurrent = selectedInsn?.address == ins.address,
+                            isSearchMatch = isSearchMatch,
                             showBytes = showBytes,
                             onClick = { selectedInsn = ins }
                         )
