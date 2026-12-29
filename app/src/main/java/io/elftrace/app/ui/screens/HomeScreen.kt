@@ -435,22 +435,14 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         if (recentSessions.isNotEmpty() && elfInfo == null && hermesSummary == null) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Eyebrow("RECENT")
-                Spacer(Modifier.height(4.dp))
-                // One scrollable line of chips instead of a full row per
-                // session: the section keeps a fixed height no matter how
-                // many recents are stored (capped by RECENT_LIMIT).
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(recentSessions, key = { it.fileKey }) { session ->
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = colors.card,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
+                    recentSessions.forEach { session ->
+                        FlatRow(
+                            onClick = {
                                 viewModel.openRecent(session) { ok ->
                                     if (!ok) {
                                         Toast.makeText(
@@ -460,22 +452,75 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         ).show()
                                     }
                                 }
-                            }
+                            },
+                            onClickLabel = "Open ${session.displayName}"
                         ) {
-                            Text(
-                                text = session.displayName,
-                                fontSize = 11.sp,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            Icon(
+                                Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = session.displayName,
+                                    color = colors.textPrimary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (session.lastName.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = session.lastName,
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-
             Spacer(Modifier.height(8.dp))
+        } else if (elfInfo == null && hermesSummary == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 80.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = colors.textSecondary.copy(alpha = 0.35f),
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text(
+                        text = "No binary loaded",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Tap Open to pick an APK or library, or Apps to inspect an installed app.",
+                        color = colors.textSecondary.copy(alpha = 0.6f),
+                        fontSize = 11.5.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    )
+                }
+            }
         }
 
         if (showBookmarksDialog) {
