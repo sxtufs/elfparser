@@ -267,6 +267,9 @@ pub struct EmulationOptions {
     /// Pass a zeroed 4 KiB block as this/self when no arguments are given.
     /// The object is not what the program would build: the report says so.
     pub synthetic_this: bool,
+    /// Also pass zeroed 4 KiB scratch buffers in x1..x3 (r1..r3) when no
+    /// arguments are given, for functions that dereference secondary pointers.
+    pub synthetic_args: bool,
     /// Java strings for the call's parameters: argument slot index → text.
     /// The text is written into guest memory and the slot holds an opaque
     /// `jstring` handle, the same kind `NewStringUTF` hands out, so a native
@@ -6013,6 +6016,13 @@ pub fn emulate_function(
         let synth_vtable = heap_base + PAGE;
         let _ = emu.mem_write(heap_base, &synth_vtable.to_le_bytes()[..width]);
         registers.push(heap_base);
+        if opts.synthetic_args {
+            for slot in 1..=3u64 {
+                let arg_buf = heap_base + (slot + 1) * PAGE;
+                let _ = emu.mem_write(arg_buf, &synth_vtable.to_le_bytes()[..width]);
+                registers.push(arg_buf);
+            }
+        }
     }
     // Java string arguments: the text goes into the array arena (unused until
     // the guest asks for an array) and the slot holds the handle, so the guest

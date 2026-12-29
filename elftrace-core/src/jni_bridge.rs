@@ -1043,11 +1043,33 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             {
                 options.synthetic_this = true;
             }
-            let json = match crate::emulator::emulate_function(
-                &ctx.raw[..],
-                address as u64,
-                &options,
-            ) {
+            let emu_res = crate::emulator::emulate_function(&ctx.raw[..], address as u64, &options);
+            let emu_res = match emu_res {
+                Ok(run)
+                    if options.synthetic_this
+                        && options.args.is_empty()
+                        && !run.returned
+                        && run.fault.as_ref().is_some_and(|f| f.address < 0x1000) =>
+                {
+                    let mut retry_opts = options.clone();
+                    retry_opts.synthetic_args = true;
+                    retry_opts.max_instructions = retry_opts.max_instructions.min(50_000);
+                    match crate::emulator::emulate_function(
+                        &ctx.raw[..],
+                        address as u64,
+                        &retry_opts,
+                    ) {
+                        Ok(retry_run)
+                            if retry_run.returned || retry_run.trace.len() > run.trace.len() =>
+                        {
+                            Ok(retry_run)
+                        }
+                        _ => Ok(run),
+                    }
+                }
+                other => other,
+            };
+            let json = match emu_res {
                 Ok(run) => {
                     for (addr, bytes) in &run.carved_code {
                         ctx.insert_dynamic_bytes(*addr, bytes.clone());
