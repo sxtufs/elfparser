@@ -730,6 +730,136 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        val matchedBlockIds = remember(graph.blocks, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) emptyList()
+            else graph.blocks.filter { b ->
+                "B${b.id}".equals(q, ignoreCase = true) ||
+                    b.rangeLabel.contains(q, ignoreCase = true) ||
+                    b.instructions.any { ins ->
+                        ins.addr.contains(q, ignoreCase = true) ||
+                            ins.mnemonic.contains(q, ignoreCase = true) ||
+                            ins.operands.contains(q, ignoreCase = true)
+                    }
+            }.map { it.id }
+        }
+
+        LaunchedEffect(matchedBlockIds, matchIndex) {
+            if (matchedBlockIds.isNotEmpty()) {
+                val safeIdx = matchIndex.coerceIn(0, matchedBlockIds.lastIndex)
+                val targetId = matchedBlockIds[safeIdx]
+                selectedBlockId = targetId
+                centerOnBlock(targetId, smooth = true)
+            }
+        }
+
+        if (showSearch) {
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            matchIndex = 0
+                        },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = colors.textPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        ),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Search block, address, mnemonic, operand...",
+                                    color = colors.textSecondary.copy(alpha = 0.6f),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        Text(
+                            text = if (matchedBlockIds.isEmpty()) "0/0"
+                            else "${matchIndex.coerceIn(0, matchedBlockIds.lastIndex) + 1}/${matchedBlockIds.size}",
+                            color = if (matchedBlockIds.isEmpty()) colors.fault else colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        IconButton(
+                            enabled = matchedBlockIds.isNotEmpty(),
+                            onClick = {
+                                if (matchedBlockIds.isNotEmpty()) {
+                                    matchIndex = (matchIndex - 1 + matchedBlockIds.size) % matchedBlockIds.size
+                                }
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Previous Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            enabled = matchedBlockIds.isNotEmpty(),
+                            onClick = {
+                                if (matchedBlockIds.isNotEmpty()) {
+                                    matchIndex = (matchIndex + 1) % matchedBlockIds.size
+                                }
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Next Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            showSearch = false
+                            searchQuery = ""
+                            matchIndex = 0
+                        },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Search",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(4.dp))
 
         if (graph.blocks.isEmpty()) {

@@ -774,9 +774,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             Spacer(Modifier.height(4.dp))
 
-            val filteredSyms = remember(searchQuery, symFilter, info.syms) {
+            val filteredSyms = remember(searchQuery, symFilter, symSort, info.syms) {
                 val cleanHex = hexQueryOf(searchQuery)
-                info.syms.filter { sym ->
+                val base = info.syms.filter { sym ->
                     val matchesTab = when (symFilter) {
                         "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
                         "jni" -> sym.isJni
@@ -787,6 +787,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
                     matchesTab && matchesQuery
                 }.distinctBy { it.value }
+                when (symSort) {
+                    "size" -> base.sortedByDescending { it.size }
+                    "name" -> base.sortedBy { it.displayName.lowercase() }
+                    else -> base
+                }
             }
 
             // Symbol list.
