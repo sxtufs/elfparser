@@ -286,8 +286,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * optionally carries `{"args":[...], "stack_string":"..."}`. Runs on the
      * native dispatcher; the report lands on the main thread.
      */
+    var currentApkPackageName: String? = null
+
     fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
-        val pkg = _apkSource.value?.info?.packageName?.takeIf { it.isNotBlank() }
+        val pkg = currentApkPackageName?.takeIf { it.isNotBlank() }
         val enrichedJson = if (pkg != null) {
             runCatching {
                 val obj = org.json.JSONObject(argsJson.ifBlank { "{}" })
@@ -682,6 +684,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (source?.key == _apkSource.value?.key) return
         nativeLinksJob?.cancel()
         nativeLinksJob = null
+        if (source == null) currentApkPackageName = null
         _apkSource.value = source
         _nativeLinks.value = null
         _nativeLinksError.value = null
