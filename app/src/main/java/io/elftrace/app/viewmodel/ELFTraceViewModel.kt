@@ -311,7 +311,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             launch(Dispatchers.Main) { onResult(report) }
         }
     }
-    }
 
     /** Static branch decisions from the function entry to [address]. */
     fun pathToOffset(address: Long, onResult: (PathToOffsetReport) -> Unit) {
