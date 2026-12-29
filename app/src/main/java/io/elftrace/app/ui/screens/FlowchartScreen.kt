@@ -1,6 +1,7 @@
 package io.elftrace.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
@@ -8,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -753,110 +756,117 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        if (showSearch) {
-            Spacer(Modifier.height(4.dp))
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.card,
-                border = BorderStroke(0.5.dp, colors.border.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth().height(36.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = {
-                            searchQuery = it
-                            matchIndex = 0
-                        },
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(
-                            color = colors.textPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        ),
-                        cursorBrush = SolidColor(colors.primary),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (searchQuery.isEmpty()) {
+        AnimatedVisibility(visible = showSearch) {
+            var searchFocused by remember { mutableStateOf(false) }
+            Column {
+                Spacer(Modifier.height(4.dp))
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        matchIndex = 0
+                    },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 14.sp,
+                        color = colors.textPrimary,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { searchFocused = it.isFocused },
+                    decorationBox = { inner ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .border(
+                                    1.dp,
+                                    if (searchFocused) colors.primary else colors.border,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        "Search block, address, or instruction",
+                                        fontSize = 13.sp,
+                                        color = colors.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                inner()
+                            }
+                            if (searchQuery.isNotEmpty()) {
                                 Text(
-                                    "Search block, addr, insn...",
-                                    color = colors.textSecondary.copy(alpha = 0.55f),
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = if (matchedBlockIds.isEmpty()) "0/0"
+                                    else "${matchIndex.coerceIn(0, matchedBlockIds.lastIndex) + 1}/${matchedBlockIds.size}",
+                                    color = if (matchedBlockIds.isEmpty()) colors.fault else colors.textSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                                IconButton(
+                                    enabled = matchedBlockIds.isNotEmpty(),
+                                    onClick = {
+                                        if (matchedBlockIds.isNotEmpty()) {
+                                            matchIndex = (matchIndex - 1 + matchedBlockIds.size) % matchedBlockIds.size
+                                        }
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Previous Match",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    enabled = matchedBlockIds.isNotEmpty(),
+                                    onClick = {
+                                        if (matchedBlockIds.isNotEmpty()) {
+                                            matchIndex = (matchIndex + 1) % matchedBlockIds.size
+                                        }
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Next Match",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    showSearch = false
+                                    searchQuery = ""
+                                    matchIndex = 0
+                                },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Close Search",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            inner()
-                        }
-                    )
-                    if (searchQuery.isNotEmpty()) {
-                        Text(
-                            text = if (matchedBlockIds.isEmpty()) "0/0"
-                            else "${matchIndex.coerceIn(0, matchedBlockIds.lastIndex) + 1}/${matchedBlockIds.size}",
-                            color = if (matchedBlockIds.isEmpty()) colors.fault else colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
-                        IconButton(
-                            enabled = matchedBlockIds.isNotEmpty(),
-                            onClick = {
-                                if (matchedBlockIds.isNotEmpty()) {
-                                    matchIndex = (matchIndex - 1 + matchedBlockIds.size) % matchedBlockIds.size
-                                }
-                            },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Previous Match",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            enabled = matchedBlockIds.isNotEmpty(),
-                            onClick = {
-                                if (matchedBlockIds.isNotEmpty()) {
-                                    matchIndex = (matchIndex + 1) % matchedBlockIds.size
-                                }
-                            },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Next Match",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            showSearch = false
-                            searchQuery = ""
-                            matchIndex = 0
-                        },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close Search",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
+                )
             }
         }
 
