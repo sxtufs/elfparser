@@ -1036,6 +1036,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             if let Some(timeout) = args_json.get("timeout_ms").and_then(|v| v.as_u64()) {
                 options.timeout_ms = timeout.clamp(50, crate::emulator::MAX_TIMEOUT_MS);
             }
+            if options.args.is_empty()
+                && options.stack_string.is_none()
+                && options.jni.is_none()
+                && !options.construct_this
+            {
+                options.synthetic_this = true;
+            }
             let json = match crate::emulator::emulate_function(
                 &ctx.raw[..],
                 address as u64,
