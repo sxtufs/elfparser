@@ -1051,9 +1051,11 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         && !run.returned
                         && run.fault.as_ref().is_some_and(|f| f.address < 0x1000) =>
                 {
-                    let mut retry_opts = options.clone();
-                    retry_opts.synthetic_args = true;
-                    retry_opts.max_instructions = retry_opts.max_instructions.min(50_000);
+                    let retry_opts = crate::emulator::EmulationOptions {
+                        synthetic_args: true,
+                        max_instructions: options.max_instructions.min(50_000),
+                        ..options.clone()
+                    };
                     match crate::emulator::emulate_function(
                         &ctx.raw[..],
                         address as u64,
