@@ -327,30 +327,34 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     .padding(vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                Button(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color.Transparent,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary.copy(alpha = 0.16f),
                         contentColor = colors.primary
                     ),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp)
                 ) {
-                    Icon(Icons.Default.FileOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
+                    Icon(
+                        Icons.Default.FileOpen,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Open",
                         color = colors.primary,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                OutlinedButton(
+                Spacer(Modifier.width(8.dp))
+                Button(
                     onClick = {
                         isLoadingApps = true
                         coroutineScope.launch(Dispatchers.IO) {
@@ -366,20 +370,26 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color.Transparent,
-                        contentColor = colors.textSecondary
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.surface,
+                        contentColor = colors.textPrimary
                     ),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp)
                 ) {
+                    Icon(
+                        Icons.Default.Android,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Apps",
-                        color = colors.textPrimary.copy(alpha = 0.85f),
+                        color = colors.textPrimary,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false
                     )
