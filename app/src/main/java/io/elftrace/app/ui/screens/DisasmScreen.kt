@@ -1701,6 +1701,7 @@ private fun ActionPill(
     label: String,
     icon: ImageVector,
     modifier: Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
