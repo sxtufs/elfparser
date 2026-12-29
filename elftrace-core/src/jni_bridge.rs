@@ -264,7 +264,7 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
             .as_raw() as jstring;
     }
     let vaddr = address as u64;
-    if mode != 2 {
+    if mode == 1 || mode == 4 || mode == 5 {
         if let Some(dart_code) = with_ctx(handle, |ctx| {
             crate::dart::decompile_dart_function(ctx, vaddr)
         })
