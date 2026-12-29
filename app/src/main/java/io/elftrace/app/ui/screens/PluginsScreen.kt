@@ -182,20 +182,26 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
         }
 
         if (bridge == null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = "Load a .so or APK in the Files tab to run plugins.",
+                    text = "Load a .so or APK in Files to run plugins.",
                     color = colors.textSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(14.dp)
+                    fontSize = 12.sp
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         val pluginCard: @Composable (LoadedPlugin) -> Unit = { plugin ->
