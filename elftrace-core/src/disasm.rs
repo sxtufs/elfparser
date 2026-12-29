@@ -474,6 +474,7 @@ pub(crate) fn detail_branch_target(cs: &Capstone, insn: &Insn) -> Option<u64> {
                     return Some(v as u64);
                 }
             }
+            _ => {}
         }
     }
     None

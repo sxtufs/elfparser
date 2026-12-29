@@ -219,6 +219,9 @@ unsafe fn handle_disasm(
             .unwrap_or(false);
 
         let symbol_resolver = |v: u64| {
+            if (v & 0x8000_0000_0000_0000) != 0 {
+                return crate::dart::resolve_dart_thread_offset(ctx, v & 0x7fff_ffff_ffff_ffff);
+            }
             if let Some(sym) = ctx.syms_map.get(&v) {
                 let name = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
                 return Some(name.to_string());

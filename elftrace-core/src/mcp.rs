@@ -2732,6 +2732,9 @@ fn disassemble_at(
         s.sym.starts_with("Java_") || s.sym == "JNI_OnLoad" || s.jni_method.is_some()
     });
     let resolver = |v: u64| {
+        if (v & 0x8000_0000_0000_0000) != 0 {
+            return crate::dart::resolve_dart_thread_offset(ctx, v & 0x7fff_ffff_ffff_ffff);
+        }
         if let Some(sym) = ctx.syms_map.get(&v) {
             return Some(sym.demangled.clone().unwrap_or_else(|| sym.sym.clone()));
         }
