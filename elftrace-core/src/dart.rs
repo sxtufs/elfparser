@@ -143,7 +143,12 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
     }
 
     let mut thread_fields = std::collections::HashMap::new();
-    let tmp_dir = std::env::temp_dir().join(format!("elftrace_dae_{}", std::process::id()));
+    let base_tmp = std::path::Path::new(&ctx.path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(std::env::temp_dir);
+    let tmp_dir = base_tmp.join(format!("elftrace_dae_{}", std::process::id()));
     if std::fs::create_dir_all(&tmp_dir).is_ok()
         && dae::export::r2::write(&analyzer, &Vec::new(), &tmp_dir).is_ok()
     {
@@ -184,7 +189,8 @@ pub fn decompile_dart_function(ctx: &ElfContext, address: u64) -> Option<String>
             for f in funcs {
                 let vaddr = ctx.offset_to_vaddr(f.ep).unwrap_or(f.ep);
                 let sz = analyzer.code_size(f.idx).max(4);
-                if address == vaddr || (address >= vaddr && address < vaddr + sz) {
+                if address == vaddr || address == f.ep || (address >= vaddr && address < vaddr + sz)
+                {
                     matched = Some((lib, cls, f));
                     break 'outer;
                 }

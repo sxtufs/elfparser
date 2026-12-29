@@ -264,6 +264,16 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
             .as_raw() as jstring;
     }
     let vaddr = address as u64;
+    if let Some(dart_code) = with_ctx(handle, |ctx| {
+        crate::dart::decompile_dart_function(ctx, vaddr)
+    })
+    .flatten()
+    {
+        return env
+            .new_string(dart_code)
+            .map(|s| s.as_raw() as jstring)
+            .unwrap_or(std::ptr::null_mut());
+    }
     let output = if mode == 1 || mode == 4 {
         let prep = with_ctx(handle, |ctx| {
             let range = crate::decompiler::find_function_range(ctx, vaddr);
