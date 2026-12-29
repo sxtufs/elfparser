@@ -698,6 +698,22 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                     }
                 }
+                ChoiceChip(
+                    label = when (symSort) {
+                        "size" -> "Size ↓"
+                        "name" -> "Name ↑"
+                        else -> "Addr ↑"
+                    },
+                    selected = symSort != "addr",
+                    onClick = {
+                        symSort = when (symSort) {
+                            "addr" -> "size"
+                            "size" -> "name"
+                            else -> "addr"
+                        }
+                    }
+                )
+                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     showSearch = !showSearch
                     if (!showSearch) searchQuery = ""
