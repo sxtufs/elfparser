@@ -333,7 +333,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primary.copy(alpha = 0.16f),
-                        contentColor = colors.primary
+                        contentColor = colors.textPrimary
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -348,7 +348,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Open",
-                        color = colors.primary,
+                        color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -515,9 +515,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "Tap Open to pick an APK or library, or Apps to inspect an installed app.",
+                        text = "Select an APK, shared library, or installed app to inspect.",
                         color = colors.textSecondary.copy(alpha = 0.6f),
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 32.dp)
                     )
