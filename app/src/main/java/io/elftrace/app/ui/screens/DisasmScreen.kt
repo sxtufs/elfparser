@@ -18,16 +18,21 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -210,6 +215,103 @@ internal fun InstructionRow(
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
+private fun DisasmSearchBar(
+    searchQuery: String,
+    onQueryChange: (String) -> Unit,
+    matchedCount: Int,
+    matchIndex: Int,
+    onPrevMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    colors: ELFTraceColors
+) {
+    var searchFocused by remember { mutableStateOf(false) }
+    Column {
+        Spacer(Modifier.height(4.dp))
+        BasicTextField(
+            value = searchQuery,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = 14.sp,
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace
+            ),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { searchFocused = it.isFocused },
+            decorationBox = { inner ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .border(
+                            1.dp,
+                            if (searchFocused) colors.primary else colors.border,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                "Search address, instruction, or comment",
+                                fontSize = 13.sp,
+                                color = colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                        inner()
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Text(
+                            text = if (matchedCount == 0) "0/0"
+                            else "${matchIndex.coerceIn(0, matchedCount - 1) + 1}/$matchedCount",
+                            color = if (matchedCount == 0) colors.fault else colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        IconButton(
+                            enabled = matchedCount > 0,
+                            onClick = onPrevMatch,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Previous Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            enabled = matchedCount > 0,
+                            onClick = onNextMatch,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Next Match",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -239,6 +341,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
     var showTraceDialog by remember { mutableStateOf(false) }
     var showBytes by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var currentMatchIdx by remember { mutableIntStateOf(0) }
     var traceReport by remember { mutableStateOf(TraceValueReport()) }
     // The seed register follows the loaded image's ABI: x0 has no meaning on
     // ARM32 or x86, so a hardcoded one failed before the dialog could open.
@@ -344,6 +449,23 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 maxLines = 1
             )
             Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = {
+                    showSearch = !showSearch
+                    if (!showSearch) {
+                        searchQuery = ""
+                        currentMatchIdx = 0
+                    }
+                },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                    contentDescription = if (showSearch) "Close Search" else "Search",
+                    tint = if (showSearch) colors.primary else colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
                 text = "Bytes",
                 color = if (showBytes) colors.primary else colors.textSecondary,
