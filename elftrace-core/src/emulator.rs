@@ -1326,6 +1326,7 @@ enum AllocCall {
 #[derive(Clone, Copy)]
 enum LibcCall {
     SystemPropertyGet,
+    StrToInt { is_strto: bool },
     Sysconf,
     ProcessId,
     Prctl,
@@ -1336,6 +1337,8 @@ enum LibcCall {
 fn libc_stub_import(name: &str) -> Option<LibcCall> {
     Some(match name {
         "__system_property_get" => LibcCall::SystemPropertyGet,
+        "atoi" | "atol" => LibcCall::StrToInt { is_strto: false },
+        "strtol" | "strtoll" | "strtoul" | "strtoull" => LibcCall::StrToInt { is_strto: true },
         "sysconf" => LibcCall::Sysconf,
         "getpid" | "gettid" | "getuid" | "geteuid" | "getgid" | "getegid" => LibcCall::ProcessId,
         "prctl" => LibcCall::Prctl,
