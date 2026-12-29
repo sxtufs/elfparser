@@ -380,18 +380,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 gotoAddressInput = ""
                 showGotoDialog = true
             }
-            // Four pills have to share a 360 dp row: "Calls" keeps its label
-            // whole where "Hierarchy" would ellipsise.
             ActionPill("Calls", Icons.Default.AccountTree, Modifier.weight(1f)) {
                 viewModel.loadHierarchy(currentAddr) { hierarchy ->
                     callHierarchy = hierarchy
                     showHierarchyDialog = true
                 }
-            }
-            ActionPill("Trace", Icons.Default.Timeline, Modifier.weight(1f)) {
-                val seed = firstRegisterOperand(selectedInsn) ?: traceDefaultRegister
-                showTraceDialog = true
-                runTrace(seed)
             }
         }
 
@@ -504,35 +497,35 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                         if (branchTarget != null) {
                             Surface(
-                                onClick = {
-                                    viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
-                                    selectedInsn = null
-                                },
+                                onClick = onClick,
+                                enabled = enabled,
                                 shape = RoundedCornerShape(8.dp),
                                 color = colors.card,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.padding(end = 4.dp)
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = modifier.height(32.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        Icons.Default.ArrowForward,
-                                        contentDescription = "Jump to target",
-                                        tint = colors.textPrimary,
+                                        icon,
+                                        contentDescription = null,
+                                        tint = if (enabled) colors.primary else colors.textSecondary.copy(alpha = 0.4f),
                                         modifier = Modifier.size(14.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "Jump",
-                                        color = colors.textPrimary,
+                                        text = label,
+                                        color = if (enabled) colors.textPrimary else colors.textSecondary.copy(alpha = 0.4f),
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
-                        }
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(instructionLine))
