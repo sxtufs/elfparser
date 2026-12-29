@@ -353,11 +353,12 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     // Populate Object Pool (`PP`) entries + XREFs via `dae::decompiler::PoolRefs`.
     let raw = &*ctx.raw;
     let s = dae::locale::messages(dae::locale::Lang::En);
-    if let Ok(platform) = dae::cli::resolve_platform(raw, None, &s)
-        && let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform)
-    {
-        let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
-        if let Ok(analyzer) = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback) {
+    if let Ok(platform) = dae::cli::resolve_platform(raw, None, &s) {
+        if let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform) {
+            let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+            if let Ok(analyzer) =
+                dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback)
+            {
                 let pr = dae::decompiler::PoolRefs::new(&analyzer);
                 let mut targets = std::collections::BTreeMap::new();
                 for (off, val, is_str) in pr.values_containing("") {
@@ -396,6 +397,7 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
                         })
                         .collect();
                 }
+            }
         }
     }
 
