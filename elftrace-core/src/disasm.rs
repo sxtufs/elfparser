@@ -333,9 +333,9 @@ pub fn disassemble_with_resolver_and_dart(
                                     && base_lower == "x26"
                                     && resolver.is_some()
                                 {
-                                    if let Some(field) = resolver.and_then(|ctx| {
-                                        crate::dart::resolve_dart_thread_offset(ctx, off)
-                                    }) {
+                                    if let Some(field) =
+                                        resolver.and_then(|r| r(0x8000_0000_0000_0000 | off))
+                                    {
                                         comment = Some(format!("; Dart THR[+{off:#x}] {field}"));
                                     } else {
                                         comment = Some(format!("; Dart THR[+{off:#x}]"));

@@ -145,7 +145,7 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
     let mut thread_fields = std::collections::HashMap::new();
     let tmp_dir = std::env::temp_dir().join(format!("elftrace_dae_{}", std::process::id()));
     if std::fs::create_dir_all(&tmp_dir).is_ok()
-        && dae::export::r2::write(&analyzer, &[], &tmp_dir).is_ok()
+        && dae::export::r2::write(&analyzer, &Vec::new(), &tmp_dir).is_ok()
     {
         if let Ok(hdr) = std::fs::read_to_string(tmp_dir.join("r2_dart_struct.h")) {
             thread_fields = parse_dart_thread_fields(&hdr);
@@ -163,7 +163,11 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
 /// Decompile a single Dart AOT function containing `address` (ELF virtual address)
 /// into structured pseudo-Dart using `dae::decompiler::render`.
 pub fn decompile_dart_function(ctx: &ElfContext, address: u64) -> Option<String> {
-    if !ctx.is_dart {
+    let is_dart = ctx
+        .syms_map
+        .values()
+        .any(|s| s.sym.contains("DartVmSnapshot") || s.sym.contains("DartIsolateSnapshot"));
+    if !is_dart {
         return None;
     }
     let raw = &*ctx.raw;
@@ -374,26 +378,12 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
                     }
                 }
                 if !targets.is_empty() {
-                    let all_libs = analyzer.build_functions(false);
-                    let hits = pr.find_refs(&analyzer, &all_libs, &targets);
-                    let mut refs_by_off: std::collections::HashMap<u64, Vec<DartPoolRef>> =
-                        std::collections::HashMap::new();
-                    for hit in hits {
-                        let vaddr = ctx.offset_to_vaddr(hit.func_ep).unwrap_or(hit.func_ep);
-                        let list = refs_by_off.entry(hit.pool_off).or_default();
-                        if list.len() < 8 && !list.iter().any(|r| r.address == vaddr) {
-                            list.push(DartPoolRef {
-                                address: vaddr,
-                                function: hit.func_name,
-                            });
-                        }
-                    }
                     info.pool_entries = targets
                         .into_iter()
                         .map(|(off, value)| DartPoolEntry {
                             offset: format!("0x{off:x}"),
                             value,
-                            refs: refs_by_off.remove(&off).unwrap_or_default(),
+                            refs: Vec::new(),
                         })
                         .collect();
                 }
