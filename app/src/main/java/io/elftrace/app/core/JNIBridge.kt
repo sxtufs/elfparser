@@ -3,7 +3,7 @@ package io.elftrace.app.core
 import io.elftrace.app.core.models.*
 import com.google.gson.Gson
 
-class JNIBridge private constructor(private val nativeHandle: Long, val path: String) : java.io.Closeable {
+class JNIBridge private constructor(private var nativeHandle: Long, val path: String) : java.io.Closeable {
 
     private val gson = Gson()
     @Volatile
