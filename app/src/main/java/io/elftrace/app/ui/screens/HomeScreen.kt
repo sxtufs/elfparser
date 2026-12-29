@@ -1712,18 +1712,13 @@ internal fun SettingsMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        offset = DpOffset((-8).dp, 8.dp),
+        offset = DpOffset(0.dp, 6.dp),
         containerColor = colors.elevated,
-        shape = RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 8.dp,
-            bottomStart = 20.dp,
-            bottomEnd = 20.dp
-        ),
+        shape = RoundedCornerShape(14.dp),
         tonalElevation = 0.dp,
-        shadowElevation = 16.dp,
+        shadowElevation = 10.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder),
-        modifier = Modifier.widthIn(min = 184.dp)
+        modifier = Modifier.widthIn(min = 168.dp)
     ) {
         DropdownMenuItem(
             text = {
