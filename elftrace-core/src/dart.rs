@@ -144,14 +144,14 @@ pub fn recover_dart_snapshot(ctx: &ElfContext) -> DartSnapshotRecovery {
 
     let mut thread_fields = std::collections::HashMap::new();
     let tmp_dir = std::env::temp_dir().join(format!("elftrace_dae_{}", std::process::id()));
-    if std::fs::create_dir_all(&tmp_dir).is_ok() {
-        if dae::export::r2::write(&analyzer, &[], &tmp_dir).is_ok() {
-            if let Ok(hdr) = std::fs::read_to_string(tmp_dir.join("r2_dart_struct.h")) {
-                thread_fields = parse_dart_thread_fields(&hdr);
-            }
+    if std::fs::create_dir_all(&tmp_dir).is_ok()
+        && dae::export::r2::write(&analyzer, &[], &tmp_dir).is_ok()
+    {
+        if let Ok(hdr) = std::fs::read_to_string(tmp_dir.join("r2_dart_struct.h")) {
+            thread_fields = parse_dart_thread_fields(&hdr);
         }
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 
     DartSnapshotRecovery {
         functions: funcs,
@@ -175,22 +175,16 @@ pub fn decompile_dart_function(ctx: &ElfContext, address: u64) -> Option<String>
 
     let all = analyzer.build_functions(true);
     let mut matched: Option<(String, String, dae::analyzer::FuncEntry)> = None;
-    for (lib, classes) in all {
+    'outer: for (lib, classes) in all {
         for (cls, funcs) in classes {
             for f in funcs {
                 let vaddr = ctx.offset_to_vaddr(f.ep).unwrap_or(f.ep);
                 let sz = analyzer.code_size(f.idx).max(4);
                 if address == vaddr || (address >= vaddr && address < vaddr + sz) {
-                    matched = Some((lib.clone(), cls.clone(), f));
-                    break;
+                    matched = Some((lib, cls, f));
+                    break 'outer;
                 }
             }
-            if matched.is_some() {
-                break;
-            }
-        }
-        if matched.is_some() {
-            break;
         }
     }
 
@@ -359,12 +353,11 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
     // Populate Object Pool (`PP`) entries + XREFs via `dae::decompiler::PoolRefs`.
     let raw = &*ctx.raw;
     let s = dae::locale::messages(dae::locale::Lang::En);
-    if let Ok(platform) = dae::cli::resolve_platform(raw, None, &s) {
-        if let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform) {
-            let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
-            if let Ok(analyzer) =
-                dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback)
-            {
+    if let Ok(platform) = dae::cli::resolve_platform(raw, None, &s)
+        && let Ok((offs, used_fallback)) = dae::platform::locate_snapshots(raw, &platform)
+    {
+        let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+        if let Ok(analyzer) = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback) {
                 let pr = dae::decompiler::PoolRefs::new(&analyzer);
                 let mut targets = std::collections::BTreeMap::new();
                 for (off, val, is_str) in pr.values_containing("") {
@@ -403,7 +396,6 @@ pub fn analyze_dart(ctx: &ElfContext) -> DartInfo {
                         })
                         .collect();
                 }
-            }
         }
     }
 
