@@ -1708,17 +1708,22 @@ internal fun SettingsMenu(
     // A floating popup: its own elevated surface plus a hairline and a real
     // shadow, so it reads as a layer above the page in both themes instead of
     // as another card in the column.
-    val itemPadding = PaddingValues(start = 14.dp, end = 20.dp, top = 2.dp, bottom = 2.dp)
+    val itemPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 6.dp, bottom = 6.dp)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        offset = DpOffset(0.dp, 6.dp),
+        offset = DpOffset((-8).dp, 8.dp),
         containerColor = colors.elevated,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 0.dp,
-        shadowElevation = 10.dp,
+        shape = RoundedCornerShape(
+            topStart = 20.dp,
+            topEnd = 8.dp,
+            bottomStart = 20.dp,
+            bottomEnd = 20.dp
+        ),
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder),
-        modifier = Modifier.widthIn(min = 168.dp)
+        modifier = Modifier.widthIn(min = 184.dp)
     ) {
         DropdownMenuItem(
             text = {
