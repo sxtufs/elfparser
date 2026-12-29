@@ -65,8 +65,8 @@ jobs:
       - name: Make Gradlew Executable
         run: chmod +x gradlew
 
-      - name: Kotlin tests, Lint & Detekt
-        run: ./gradlew testDebugUnitTest lintDebug detekt --stacktrace
+      - name: Kotlin Detekt
+        run: ./gradlew detekt --stacktrace
 
       - name: Cache cargo-audit binary
         id: cargo-audit-cache
@@ -144,6 +144,9 @@ jobs:
             echo "ERROR: cargo ndk did not produce libelftrace.so"
             exit 1
           }
+
+      - name: Kotlin tests & Lint
+        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
 
       - name: Install AArch64 cross-compiler
         run: |
