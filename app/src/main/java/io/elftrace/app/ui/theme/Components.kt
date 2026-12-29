@@ -285,7 +285,7 @@ fun SelectableChip(
             disabledLabelColor = colors.textSecondary.copy(alpha = 0.45f),
             selectedContainerColor = colors.card,
             disabledSelectedContainerColor = colors.card,
-            selectedLabelColor = colors.primary
+            selectedLabelColor = colors.textPrimary
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
