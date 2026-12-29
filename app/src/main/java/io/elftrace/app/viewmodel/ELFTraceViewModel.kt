@@ -684,7 +684,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (source?.key == _apkSource.value?.key) return
         nativeLinksJob?.cancel()
         nativeLinksJob = null
-        if (source == null) currentApkPackageName = null
+        if (source == null) {
+            currentApkPackageName = null
+        } else {
+            val apkPath = source.paths.firstOrNull()
+            if (apkPath != null) {
+                viewModelScope.launch(nativeDispatcher) {
+                    val pkg = runCatching { JNIBridge.apkInfo(apkPath).packageName }.getOrNull()
+                    if (!pkg.isNullOrBlank() && _apkSource.value?.key == source.key) {
+                        currentApkPackageName = pkg
+                    }
+                }
+            }
+        }
         _apkSource.value = source
         _nativeLinks.value = null
         _nativeLinksError.value = null
