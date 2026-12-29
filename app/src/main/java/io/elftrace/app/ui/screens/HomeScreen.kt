@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -379,7 +381,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.height(32.dp)
                 ) {
                     Icon(
-                        Icons.Default.Android,
+                        Icons.Default.PhoneAndroid,
                         contentDescription = null,
                         tint = colors.textSecondary,
                         modifier = Modifier.size(15.dp)
