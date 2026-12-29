@@ -206,10 +206,22 @@ pub fn decompile_dart_function(ctx: &ElfContext, address: u64) -> Option<String>
         Some((_, b)) => b.trim_start().to_string(),
         None => text,
     };
-    if body.trim().is_empty() {
+    // Strip the verbose `// raw disassembly:` block since ELFTrace has a dedicated Disasm tab.
+    let cleaned = if let Some(raw_pos) = body.find("// raw disassembly:") {
+        let header = body[..raw_pos].trim_end();
+        let rest = &body[raw_pos..];
+        if let Some(fn_pos) = rest.find("\ndynamic ") {
+            format!("{header}\n\n{}", rest[fn_pos + 1..].trim_start())
+        } else {
+            body
+        }
+    } else {
+        body
+    };
+    if cleaned.trim().is_empty() {
         None
     } else {
-        Some(body)
+        Some(cleaned)
     }
 }
 
