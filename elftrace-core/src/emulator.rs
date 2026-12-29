@@ -2768,6 +2768,80 @@ fn service_libc_stub(
             }
             0
         }
+        LibcCall::StrToInt { is_strto } => {
+            let s_ptr = call_arg(uc, guest, 0);
+            let end_ptr = if is_strto { call_arg(uc, guest, 1) } else { 0 };
+            let base_arg = if is_strto {
+                call_arg(uc, guest, 2) as i32
+            } else {
+                10
+            };
+            let raw_str = if s_ptr != 0 {
+                let len = c_str_len(uc, s_ptr).min(128);
+                String::from_utf8_lossy(&read_span(uc, s_ptr, len)).into_owned()
+            } else {
+                String::new()
+            };
+            let trimmed_start = raw_str.trim_start();
+            let leading_ws = raw_str.len() - trimmed_start.len();
+            let (neg, after_sign, sign_len) = if let Some(rest) = trimmed_start.strip_prefix('-') {
+                (true, rest, 1usize)
+            } else if let Some(rest) = trimmed_start.strip_prefix('+') {
+                (false, rest, 1usize)
+            } else {
+                (false, trimmed_start, 0usize)
+            };
+            let (radix, digits_str, prefix_len) = if base_arg == 0 {
+                if let Some(rest) = after_sign
+                    .strip_prefix("0x")
+                    .or_else(|| after_sign.strip_prefix("0X"))
+                {
+                    (16u32, rest, 2usize)
+                } else if after_sign.starts_with('0') && after_sign.len() > 1 {
+                    (8u32, &after_sign[1..], 1usize)
+                } else {
+                    (10u32, after_sign, 0usize)
+                }
+            } else if base_arg == 16 {
+                if let Some(rest) = after_sign
+                    .strip_prefix("0x")
+                    .or_else(|| after_sign.strip_prefix("0X"))
+                {
+                    (16u32, rest, 2usize)
+                } else {
+                    (16u32, after_sign, 0usize)
+                }
+            } else if (2..=36).contains(&base_arg) {
+                (base_arg as u32, after_sign, 0usize)
+            } else {
+                (10u32, after_sign, 0usize)
+            };
+            let digit_count = digits_str
+                .bytes()
+                .take_while(|b| (*b as char).is_digit(radix))
+                .count();
+            let parsed_u64 = if digit_count > 0 {
+                u64::from_str_radix(&digits_str[..digit_count], radix).unwrap_or(u64::MAX)
+            } else {
+                0
+            };
+            let ret_val = if neg {
+                (parsed_u64 as i64).wrapping_neg() as u64
+            } else {
+                parsed_u64
+            };
+            if end_ptr != 0 {
+                let consumed = if digit_count > 0 {
+                    leading_ws + sign_len + prefix_len + digit_count
+                } else {
+                    0
+                };
+                let end_addr = s_ptr.wrapping_add(consumed as u64);
+                let width = if guest.kind().is_32bit() { 4 } else { 8 };
+                write_span(uc, end_ptr, &end_addr.to_le_bytes()[..width]);
+            }
+            ret_val
+        }
     };
     set_return(uc, guest, result);
 }
