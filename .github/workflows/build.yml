@@ -62,6 +62,9 @@ jobs:
       - name: Rust lint (clippy)
         run: cd elftrace-core && cargo clippy --all-targets -- -D warnings
 
+      - name: Kotlin tests, Lint & Detekt
+        run: ./gradlew testDebugUnitTest lintDebug detekt --stacktrace
+
       - name: Cache cargo-audit binary
         id: cargo-audit-cache
         uses: actions/cache@v6
