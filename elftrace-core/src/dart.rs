@@ -534,7 +534,6 @@ pub fn resolve_dart_thread_offset(ctx: &ElfContext, thread_offset: u64) -> Optio
     if val.is_multiple_of(2) && val != 0 && (val >> 1) <= 0x10_0000 {
         return Some(format!("smi:{}", val >> 1));
     }
-
     None
 }
 
