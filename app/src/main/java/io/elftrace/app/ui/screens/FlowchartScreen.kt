@@ -561,6 +561,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     // frame later, which read as a blink from text to graph.
     var pan by remember(currentAddr) { mutableStateOf<Offset?>(null) }
     var selectedBlockId by remember(currentAddr) { mutableStateOf<Int?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var matchIndex by remember { mutableIntStateOf(0) }
     val navHistory by viewModel.flowchartNavHistory.collectAsState()
     val scope = rememberCoroutineScope()
     val entryId = remember(layouts) {

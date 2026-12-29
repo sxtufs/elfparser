@@ -129,6 +129,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(false) }
     var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
+    var symSort by remember { mutableStateOf("addr") } // "addr", "size", "name"
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
