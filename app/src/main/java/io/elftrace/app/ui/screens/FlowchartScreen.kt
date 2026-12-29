@@ -883,8 +883,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.card, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center
+                    .background(colors.card, RoundedCornerShape(8.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                contentAlignment = Alignment.TopStart
             ) {
                 // The parse is quick enough here that a spinner would flash; the
                 // card simply stays empty until the graph for this text is ready,
