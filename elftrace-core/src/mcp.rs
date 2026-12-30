@@ -440,6 +440,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_patch_string",
     "hbc_save",
     "dart_info",
+    "dart_embedded_scripts",
     "unpack_trace",
     "generate_bypass",
     "il2cpp_dump_cs",
@@ -1386,6 +1387,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hbc_patch_string" => tool_hbc_patch_string(host, args),
         "hbc_save" => tool_hbc_save(host, args),
         "dart_info" => tool_dart_info(host, args),
+        "dart_embedded_scripts" => tool_dart_embedded_scripts(host, args),
         "unpack_trace" => tool_unpack_trace(host, args),
         "generate_bypass" => tool_generate_bypass(host, args),
         "il2cpp_dump_cs" => tool_il2cpp_dump_cs(host, args),
@@ -2189,8 +2191,15 @@ fn tool_hbc_save(host: &mut Host, args: &Value) -> Result<String, String> {
 fn tool_dart_info(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx = host.context(&path)?;
-    let info = crate::dart::analyze_dart(ctx);
-    serde_json::to_string(&info).map_err(|e| e.to_string())
+    serde_json::to_string(&crate::dart::analyze_dart(ctx))
+        .map_err(|e| format!("could not serialize dart info: {e}"))
+}
+
+fn tool_dart_embedded_scripts(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::scanner::detect_embedded_scripts(ctx))
+        .map_err(|e| format!("could not serialize embedded scripts: {e}"))
 }
 
 fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
@@ -2545,16 +2554,27 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "setup_note": run.setup_note,
         "jni": run.jni.as_ref().map(|jni| {
             json!({
-                "table": jni.table,
-                "live_vm": jni.live_vm,
-                "served": jni
-                    .served
-                    .iter()
-                    .map(|(name, calls)| json!({"name": name, "calls": calls}))
-                    .collect::<Vec<_>>(),
-                "refused": jni.refused,
-            })
-        }),
+                "name": "dart_info",
+                "description": "Analyze an ELF library for embedded Flutter/Dart AOT snapshots. Extracts snapshot magic, VM hash, feature flags, package URIs, and string literals.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Path to the ELF file (e.g. libapp.so)" }
+                    },
+                    "required": []
+                }
+            }),
+            json!({
+                "name": "dart_embedded_scripts",
+                "description": "Detect contiguous embedded shell/Python/JS scripts and PEM certificates/keys inside .rodata/.data.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Path to the ELF file" }
+                    },
+                    "required": []
+                }
+            }),
         "registered_natives": run
             .registered_natives
             .iter()

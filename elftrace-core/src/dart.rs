@@ -542,6 +542,36 @@ pub fn resolve_dart_pool_offset(ctx: &ElfContext, pool_offset: u64) -> Option<St
     None
 }
 
+/// Find all Dart Object Pool (`PP`) offsets whose resolved value matches the
+/// string at `target_vaddr` (or whose label contains the exact string literal).
+pub fn find_dart_pool_offsets_for_vaddr(ctx: &ElfContext, target_vaddr: u64) -> Vec<(u64, String)> {
+    let Ok(pool) = ctx.dart_pool.read() else {
+        return Vec::new();
+    };
+    if pool.is_empty() {
+        return Vec::new();
+    }
+    let Some(needle) = ctx.get_string_at_vaddr(target_vaddr) else {
+        return Vec::new();
+    };
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let quoted = format!("\"{needle}\"");
+    let mut matches: Vec<(u64, String)> = pool
+        .iter()
+        .filter(|(_, label)| {
+            *label == &needle
+                || *label == &quoted
+                || label.ends_with(&format!(": {quoted}"))
+                || label.contains(&quoted)
+        })
+        .map(|(&off, label)| (off, label.clone()))
+        .collect();
+    matches.sort_by_key(|(off, _)| *off);
+    matches
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -319,20 +319,60 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
                 let kw_vec = unmask(masked_kw);
                 if let Ok(kw_str) = std::str::from_utf8(&kw_vec) {
                     if s_lower.contains(&kw_str.to_lowercase()) {
+                        let has_xref = !crate::xref::find_callers_to(ctx, item.vaddr).is_empty();
+                        let (final_sev, final_desc) = if has_xref {
+                            ((*sev).to_string(), (*desc).to_string())
+                        } else {
+                            (
+                                "Info".to_string(),
+                                format!("{desc} [data-only: no executable XREF]"),
+                            )
+                        };
                         findings.push(SecurityFinding {
                             category: cat.to_string(),
                             name: name.to_string(),
                             address: item.vaddr,
                             offset: item.paddr,
                             matched_value: item.string.clone(),
-                            severity: sev.to_string(),
-                            description: desc.to_string(),
+                            severity: final_sev,
+                            description: final_desc,
                         });
                         break;
                     }
                 }
             }
         }
+    }
+
+    // Embedded script / PEM blob detection in .rodata
+    for script in detect_embedded_scripts(ctx) {
+        let sev = if script.script_type == "pem_private_key"
+            || script
+                .triggers
+                .iter()
+                .any(|t| t == "nsenter" || t == "mount")
+        {
+            "High"
+        } else {
+            "Medium"
+        };
+        findings.push(SecurityFinding {
+            category: "Embedded Script".to_string(),
+            name: format!("Embedded {} ({} B)", script.script_type, script.size),
+            address: script.start,
+            offset: script.offset,
+            matched_value: script.preview.clone(),
+            severity: sev.to_string(),
+            description: if script.triggers.is_empty() {
+                format!("Contiguous {} blob in .rodata", script.script_type)
+            } else {
+                format!(
+                    "Contiguous {} blob in .rodata (triggers: {})",
+                    script.script_type,
+                    script.triggers.join(", ")
+                )
+            },
+        });
     }
 
     // Section Shannon entropy analysis.
@@ -640,6 +680,119 @@ fn dynstr_at(ctx: &ElfContext, off: u64) -> Option<String> {
         }
     }
     None
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddedScript {
+    pub script_type: String,
+    pub start: u64,
+    pub offset: u64,
+    pub end: u64,
+    pub size: usize,
+    pub preview: String,
+    pub triggers: Vec<String>,
+}
+
+/// Detect contiguous embedded shell/Python/JS scripts and PEM certificates/keys
+/// inside `.rodata` (or `.data` if `.rodata` is absent).
+pub fn detect_embedded_scripts(ctx: &ElfContext) -> Vec<EmbeddedScript> {
+    let mut out = Vec::new();
+    let Ok(obj_file) = object::File::parse(&*ctx.raw) else {
+        return out;
+    };
+    use object::{Object, ObjectSection};
+
+    let shell_triggers = [
+        "mkdir ", "mount ", "chmod ", "chcon ", "nsenter ", "pidof ", "xargs ", "rm -rf",
+        "export ", "set -e", "umount ", "ln -s",
+    ];
+
+    for section in obj_file.sections() {
+        let sec_name = section.name().unwrap_or("");
+        if sec_name != ".rodata" && sec_name != ".data" {
+            continue;
+        }
+        let Ok(data) = section.data() else {
+            continue;
+        };
+        let sec_vaddr = section.address();
+        let sec_offset = section.file_range().map(|(o, _)| o).unwrap_or(0);
+
+        let mut i = 0usize;
+        while i < data.len() {
+            let is_printable =
+                |b: u8| (0x20..=0x7e).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t');
+            if !is_printable(data[i]) {
+                i += 1;
+                continue;
+            }
+            let start_idx = i;
+            while i < data.len() && is_printable(data[i]) {
+                i += 1;
+            }
+            let len = i - start_idx;
+            if len < 128 {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&data[start_idx..i]) else {
+                continue;
+            };
+            let trimmed = text.trim_start();
+            let mut script_type: Option<&'static str> = None;
+            let mut triggers = Vec::new();
+
+            if trimmed.contains("-----BEGIN ") && trimmed.contains("-----END ") {
+                if trimmed.contains("PRIVATE KEY") {
+                    script_type = Some("pem_private_key");
+                } else {
+                    script_type = Some("pem_certificate");
+                }
+            } else if trimmed.starts_with("#!/bin/sh")
+                || trimmed.starts_with("#!/bin/bash")
+                || trimmed.starts_with("#!/system/bin/sh")
+                || trimmed.starts_with("set -e")
+            {
+                script_type = Some("shell_script");
+            } else if trimmed.starts_with("#!/usr/bin/env python")
+                || trimmed.starts_with("#!/usr/bin/python")
+            {
+                script_type = Some("python_script");
+            } else if trimmed.starts_with("#!/usr/bin/env node") {
+                script_type = Some("js_script");
+            }
+
+            for trig in shell_triggers {
+                if text.contains(trig) {
+                    triggers.push(trig.trim().to_string());
+                }
+            }
+            if script_type.is_none() && triggers.len() >= 3 && text.contains('\n') {
+                script_type = Some("shell_script");
+            }
+
+            if let Some(kind) = script_type {
+                let preview: String = trimmed.lines().take(3).collect::<Vec<_>>().join(" | ");
+                let preview = if preview.len() > 160 {
+                    format!("{}...", &preview[..160])
+                } else {
+                    preview
+                };
+                out.push(EmbeddedScript {
+                    script_type: kind.to_string(),
+                    start: sec_vaddr + start_idx as u64,
+                    offset: sec_offset + start_idx as u64,
+                    end: sec_vaddr + i as u64,
+                    size: len,
+                    preview,
+                    triggers,
+                });
+                if out.len() >= 64 {
+                    return out;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

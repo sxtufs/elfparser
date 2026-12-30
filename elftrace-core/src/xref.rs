@@ -139,6 +139,12 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
             }
         }
     }
+    for sym in ctx.syms_map.values() {
+        if !sym.sym.is_empty() && sym.size > 0 {
+            let name = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
+            sym_table.push((sym.value, sym.value + sym.size, name.to_string()));
+        }
+    }
     sym_table.sort_by_key(|s| s.0);
 
     let find_caller = |addr: u64| -> Option<String> {
@@ -266,6 +272,12 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
             &find_caller,
             &mut refs,
         );
+        if e_machine == 183 {
+            let pool_matches = crate::dart::find_dart_pool_offsets_for_vaddr(ctx, target_vaddr);
+            if !pool_matches.is_empty() {
+                collect_dart_pool_refs(&exec_regions, &pool_matches, &find_caller, &mut refs);
+            }
+        }
         refs.sort_by(|a, b| {
             a.from_address
                 .cmp(&b.from_address)
@@ -957,6 +969,84 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
         i += 1;
     }
     out
+}
+
+/// Scan ARM64 executable regions for Dart Object Pool (`PP` = `x27`) loads
+/// targeting any of `pool_matches` (`(pool_offset, label)`).
+fn collect_dart_pool_refs(
+    exec_regions: &[(u64, &[u8])],
+    pool_matches: &[(u64, String)],
+    find_caller: &dyn Fn(u64) -> Option<String>,
+    refs: &mut Vec<XRefItem>,
+) {
+    let target_map: std::collections::HashMap<u64, &str> = pool_matches
+        .iter()
+        .map(|(off, label)| (*off, label.as_str()))
+        .collect();
+
+    for &(sec_vaddr, data) in exec_regions {
+        // Track recent `add xRd, x27, #hi, lsl #12` per register: (hi_offset, ttl)
+        let mut pp_hi: [Option<(u64, u8)>; 32] = [None; 32];
+        let mut i = 0usize;
+        while i + 4 <= data.len() {
+            let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            let from_addr = sec_vaddr + i as u64;
+
+            // Decay TTLs
+            for slot in &mut pp_hi {
+                if let Some((_, ttl)) = slot {
+                    if *ttl == 0 {
+                        *slot = None;
+                    } else {
+                        *ttl -= 1;
+                    }
+                }
+            }
+
+            // 1. Direct `ldr xRt, [x27, #imm12]` (64-bit unsigned offset)
+            if (word & 0xFFC0_03E0) == 0xF940_0360 {
+                let rt = (word & 0x1F) as usize;
+                let imm = (((word >> 10) & 0xFFF) as u64) * 8;
+                if let Some(label) = target_map.get(&imm) {
+                    refs.push(XRefItem {
+                        from_address: from_addr,
+                        to_address: imm,
+                        kind: "DartPool".to_string(),
+                        instruction: format!("ldr x{rt}, [PP, #0x{imm:x}] ; {label}"),
+                        caller_func: find_caller(from_addr),
+                    });
+                }
+                pp_hi[rt] = None;
+            } else if (word & 0xFFC0_03E0) == 0x9140_0360 {
+                // 2. `add xRd, x27, #imm12, lsl #12`
+                let rd = (word & 0x1F) as usize;
+                let hi = (((word >> 10) & 0xFFF) as u64) << 12;
+                if rd < 31 {
+                    pp_hi[rd] = Some((hi, 6));
+                }
+            } else if (word & 0xFFC0_0000) == 0xF940_0000 {
+                // 3. `ldr xRt, [xRn, #imm12]` using a tracked `PP + hi` base
+                let rn = ((word >> 5) & 0x1F) as usize;
+                let rt = (word & 0x1F) as usize;
+                if let Some((hi, _)) = pp_hi[rn] {
+                    let lo = (((word >> 10) & 0xFFF) as u64) * 8;
+                    let total = hi + lo;
+                    if let Some(label) = target_map.get(&total) {
+                        refs.push(XRefItem {
+                            from_address: from_addr,
+                            to_address: total,
+                            kind: "DartPool".to_string(),
+                            instruction: format!("ldr x{rt}, [PP, #0x{total:x}] ; {label}"),
+                            caller_func: find_caller(from_addr),
+                        });
+                    }
+                }
+                pp_hi[rt] = None;
+            }
+
+            i += 4;
+        }
+    }
 }
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
