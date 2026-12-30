@@ -643,10 +643,10 @@ pub fn list_dart_libraries(ctx: &ElfContext, include_stdlib: bool) -> Vec<DartLi
                     functions: funcs
                         .into_iter()
                         .map(|f| DartFuncSummary {
-                            name: f.name,
-                            address: format!("0x{:x}", f.vaddr),
-                            size: f.size,
-                            is_closure: f.is_closure,
+                            name: f.mangled.clone(),
+                            address: format!("0x{:x}", f.ep),
+                            size: analyzer.code_size(f.idx),
+                            is_closure: f.mangled.contains("closure"),
                         })
                         .collect(),
                 })
@@ -665,10 +665,10 @@ pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDeta
                 let methods: Vec<DartFuncSummary> = funcs
                     .into_iter()
                     .map(|f| DartFuncSummary {
-                        name: f.name,
-                        address: format!("0x{:x}", f.vaddr),
-                        size: f.size,
-                        is_closure: f.is_closure,
+                        name: f.mangled.clone(),
+                        address: format!("0x{:x}", f.ep),
+                        size: analyzer.code_size(f.idx),
+                        is_closure: f.mangled.contains("closure"),
                     })
                     .collect();
                 return Some(DartClassDetail {
@@ -686,12 +686,13 @@ pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDeta
 pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunctionDetail> {
     let analyzer = open_dae_analyzer(&ctx.raw)?;
     let groups = analyzer.build_functions(true);
-    let mut found: Option<(String, String, dae::analyzer::FuncEntry)> = None;
+    let mut found: Option<(String, String, dae::analyzer::FuncEntry, u64)> = None;
     for (lib, classes) in &groups {
         for (cname, funcs) in classes {
             for f in funcs {
-                if address >= f.vaddr && address < f.vaddr.saturating_add(f.size.max(4)) {
-                    found = Some((lib.clone(), cname.clone(), f.clone()));
+                let sz = analyzer.code_size(f.idx);
+                if address >= f.ep && address < f.ep.saturating_add(sz.max(4)) {
+                    found = Some((lib.clone(), cname.clone(), f.clone(), sz));
                     break;
                 }
             }
@@ -703,21 +704,21 @@ pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunct
             break;
         }
     }
-    let (library, class_name, func) = found?;
+    let (library, class_name, func, size) = found?;
     let edges = dae::export::callgraph::collect_edges(&analyzer, &groups);
     let calls: Vec<String> = edges
         .into_iter()
-        .filter(|e| e.from == func.vaddr)
+        .filter(|e| e.from == func.ep)
         .map(|e| e.to_text)
         .collect();
     Some(DartFunctionDetail {
-        name: func.name,
+        name: func.mangled.clone(),
         library,
         class_name,
-        start: format!("0x{:x}", func.vaddr),
-        end: format!("0x{:x}", func.vaddr.saturating_add(func.size)),
-        size: func.size,
-        is_closure: func.is_closure,
+        start: format!("0x{:x}", func.ep),
+        end: format!("0x{:x}", func.ep.saturating_add(size)),
+        size,
+        is_closure: func.mangled.contains("closure"),
         calls,
     })
 }
