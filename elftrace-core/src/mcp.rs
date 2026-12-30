@@ -3960,6 +3960,15 @@ static CURRENT_NAME: Mutex<Option<String>> = Mutex::new(None);
 /// an HBC tool called with no `path` can say why the open ELF is not one.
 static CURRENT_KIND: Mutex<Option<&'static str>> = Mutex::new(None);
 
+fn io_error_message(error: &std::io::Error) -> String {
+    error
+        .to_string()
+        .split(" (os error ")
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// Record (or clear, with `None`) the file the app has open.
 pub fn set_current_file(path: Option<String>) {
     let mut current = match CURRENT_FILE.lock() {
@@ -4171,7 +4180,7 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
                 break;
             }
             Err(e) => {
-                last_err = e.to_string();
+                last_err = io_error_message(&e);
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
         }
@@ -4636,6 +4645,16 @@ mod tests {
         ));
         assert!(!requires_token_for_peer(Some(ip("192.168.1.42")), None));
         assert!(requires_token_for_peer(None, Some("secret")));
+    }
+
+    #[test]
+    fn bind_error_message_omits_platform_error_code() {
+        let error = std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "Address already in use (os error 98)",
+        );
+        let message = io_error_message(&error);
+        assert_eq!(message, "Address already in use");
     }
 
     #[test]

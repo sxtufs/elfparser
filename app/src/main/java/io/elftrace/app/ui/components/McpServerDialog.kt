@@ -366,7 +366,7 @@ private fun SettingsBody(
         }
     )
     Text(
-        "Required for LAN and other network peers. Localhost needs no token. LAN uses plain HTTP; use only trusted networks.",
+        "Required for LAN and other network peers. Localhost needs no token.",
         color = colors.textSecondary,
         fontSize = 10.sp,
         modifier = Modifier.padding(top = 4.dp)
