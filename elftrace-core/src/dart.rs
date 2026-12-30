@@ -796,7 +796,7 @@ pub fn rename_dart_prefix(
     let mut renamed_count = 0usize;
     let mut samples = Vec::new();
     for (addr, updated) in to_rename {
-        if ctx.rename_function(addr, &updated).is_ok() {
+        if ctx.rename_function(addr, &updated) {
             renamed_count += 1;
             if samples.len() < 15 {
                 samples.push(updated);
