@@ -265,7 +265,7 @@ pub fn disassemble_with_resolver_and_dart(
                     if is_dart {
                         if let Some(lo) = imm_val {
                             let full_off = hi_off.wrapping_add(lo);
-                            pp_regs.insert(dst, full_off);
+                            pp_regs.insert(dst.clone(), full_off);
                             if comment.is_none() {
                                 if let Some(res) = resolver {
                                     if let Some(desc) = res(full_off) {
@@ -278,6 +278,7 @@ pub fn disassemble_with_resolver_and_dart(
                         }
                     }
                 } else if let Some(&page) = adrp_regs.get(&src) {
+                    pp_regs.remove(&dst);
                     if let Some(off) = imm_val {
                         let target_vaddr = page + off;
                         if let Some(res) = resolver {
@@ -310,6 +311,20 @@ pub fn disassemble_with_resolver_and_dart(
                                     if let Some(res) = resolver {
                                         if let Some(s) = res(target_vaddr) {
                                             comment = Some(format!("; {}", s));
+                                        }
+                                    }
+                                }
+                            } else if is_dart && pp_regs.contains_key(&base_reg.to_lowercase()) {
+                                if let (Some(&base_off), Some(off)) =
+                                    (pp_regs.get(&base_reg.to_lowercase()), off_opt)
+                                {
+                                    let full_off = base_off.wrapping_add(off);
+                                    if let Some(res) = resolver {
+                                        if let Some(desc) = res(full_off) {
+                                            comment =
+                                                Some(format!("; Dart PP[#{full_off:#x}] {desc}"));
+                                        } else {
+                                            comment = Some(format!("; Dart PP[#{full_off:#x}]"));
                                         }
                                     }
                                 }
@@ -360,6 +375,9 @@ pub fn disassemble_with_resolver_and_dart(
                                     }
                                 }
                             }
+                        }
+                        if let Some(dst) = ops.split(',').next() {
+                            pp_regs.remove(&dst.trim().to_lowercase());
                         }
                     }
                 }
@@ -598,6 +616,30 @@ mod tests {
 
     fn a64(words: &[u32]) -> Vec<u8> {
         words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn annotates_two_instruction_dart_pool_address() {
+        let code = a64(&[0x9141_c771, 0xf947_d631]);
+        let resolver =
+            |offset| (offset == 0x71fa8).then(|| "String: \"/data/payload.sh\"".to_string());
+        let out = disassemble_with_resolver_and_dart(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&resolver),
+            false,
+            true,
+        )
+        .expect("AArch64 instructions decode");
+
+        assert_eq!(out.data.len(), 2);
+        assert_eq!(
+            out.data[1].comment.as_deref(),
+            Some("; Dart PP[#0x71fa8] String: \"/data/payload.sh\"")
+        );
     }
 
     #[test]

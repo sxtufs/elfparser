@@ -1018,7 +1018,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "dart_function_info",
-            "description": "Dart-aware function info: library, class, PC range, closure flag, and outgoing calls.",
+            "description": "Dart-aware function info: library/class metadata for named functions, or Code-object ranges for anonymous functions, plus outgoing calls.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": string_prop("Virtual address inside the Dart function")

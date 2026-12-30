@@ -602,14 +602,18 @@ pub struct DartClassDetail {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DartFunctionDetail {
-    pub name: String,
-    pub library: String,
-    pub class_name: String,
+    pub name: Option<String>,
+    pub library: Option<String>,
+    pub class_name: Option<String>,
     pub start: String,
     pub end: String,
     pub size: u64,
     pub is_closure: bool,
     pub calls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contains_pc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -686,16 +690,29 @@ pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDeta
     .flatten()
 }
 
+fn smallest_code_range_containing(
+    ranges: impl IntoIterator<Item = (u64, u64)>,
+    address: u64,
+) -> Option<(u64, u64)> {
+    ranges
+        .into_iter()
+        .filter(|(start, size)| address >= *start && address < start.saturating_add(*size))
+        .min_by_key(|(_, size)| *size)
+}
+
 pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunctionDetail> {
     with_dae_analyzer(&ctx.raw, |analyzer| {
         let groups = analyzer.build_functions(true);
-        let mut found: Option<(String, String, dae::analyzer::FuncEntry, u64)> = None;
+        let mut found: Option<(String, String, dae::analyzer::FuncEntry, u64, u64)> = None;
         for (lib, classes) in &groups {
             for (cname, funcs) in classes {
                 for f in funcs {
-                    let sz = analyzer.code_size(f.idx);
-                    if address >= f.ep && address < f.ep.saturating_add(sz.max(4)) {
-                        found = Some((lib.clone(), cname.clone(), f.clone(), sz));
+                    let Some((start_off, size)) = analyzer.code_range(f.idx) else {
+                        continue;
+                    };
+                    let start = ctx.offset_to_vaddr(start_off).unwrap_or(start_off);
+                    if address >= start && address < start.saturating_add(size) {
+                        found = Some((lib.clone(), cname.clone(), f.clone(), start, size));
                         break;
                     }
                 }
@@ -707,22 +724,51 @@ pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunct
                 break;
             }
         }
-        let (library, class_name, func, size) = found?;
-        let edges = dae::export::callgraph::collect_edges(analyzer, &groups);
-        let calls: Vec<String> = edges
-            .into_iter()
-            .filter(|e| e.from == func.ep)
-            .map(|e| e.to_text)
-            .collect();
-        Some(DartFunctionDetail {
-            name: func.mangled.clone(),
-            library,
-            class_name,
-            start: format!("0x{:x}", func.ep),
-            end: format!("0x{:x}", func.ep.saturating_add(size)),
+
+        if let Some((library, class_name, func, start, size)) = found {
+            let edges = dae::export::callgraph::collect_edges(analyzer, &groups);
+            let calls: Vec<String> = edges
+                .into_iter()
+                .filter(|e| e.from == func.ep)
+                .map(|e| e.to_text)
+                .collect();
+            return Some(DartFunctionDetail {
+                name: Some(func.mangled.clone()),
+                library: Some(library),
+                class_name: Some(class_name),
+                start: format!("0x{start:x}"),
+                end: format!("0x{:x}", start.saturating_add(size)),
+                size,
+                is_closure: func.mangled.contains("closure"),
+                calls,
+                note: None,
+                contains_pc: None,
+            });
+        }
+
+        // `build_functions` only includes Code objects associated with a Dart
+        // Function. Search the complete Code cluster so anonymous/otherwise
+        // unassociated code still has an address range in the function index.
+        smallest_code_range_containing(
+            (0..analyzer.pc_offsets.len())
+                .filter_map(|idx| analyzer.code_range(idx))
+                .map(|(start_off, size)| {
+                    let start = ctx.offset_to_vaddr(start_off).unwrap_or(start_off);
+                    (start, size)
+                }),
+            address,
+        )
+        .map(|(start, size)| DartFunctionDetail {
+            name: None,
+            library: None,
+            class_name: None,
+            start: format!("0x{start:x}"),
+            end: format!("0x{:x}", start.saturating_add(size)),
             size,
-            is_closure: func.mangled.contains("closure"),
-            calls,
+            is_closure: false,
+            calls: Vec::new(),
+            note: Some("code object with no named Function in library table".to_string()),
+            contains_pc: Some(format!("0x{address:x}")),
         })
     })
     .flatten()
@@ -1036,6 +1082,18 @@ mod tests {
     fn test_recover_dart_functions_non_flutter_returns_empty() {
         let ctx = ElfContext::stub();
         assert!(recover_dart_functions(&ctx).is_empty());
+    }
+
+    #[test]
+    fn anonymous_code_lookup_chooses_smallest_containing_range() {
+        assert_eq!(
+            smallest_code_range_containing([(0x1000, 0x100), (0x1040, 0x20)], 0x1050),
+            Some((0x1040, 0x20))
+        );
+        assert_eq!(
+            smallest_code_range_containing([(0x1000, 0x10)], 0x1010),
+            None
+        );
     }
 
     #[test]
