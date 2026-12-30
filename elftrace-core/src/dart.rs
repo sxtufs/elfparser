@@ -619,7 +619,7 @@ pub struct DartPrefixGroup {
     pub sample_functions: Vec<DartFuncSummary>,
 }
 
-fn with_dae_analyzer<T>(raw: &[u8], f: impl FnOnce(&dae::Analyzer<'_>) -> T) -> Option<T> {
+fn with_dae_analyzer<'a, T>(raw: &'a [u8], f: impl FnOnce(&dae::Analyzer<'a>) -> T) -> Option<T> {
     let s = dae::locale::messages(dae::locale::Lang::En);
     let platform = dae::cli::resolve_platform(raw, None, &s).ok()?;
     let (offs, used_fallback) = dae::platform::locate_snapshots(raw, &platform).ok()?;
@@ -768,7 +768,7 @@ pub fn group_dart_by_prefix(ctx: &ElfContext, min_count: usize) -> Vec<DartPrefi
             }
         })
         .collect();
-    groups.sort_by(|a, b| b.count.cmp(&a.count));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.count));
     groups.truncate(100);
     groups
 }

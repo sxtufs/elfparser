@@ -3147,10 +3147,8 @@ fn tool_strings(host: &mut Host, args: &Value) -> Result<String, String> {
         if item.string.chars().count() < min_length {
             continue;
         }
-        if let Some((start, end)) = section_range {
-            if item.vaddr < start || item.vaddr >= end {
-                continue;
-            }
+        if section_range.is_some_and(|(start, end)| item.vaddr < start || item.vaddr >= end) {
+            continue;
         }
         if filter_noise
             && item.string.len() >= 20
