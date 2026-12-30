@@ -4,8 +4,19 @@ use crate::patcher::{apply_quick_patch, assemble_and_patch, PatchResult, QuickPa
 use crate::xref::find_callers_to;
 use rhai::{Array, Dynamic, Engine, Map};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+const MAX_PLUGIN_NATIVE_SCAN_BYTES: usize = 512 * 1024 * 1024;
+
+fn reserve_native_scan(budget: &AtomicUsize, bytes: usize) -> bool {
+    budget
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            used.checked_add(bytes)
+                .filter(|total| *total <= MAX_PLUGIN_NATIVE_SCAN_BYTES)
+        })
+        .is_ok()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginPatch {
@@ -90,6 +101,7 @@ pub struct PluginReport {
 }
 
 const MAX_MATCHES_PER_RULE: usize = 64;
+const MAX_STRING_SEARCH_CACHE_ENTRIES: usize = 16;
 
 #[inline(never)]
 pub fn run_plugin_json(ctx: &ElfContext, plugin_json: &str) -> String {
@@ -383,13 +395,21 @@ fn execute_rhai_script(
     type StringMatch = (i64, i64, String);
     let string_search_cache: Arc<Mutex<std::collections::HashMap<String, Vec<StringMatch>>>> =
         Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let native_scan_budget = Arc::new(AtomicUsize::new(0));
+    let native_scan_budget_exhausted = Arc::new(AtomicBool::new(false));
 
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("find_bytes", move |pattern: &str| -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let mut out = Array::new();
         if let Ok(pat) = parse_ida_pattern(pattern) {
             if !pat.is_empty() {
                 let raw = &ctx_ref.raw;
+                if !reserve_native_scan(&scan_budget, raw.len().saturating_mul(pat.len())) {
+                    budget_exhausted.store(true, Ordering::Relaxed);
+                    return out;
+                }
                 let plen = pat.len();
                 let mut i = 0;
                 while i + plen <= raw.len() && out.len() < MAX_MATCHES_PER_RULE {
@@ -415,11 +435,17 @@ fn execute_rhai_script(
         out
     });
 
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("find_symbols", move |needle: &str| -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let q = needle.to_lowercase();
         let mut out = Array::new();
         if q.is_empty() {
+            return out;
+        }
+        if !reserve_native_scan(&scan_budget, ctx_ref.raw.len()) {
+            budget_exhausted.store(true, Ordering::Relaxed);
             return out;
         }
         for (&addr, sym) in &ctx_ref.syms_map {
@@ -439,6 +465,8 @@ fn execute_rhai_script(
     });
 
     let search_cache = Arc::clone(&string_search_cache);
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("find_strings", move |needle: &str| -> Array {
         let q = needle.to_lowercase();
         if q.is_empty() {
@@ -450,6 +478,10 @@ fn execute_rhai_script(
             }
         }
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        if !reserve_native_scan(&scan_budget, ctx_ref.raw.len()) {
+            budget_exhausted.store(true, Ordering::Relaxed);
+            return Array::new();
+        }
         let matches = ctx_ref
             .with_strings(|strings| {
                 let mut rows = Vec::new();
@@ -466,13 +498,21 @@ fn execute_rhai_script(
             .unwrap_or_default();
         let out = string_matches_to_array(&matches);
         if let Ok(mut cache) = search_cache.lock() {
-            cache.insert(q, matches);
+            if cache.len() < MAX_STRING_SEARCH_CACHE_ENTRIES {
+                cache.insert(q, matches);
+            }
         }
         out
     });
 
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("get_xrefs", move |addr: i64| -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        if !reserve_native_scan(&scan_budget, ctx_ref.raw.len()) {
+            budget_exhausted.store(true, Ordering::Relaxed);
+            return Array::new();
+        }
         let refs = find_callers_to(ctx_ref, addr as u64);
         let mut out = Array::new();
         for r in refs.into_iter().take(MAX_MATCHES_PER_RULE) {
@@ -489,6 +529,8 @@ fn execute_rhai_script(
         out
     });
 
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("disasm", move |addr: i64, size: i64| -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let mut out = Array::new();
@@ -497,6 +539,10 @@ fn execute_rhai_script(
         if let Some(off) = ctx_ref.vaddr_to_offset(vaddr) {
             let off = off as usize;
             if off < ctx_ref.raw.len() {
+                if !reserve_native_scan(&scan_budget, sz as usize) {
+                    budget_exhausted.store(true, Ordering::Relaxed);
+                    return out;
+                }
                 let e_machine = ctx_ref.get_info().map(|i| i.e_machine).unwrap_or(183);
                 let is_thumb = if e_machine == 40 {
                     (vaddr & 1) != 0 || crate::decompiler::find_function_range(ctx_ref, vaddr).thumb
@@ -521,8 +567,14 @@ fn execute_rhai_script(
         out
     });
 
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("find_jni_methods", move || -> Array {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        if !reserve_native_scan(&scan_budget, ctx_ref.raw.len()) {
+            budget_exhausted.store(true, Ordering::Relaxed);
+            return Array::new();
+        }
         scan_jni_native_methods(ctx_ref)
     });
 
@@ -556,8 +608,14 @@ fn execute_rhai_script(
     // a missing terminator cannot scan the whole file. Returns "" when the
     // address is unmapped. Ideal for recovering format strings / paths that a
     // `string` rule can't reach because they are built in code, not .rodata.
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("read_cstr", move |addr: i64| -> String {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        if !reserve_native_scan(&scan_budget, 4096) {
+            budget_exhausted.store(true, Ordering::Relaxed);
+            return String::new();
+        }
         ctx_ref.read_string_at(addr as u64, 4096)
     });
 
@@ -589,12 +647,18 @@ fn execute_rhai_script(
     // Reuses the same section-entropy report as the Entropy tab so plugin
     // verdicts match it exactly. -1.0 when the address is unmapped or the
     // section is not present in the report.
+    let scan_budget = Arc::clone(&native_scan_budget);
+    let budget_exhausted = Arc::clone(&native_scan_budget_exhausted);
     engine.register_fn("entropy_of", move |addr: i64| -> f64 {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let section = match ctx_ref.get_section_name_for_vaddr(addr as u64) {
             Some(s) => s,
             None => return -1.0,
         };
+        if !reserve_native_scan(&scan_budget, ctx_ref.raw.len()) {
+            budget_exhausted.store(true, Ordering::Relaxed);
+            return -1.0;
+        }
         let report = crate::scanner::calculate_entropy_report(ctx_ref);
         report
             .sections
@@ -716,6 +780,12 @@ fn execute_rhai_script(
     engine
         .run(script_src)
         .map_err(|e| format!("Rhai script error: {}", e))?;
+    if native_scan_budget_exhausted.load(Ordering::Relaxed) {
+        return Err(format!(
+            "Rhai script exceeded the {} MiB native scan budget",
+            MAX_PLUGIN_NATIVE_SCAN_BYTES / (1024 * 1024)
+        ));
+    }
 
     let out = collected.lock().map(|g| g.clone()).unwrap_or_default();
     Ok(out)
@@ -1045,6 +1115,16 @@ fn find_enclosing_symbol(ctx: &ElfContext, vaddr: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_scan_budget_is_cumulative_and_does_not_overflow() {
+        let budget = AtomicUsize::new(MAX_PLUGIN_NATIVE_SCAN_BYTES - 1);
+        assert!(reserve_native_scan(&budget, 1));
+        assert!(!reserve_native_scan(&budget, 1));
+
+        let budget = AtomicUsize::new(usize::MAX);
+        assert!(!reserve_native_scan(&budget, 1));
+    }
 
     // The `word_boundary_*` tests pin the doc on `word_boundary_contains`
     // (underscore counts as a boundary); keep them in sync with it.

@@ -15,11 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Settings and helpers for the in-app MCP server.
  *
- * The token is generated once and kept in SharedPreferences: while it is on it
- * is the only thing standing between the user's network and their binaries, so
- * it must be long, random and stable across app restarts. The token switch is
- * on by default; turning it off in the dialog's settings is what lets clients
- * connect without a header.
+ * The token is generated once and kept in SharedPreferences. It is required
+ * for non-loopback connections and remains stable across app restarts.
  */
 object McpServer {
     const val DEFAULT_PORT = 8765
@@ -34,7 +31,6 @@ object McpServer {
     private const val PREFS = "mcp_server"
     private const val KEY_TOKEN = "token"
     private const val KEY_PORT = "port"
-    private const val KEY_TOKEN_REQUIRED = "token_required"
     private const val KEY_HOME_FOLDER = "home_folder"
 
     fun token(context: Context): String {
@@ -59,16 +55,6 @@ object McpServer {
     fun port(context: Context): Int =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_PORT, DEFAULT_PORT)
-
-    /** False by default; true when the user turned the barrier on in settings. */
-    fun tokenRequired(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_TOKEN_REQUIRED, false)
-
-    fun setTokenRequired(context: Context, required: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_TOKEN_REQUIRED, required).apply()
-    }
 
     fun setPort(context: Context, port: Int) {
         require(isValidPort(port)) { "port must be $MIN_PORT..$MAX_PORT" }
@@ -127,10 +113,6 @@ object McpServer {
             context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
                 PackageManager.PERMISSION_GRANTED
         }
-
-    /** The token to hand the native server: empty means "no auth". */
-    fun activeToken(context: Context): String =
-        if (tokenRequired(context)) token(context) else ""
 
     /**
      * Wi-Fi and USB tethering first: those are the interfaces another device can

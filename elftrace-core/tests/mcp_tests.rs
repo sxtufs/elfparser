@@ -403,8 +403,8 @@ fn http_mode_answers_json_rpc_on_mcp_endpoint() {
     let response = post(address, "/nope", &body);
     assert!(response.starts_with("HTTP/1.1 404"), "{response}");
 
-    // A query string is part of the target, not the path: clients append
-    // `?token=` or their own parameters and must still reach the endpoint.
+    // A non-auth query string is part of the target, not the path, and must
+    // still reach the endpoint.
     let response = post(address, "/mcp?client=test", &body);
     assert!(
         response.starts_with("HTTP/1.1 200"),
@@ -444,7 +444,7 @@ fn post_with_auth(
 }
 
 #[test]
-fn in_app_server_requires_the_token_and_stops_on_request() {
+fn in_app_server_allows_loopback_without_token() {
     let url = mcp::start_server("127.0.0.1:0", "s3cret-token").expect("server should start");
     assert!(url.ends_with("/mcp"), "{url}");
     let address: std::net::SocketAddr = url
@@ -461,11 +461,10 @@ fn in_app_server_requires_the_token_and_stops_on_request() {
     .to_string();
 
     let response = post(address, "/mcp", &body);
-    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
-    let response = post_with_auth(address, "/mcp", &body, "http://127.0.0.1", Some("wrong"));
-    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
 
-    // A LAN browser origin is accepted once the token is right.
+    // A private-network browser Origin passes the CORS check when the request
+    // otherwise carries valid credentials.
     let response = post_with_auth(
         address,
         "/mcp",
@@ -488,8 +487,7 @@ fn in_app_server_requires_the_token_and_stops_on_request() {
     }
     assert!(refused, "listener should be closed after stop_server");
 
-    // An empty token serves without auth: the app's switch for clients that
-    // cannot send headers.
+    // Empty-token loopback listeners remain useful for local clients.
     let url = mcp::start_server("127.0.0.1:0", "").expect("tokenless server should start");
     let address: std::net::SocketAddr = url
         .trim_start_matches("http://")
@@ -501,10 +499,11 @@ fn in_app_server_requires_the_token_and_stops_on_request() {
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.contains("protocolVersion"), "{response}");
     assert!(mcp::stop_server());
+    assert!(mcp::start_server("0.0.0.0:0", "").is_err());
 }
 
 #[test]
-fn http_server_supports_cli_options_with_bearer_token() {
+fn http_server_allows_loopback_without_a_token_when_configured() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind test port");
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -519,9 +518,9 @@ fn http_server_supports_cli_options_with_bearer_token() {
     })
     .to_string();
 
-    // Without token: 401
+    // Loopback callers are exempt even when a server token is configured.
     let response = post(address, "/mcp", &body);
-    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
 
     // With token: 200
     let response = post_with_auth(

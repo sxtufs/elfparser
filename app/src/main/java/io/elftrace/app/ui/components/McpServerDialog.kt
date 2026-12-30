@@ -47,15 +47,9 @@ import kotlinx.coroutines.launch
 
 /**
  * MCP server toggle: switch and client URLs, plus a settings panel that holds
- * the port, the access token, the token switch, LAN access and the home folder.
- *
- * Copied from MT Manager's shape — a switch you flip in the app, an address to
- * paste into the client, and a secret the client may be required to send. The
- * server binds `127.0.0.1` unless LAN access is explicitly enabled in Settings;
- * the token switch is on by default and the Settings panel can turn it off for
- * clients that cannot send headers, and changes the port.
- * The home folder is the one tree the AI may read and write: the engine denies
- * every path outside it, and shared storage needs the all-files grant.
+ * the port, access token and home folder. The server binds all interfaces;
+ * loopback clients are token-exempt, while other peers must authenticate.
+ * LAN traffic uses plain HTTP, so use only trusted networks.
  */
 @Composable
 fun McpServerDialog(
@@ -71,7 +65,6 @@ fun McpServerDialog(
 
     var showSettings by remember { mutableStateOf(false) }
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
-    var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
     var portError by remember { mutableStateOf(false) }
     var homeText by remember { mutableStateOf(McpServer.homeFolder(context)) }
     var homeError by remember { mutableStateOf(false) }
@@ -81,7 +74,6 @@ fun McpServerDialog(
         url = McpServer.clientUrl(context)
         token = McpServer.token(context)
         portText = McpServer.port(context).toString()
-        tokenRequired = McpServer.tokenRequired(context)
         homeText = McpServer.homeFolder(context)
         allFilesGranted = McpServer.hasAllFilesAccess(context)
     }
@@ -129,10 +121,8 @@ fun McpServerDialog(
         if (invalid) return
         val restart = running &&
             (port != McpServer.port(context) ||
-                tokenRequired != McpServer.tokenRequired(context) ||
                 home != McpServer.homeFolder(context))
         McpServer.setPort(context, port!!)
-        McpServer.setTokenRequired(context, tokenRequired)
         McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
@@ -236,7 +226,6 @@ fun McpServerDialog(
                         portText = portText,
                         portError = portError,
                         token = token,
-                        tokenRequired = tokenRequired,
                         homeText = homeText,
                         homeError = homeError,
                         allFilesGranted = allFilesGranted,
@@ -244,7 +233,6 @@ fun McpServerDialog(
                             portText = input.filter(Char::isDigit).take(5)
                             portError = false
                         },
-                        onTokenRequiredChange = { tokenRequired = it },
                         onHomeChange = { input ->
                             homeText = input
                             homeError = false
@@ -328,12 +316,10 @@ private fun SettingsBody(
     portText: String,
     portError: Boolean,
     token: String,
-    tokenRequired: Boolean,
     homeText: String,
     homeError: Boolean,
     allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
-    onTokenRequiredChange: (Boolean) -> Unit,
     onHomeChange: (String) -> Unit,
     onRequestAllFiles: () -> Unit
 ) {
@@ -380,7 +366,7 @@ private fun SettingsBody(
         }
     )
     Text(
-        "Required for LAN connections. Localhost needs no token.",
+        "Required for LAN and other network peers. Localhost needs no token. LAN uses plain HTTP; use only trusted networks.",
         color = colors.textSecondary,
         fontSize = 10.sp,
         modifier = Modifier.padding(top = 4.dp)

@@ -2,8 +2,6 @@ package io.elftrace.app.core
 
 import android.content.Context
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,14 +11,11 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class McpServerTest {
     @Test
-    fun the_token_is_off_by_default_until_the_user_enables_it() {
+    fun the_token_is_generated_once_and_persisted() {
         val context: Context = RuntimeEnvironment.getApplication()
-        assertFalse(McpServer.tokenRequired(context))
-        assertEquals("", McpServer.activeToken(context))
-
-        McpServer.setTokenRequired(context, true)
-        assertTrue(McpServer.tokenRequired(context))
-        assertNotEquals("", McpServer.activeToken(context))
+        val token = McpServer.token(context)
+        assertTrue(token.matches(Regex("[0-9a-f]{48}")))
+        assertEquals(token, McpServer.token(context))
     }
 
     @Test

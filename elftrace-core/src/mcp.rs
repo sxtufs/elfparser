@@ -14,9 +14,9 @@
 //! calling.
 
 use std::io::{BufRead, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -50,6 +50,8 @@ const MAX_RESULT_CHARS: usize = 400_000;
 const MAX_CACHED_FILES: usize = 3;
 
 const MAX_HTTP_BODY: usize = 16 * 1024 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 32 * 1024;
+const MAX_HTTP_CONNECTIONS: usize = 32;
 
 /// Small bounded LRU keyed by canonical path. Entries are ordered most
 /// recently used first; eviction drops the value immediately, which for an
@@ -3866,17 +3868,28 @@ fn serve_listener(
     token: Option<Arc<String>>,
     stop: Option<Arc<AtomicBool>>,
 ) -> std::io::Result<()> {
+    let bind_addr = listener.local_addr()?;
+    let has_token = token
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if !has_token && !bind_addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to serve an unauthenticated MCP listener outside loopback",
+        ));
+    }
     if stop.is_some() {
         listener.set_nonblocking(true)?;
     }
     let host = Arc::new(Mutex::new(Host::new()));
+    let active_connections = Arc::new(AtomicUsize::new(0));
     loop {
         if let Some(stop) = &stop {
             if stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
         }
-        let stream = match listener.accept() {
+        let mut stream = match listener.accept() {
             Ok((stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 stream
@@ -3890,7 +3903,19 @@ fn serve_listener(
         let host = Arc::clone(&host);
         let token = token.clone();
         let stop = stop.clone();
+        if active_connections
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+                (active < MAX_HTTP_CONNECTIONS).then_some(active + 1)
+            })
+            .is_err()
+        {
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = write_response(&mut stream, 503, "too many active connections", None);
+            continue;
+        }
+        let active_connections = Arc::clone(&active_connections);
         std::thread::spawn(move || {
+            let _connection = ActiveConnection(active_connections);
             if let Err(e) = handle_connection(
                 stream,
                 &host,
@@ -3900,6 +3925,14 @@ fn serve_listener(
                 eprintln!("elftrace-mcp: connection error: {e}");
             }
         });
+    }
+}
+
+struct ActiveConnection(Arc<AtomicUsize>);
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -4118,10 +4151,10 @@ fn is_absolute_output(output: &str) -> bool {
 /// Start the in-app HTTP server on `addr` and return the client URL
 /// (`http://<bound>/mcp`).
 ///
-/// A non-empty `token` turns on auth: every request must present it as
+/// A non-empty `token` requires non-loopback peers to present it as
 /// `Authorization: Bearer <token>`, as the bare token in `Authorization`, or as
-/// `X-MCP-Token`. An empty `token` serves without auth (the app's switch for
-/// clients that cannot send headers); `running_auth` reports which mode is up.
+/// `X-MCP-Token`. Loopback peers are exempt. Empty tokens are accepted only on
+/// loopback listeners; `running_auth` reports whether a token is configured.
 /// Starting while already running stops the previous instance first.
 pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
     // Stop first, then bind. Binding first made a restart on the same port fail
@@ -4148,6 +4181,11 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
         None => return Err(format!("cannot bind {addr}: {last_err}")),
     };
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
+    if token.trim().is_empty() && !bound.ip().is_loopback() {
+        return Err(
+            "refusing to start an unauthenticated MCP listener outside loopback".to_string(),
+        );
+    }
     let url = format!("http://{bound}/mcp");
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -4203,8 +4241,6 @@ pub fn running_auth() -> Option<bool> {
 struct HttpRequest {
     method: String,
     path: String,
-    /// Everything after `?` in the request target, without the `?`.
-    query: String,
     headers: Vec<(String, String)>,
     body: String,
 }
@@ -4215,19 +4251,6 @@ impl HttpRequest {
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
-    }
-
-    /// `?token=`/`?key=`/`?access_token=` in the URL. Some clients drop their
-    /// configured headers on the first request, and a bare 401 sends them into
-    /// an OAuth flow this server does not have.
-    fn query_token(&self) -> Option<&str> {
-        self.query.split('&').find_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            match key {
-                "token" | "key" | "access_token" if !value.is_empty() => Some(value),
-                _ => None,
-            }
-        })
     }
 }
 
@@ -4246,36 +4269,21 @@ fn handle_connection(
 
     // DNS-rebinding guard from the MCP spec: a browser-originated request from a
     // foreign origin, or one whose Host names a foreign DNS name, must not
-    // reach this server. Loopback and private LAN hosts are allowed; the token
-    // is the actual gate.
+    // reach this server. Loopback clients are token-exempt; non-loopback peers
+    // must present the configured token.
     let host_allowed = request.header("host").is_some_and(local_authority);
     let origin = request.header("origin");
     let origin_allowed = host_allowed && origin.is_none_or(origin_is_local);
     let allowed_origin = origin.filter(|_| origin_allowed);
 
-    // Token auth before anything else: the in-app server may listen on Wi-Fi,
-    // where every neighbour could otherwise read the user's binaries.
-    // Loopback connections (adb forward, local apps) skip auth under wifi_only mode.
-    let is_loopback = stream
-        .peer_addr()
-        .map(|addr| addr.ip().is_loopback())
-        .unwrap_or(false);
-
-    if let Some(token_spec) = token {
-        let (strict_auth, expected) = match token_spec.strip_prefix("wifi_only:") {
-            Some(t) => (false, t),
-            None => (true, token_spec),
-        };
-        let requires_token = strict_auth || !is_loopback;
-        if requires_token && !request_has_token(&request, expected) {
+    let peer_ip = stream.peer_addr().ok().map(|addr| addr.ip());
+    if requires_token_for_peer(peer_ip, token) {
+        let token_spec = token.expect("configured token required for non-loopback peer");
+        if !request_has_token(&request, token_spec) {
             return write_response(
                 &mut stream,
                 401,
-                if strict_auth {
-                    "missing or invalid access token"
-                } else {
-                    "missing or invalid access token (required for Wi-Fi / LAN connections)"
-                },
+                "missing or invalid access token",
                 allowed_origin,
             );
         }
@@ -4305,8 +4313,22 @@ fn handle_connection(
     }
 }
 
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback(),
+        IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.to_ipv4().is_some_and(|mapped| mapped.is_loopback())
+        }
+    }
+}
+
+fn requires_token_for_peer(peer_ip: Option<IpAddr>, token: Option<&str>) -> bool {
+    token.is_some_and(|value| !value.trim().is_empty()) && !peer_ip.is_some_and(is_loopback_ip)
+}
+
 /// Accepts `Authorization: Bearer <token>`, the bare token in `Authorization`
 /// (clients whose header field is filled in by hand), and `X-MCP-Token`.
+/// Credentials in URLs are deliberately not accepted.
 fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
     let presented = request
         .header("authorization")
@@ -4321,7 +4343,6 @@ fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
             }
         })
         .or_else(|| request.header("x-mcp-token"))
-        .or_else(|| request.query_token())
         .unwrap_or_default()
         .trim();
     // Length-independent comparison so a wrong token leaks no timing signal.
@@ -4420,7 +4441,7 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpReque
             return Ok(None);
         }
         buffer.extend_from_slice(&chunk[..read]);
-        if buffer.len() > MAX_HTTP_BODY {
+        if buffer.len() > MAX_HTTP_HEADER_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "request headers too large",
@@ -4434,9 +4455,10 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpReque
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let target = parts.next().unwrap_or("/");
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let path = path.to_string();
-    let query = query.to_string();
+    let path = target
+        .split_once('?')
+        .map_or(target, |(path, _)| path)
+        .to_string();
     let headers: Vec<(String, String)> = lines
         .filter_map(|line| {
             let (key, value) = line.split_once(':')?;
@@ -4469,7 +4491,6 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpReque
     Ok(Some(HttpRequest {
         method,
         path,
-        query,
         headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     }))
@@ -4532,6 +4553,7 @@ fn write_response(
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let cors = origin
@@ -4578,7 +4600,6 @@ mod tests {
         let request = |authorization: &str| HttpRequest {
             method: "POST".into(),
             path: "/mcp".into(),
-            query: String::new(),
             headers: vec![("Authorization".into(), authorization.into())],
             body: String::new(),
         };
@@ -4588,23 +4609,33 @@ mod tests {
         assert!(request_has_token(&request("s3cret"), "s3cret"));
         assert!(!request_has_token(&request("Bearer wrong"), "s3cret"));
         assert!(!request_has_token(&request(""), "s3cret"));
-        // A token in the URL survives clients that drop their custom headers.
         let in_url = HttpRequest {
             method: "POST".into(),
             path: "/mcp".into(),
-            query: "client=app&token=s3cret".into(),
             headers: Vec::new(),
             body: String::new(),
         };
-        assert!(request_has_token(&in_url, "s3cret"));
-        assert_eq!(
-            HttpRequest {
-                query: String::new(),
-                ..in_url
-            }
-            .query_token(),
-            None
-        );
+        assert!(!request_has_token(&in_url, "s3cret"));
+    }
+
+    #[test]
+    fn token_is_required_only_for_non_loopback_peers() {
+        let ip = |value: &str| value.parse::<IpAddr>().unwrap();
+        assert!(!requires_token_for_peer(
+            Some(ip("127.0.0.1")),
+            Some("secret")
+        ));
+        assert!(!requires_token_for_peer(Some(ip("::1")), Some("secret")));
+        assert!(!requires_token_for_peer(
+            Some(ip("::ffff:127.0.0.1")),
+            Some("secret")
+        ));
+        assert!(requires_token_for_peer(
+            Some(ip("192.168.1.42")),
+            Some("secret")
+        ));
+        assert!(!requires_token_for_peer(Some(ip("192.168.1.42")), None));
+        assert!(requires_token_for_peer(None, Some("secret")));
     }
 
     #[test]
@@ -4612,7 +4643,6 @@ mod tests {
         let with_header = |value: &str| HttpRequest {
             method: "POST".into(),
             path: "/mcp".into(),
-            query: String::new(),
             headers: vec![("Authorization".into(), value.into())],
             body: String::new(),
         };
@@ -4620,6 +4650,13 @@ mod tests {
         // header at a non-char boundary used to panic the connection thread.
         assert!(!request_has_token(&with_header("ééééé"), "s3cret"));
         assert!(!request_has_token(&with_header("Béarer s3cret"), "s3cret"));
+    }
+
+    #[test]
+    fn refuses_unauthenticated_non_loopback_listener() {
+        let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+        let error = serve_http_listener(listener).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     }
 
     #[test]

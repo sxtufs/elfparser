@@ -1649,8 +1649,8 @@ unsafe fn jstring_or_null(env: &mut JNIEnv, value: String) -> jstring {
 
 /// Start the HTTP MCP server on `addr` (e.g. `0.0.0.0:8765`).
 ///
-/// An empty `token` serves without auth. Returns `{"url":"http://..."}` on
-/// success or `{"error":"..."}`.
+/// An empty `token` is allowed only for loopback listeners. Returns
+/// `{"url":"http://..."}` on success or `{"error":"..."}`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_startMcp0(
     env: JNIEnv,
