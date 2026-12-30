@@ -2553,28 +2553,20 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "constructed": run.constructed.map(hex),
         "setup_note": run.setup_note,
         "jni": run.jni.as_ref().map(|jni| {
-            json!({
+            {
                 "name": "dart_info",
                 "description": "Analyze an ELF library for embedded Flutter/Dart AOT snapshots. Extracts snapshot magic, VM hash, feature flags, package URIs, and string literals.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string", "description": "Path to the ELF file (e.g. libapp.so)" }
-                    },
-                    "required": []
-                }
-            }),
-            json!({
+                "inputSchema": object_schema(json!({
+                    "path": string_prop("Path to the ELF file (e.g. libapp.so)")
+                }), &["path"])
+            },
+            {
                 "name": "dart_embedded_scripts",
                 "description": "Detect contiguous embedded shell/Python/JS scripts and PEM certificates/keys inside .rodata/.data.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string", "description": "Path to the ELF file" }
-                    },
-                    "required": []
-                }
-            }),
+                "inputSchema": object_schema(json!({
+                    "path": string_prop("Path to the ELF file")
+                }), &["path"])
+            },
         "registered_natives": run
             .registered_natives
             .iter()
