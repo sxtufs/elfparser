@@ -835,6 +835,36 @@ pub fn lookup_dart_pool(ctx: &ElfContext, query: u64) -> Vec<DartPoolLookupResul
     if targets.is_empty() {
         targets = find_dart_pool_offsets_for_vaddr(ctx, query);
     }
+    resolve_pool_targets(ctx, targets)
+}
+
+pub fn lookup_dart_pool_by_string(
+    ctx: &ElfContext,
+    query: &str,
+    limit: usize,
+) -> Vec<DartPoolLookupResult> {
+    let q = query.to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let Ok(pool) = ctx.dart_pool.read() else {
+        return Vec::new();
+    };
+    let mut targets: Vec<(u64, String)> = pool
+        .iter()
+        .filter(|(_, v)| v.to_lowercase().contains(&q))
+        .map(|(&off, v)| (off, v.clone()))
+        .collect();
+    targets.sort_by_key(|(off, _)| *off);
+    targets.truncate(limit.clamp(1, 100));
+    drop(pool);
+    resolve_pool_targets(ctx, targets)
+}
+
+fn resolve_pool_targets(
+    ctx: &ElfContext,
+    targets: Vec<(u64, String)>,
+) -> Vec<DartPoolLookupResult> {
     if targets.is_empty() {
         return Vec::new();
     }

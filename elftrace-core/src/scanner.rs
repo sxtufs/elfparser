@@ -738,51 +738,76 @@ pub fn detect_embedded_scripts(ctx: &ElfContext) -> Vec<EmbeddedScript> {
                 continue;
             };
             let trimmed = text.trim_start();
+            let leading_ws = text.len() - trimmed.len();
             let mut script_type: Option<&'static str> = None;
             let mut triggers = Vec::new();
+            let mut match_start_rel = leading_ws;
+            let mut match_end_rel = text.len();
 
-            if trimmed.contains("-----BEGIN ") && trimmed.contains("-----END ") {
-                if trimmed.contains("PRIVATE KEY") {
-                    script_type = Some("pem_private_key");
-                } else {
-                    script_type = Some("pem_certificate");
+            if let Some(begin_rel) = text.find("-----BEGIN ") {
+                if let Some(end_rel) = text[begin_rel..].find("-----END ") {
+                    let after_end = begin_rel + end_rel;
+                    let end_line_len = text[after_end..]
+                        .find('\n')
+                        .map(|n| n + 1)
+                        .unwrap_or(text.len() - after_end);
+                    match_start_rel = begin_rel;
+                    match_end_rel = after_end + end_line_len;
+                    if text[begin_rel..match_end_rel].contains("PRIVATE KEY") {
+                        script_type = Some("pem_private_key");
+                    } else {
+                        script_type = Some("pem_certificate");
+                    }
                 }
-            } else if trimmed.starts_with("#!/bin/sh")
-                || trimmed.starts_with("#!/bin/bash")
-                || trimmed.starts_with("#!/system/bin/sh")
-                || trimmed.starts_with("set -e")
+            } else if let Some(pos) = text
+                .find("#!/bin/sh")
+                .or_else(|| text.find("#!/bin/bash"))
+                .or_else(|| text.find("#!/system/bin/sh"))
+                .or_else(|| text.find("set -e"))
             {
+                match_start_rel = pos;
                 script_type = Some("shell_script");
-            } else if trimmed.starts_with("#!/usr/bin/env python")
-                || trimmed.starts_with("#!/usr/bin/python")
+            } else if let Some(pos) = text
+                .find("#!/usr/bin/env python")
+                .or_else(|| text.find("#!/usr/bin/python"))
             {
+                match_start_rel = pos;
                 script_type = Some("python_script");
-            } else if trimmed.starts_with("#!/usr/bin/env node") {
+            } else if let Some(pos) = text.find("#!/usr/bin/env node") {
+                match_start_rel = pos;
                 script_type = Some("js_script");
             }
 
+            let matched_text = &text[match_start_rel..match_end_rel];
             for trig in shell_triggers {
-                if text.contains(trig) {
+                if matched_text.contains(trig) {
                     triggers.push(trig.trim().to_string());
                 }
             }
-            if script_type.is_none() && triggers.len() >= 3 && text.contains('\n') {
+            if script_type.is_none() && triggers.len() >= 3 && matched_text.contains('\n') {
                 script_type = Some("shell_script");
             }
 
             if let Some(kind) = script_type {
-                let preview: String = trimmed.lines().take(3).collect::<Vec<_>>().join(" | ");
+                let preview: String = matched_text
+                    .trim_start()
+                    .lines()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 let preview = if preview.len() > 160 {
                     format!("{}...", &preview[..160])
                 } else {
                     preview
                 };
+                let actual_start = start_idx + match_start_rel;
+                let actual_end = start_idx + match_end_rel;
                 out.push(EmbeddedScript {
                     script_type: kind.to_string(),
-                    start: sec_vaddr + start_idx as u64,
-                    offset: sec_offset + start_idx as u64,
-                    end: sec_vaddr + i as u64,
-                    size: len,
+                    start: sec_vaddr + actual_start as u64,
+                    offset: sec_offset + actual_start as u64,
+                    end: sec_vaddr + actual_end as u64,
+                    size: actual_end - actual_start,
                     preview,
                     triggers,
                 });

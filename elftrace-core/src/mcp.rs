@@ -447,6 +447,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "dart_group_by_prefix",
     "dart_rename_prefix",
     "dart_pool_lookup",
+    "dart_pool_lookup_by_string",
     "dart_ffi_map",
     "unpack_trace",
     "generate_bypass",
@@ -1466,6 +1467,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "dart_group_by_prefix" => tool_dart_group_by_prefix(host, args),
         "dart_rename_prefix" => tool_dart_rename_prefix(host, args),
         "dart_pool_lookup" => tool_dart_pool_lookup(host, args),
+        "dart_pool_lookup_by_string" => tool_dart_pool_lookup_by_string(host, args),
         "dart_ffi_map" => tool_dart_ffi_map(host, args),
         "unpack_trace" => tool_unpack_trace(host, args),
         "generate_bypass" => tool_generate_bypass(host, args),
@@ -2348,6 +2350,18 @@ fn tool_dart_pool_lookup(host: &mut Host, args: &Value) -> Result<String, String
     let ctx = host.context(&path)?;
     serde_json::to_string(&crate::dart::lookup_dart_pool(ctx, address))
         .map_err(|e| format!("could not serialize dart pool lookup: {e}"))
+}
+
+fn tool_dart_pool_lookup_by_string(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'query'".to_string())?;
+    let limit = optional_usize(args, "limit", 10)?;
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::dart::lookup_dart_pool_by_string(ctx, query, limit))
+        .map_err(|e| format!("could not serialize dart pool string lookup: {e}"))
 }
 
 fn tool_dart_ffi_map(host: &mut Host, args: &Value) -> Result<String, String> {
