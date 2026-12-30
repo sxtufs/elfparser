@@ -2744,14 +2744,19 @@ fn disassemble_at(
         ctx.get_string_at_vaddr(v)
             .map(|s| crate::decompiler::c_string_literal(&s))
     };
-    crate::disasm::disassemble_with_resolver(
+    let is_dart = ctx
+        .syms_map
+        .values()
+        .any(|s| s.sym.contains("_kDartVmSnapshot") || s.sym.contains("_kDartIsolateSnapshot"));
+    crate::disasm::disassemble_with_resolver_and_dart(
         code_slice,
         vaddr,
         clamped,
         e_machine,
-        is_thumb,
+        thumb,
         Some(&resolver),
         is_jni,
+        is_dart,
     )
 }
 
