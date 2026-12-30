@@ -2753,7 +2753,7 @@ fn disassemble_at(
         vaddr,
         clamped,
         e_machine,
-        thumb,
+        is_thumb,
         Some(&resolver),
         is_jni,
         is_dart,
