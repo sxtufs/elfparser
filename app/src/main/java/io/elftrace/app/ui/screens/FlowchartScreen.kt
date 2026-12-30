@@ -886,19 +886,15 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(colors.card, RoundedCornerShape(8.dp))
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                contentAlignment = Alignment.TopStart
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
             ) {
-                // The parse is quick enough here that a spinner would flash; the
-                // card simply stays empty until the graph for this text is ready,
-                // and the raw block dump is only shown when that is the whole result.
                 if (currentAddr != 0L && ready != null) {
                     Text(
-                        text = flowchartText,
+                        text = "No control flow graph available",
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
