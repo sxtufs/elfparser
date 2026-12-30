@@ -984,6 +984,13 @@ fn tool_definitions() -> Value {
             }), &["path"])
         },
         {
+            "name": "dart_embedded_scripts",
+            "description": "Detect contiguous embedded shell/Python/JS scripts and PEM certificates/keys inside .rodata/.data.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
             "name": "unpack_trace",
             "description": "Emulate library initialization (.init_array constructors and JNI_OnLoad) to trace native unpackers and dump decrypted in-memory DEX/ELF payloads.",
             "inputSchema": object_schema(json!({
@@ -2553,20 +2560,17 @@ fn tool_emulate_function(host: &mut Host, args: &Value) -> Result<String, String
         "constructed": run.constructed.map(hex),
         "setup_note": run.setup_note,
         "jni": run.jni.as_ref().map(|jni| {
-            {
-                "name": "dart_info",
-                "description": "Analyze an ELF library for embedded Flutter/Dart AOT snapshots. Extracts snapshot magic, VM hash, feature flags, package URIs, and string literals.",
-                "inputSchema": object_schema(json!({
-                    "path": string_prop("Path to the ELF file (e.g. libapp.so)")
-                }), &["path"])
-            },
-            {
-                "name": "dart_embedded_scripts",
-                "description": "Detect contiguous embedded shell/Python/JS scripts and PEM certificates/keys inside .rodata/.data.",
-                "inputSchema": object_schema(json!({
-                    "path": string_prop("Path to the ELF file")
-                }), &["path"])
-            },
+            json!({
+                "table": jni.table,
+                "live_vm": jni.live_vm,
+                "served": jni
+                    .served
+                    .iter()
+                    .map(|(name, calls)| json!({"name": name, "calls": calls}))
+                    .collect::<Vec<_>>(),
+                "refused": jni.refused,
+            })
+        }),
         "registered_natives": run
             .registered_natives
             .iter()
