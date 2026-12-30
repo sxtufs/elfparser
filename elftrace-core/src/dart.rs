@@ -619,7 +619,7 @@ pub struct DartPrefixGroup {
     pub sample_functions: Vec<DartFuncSummary>,
 }
 
-fn with_dae_analyzer<'a, T>(raw: &'a [u8], f: impl FnOnce(&dae::Analyzer<'a>) -> T) -> Option<T> {
+fn with_dae_analyzer<T>(raw: &[u8], f: impl FnOnce(&dae::Analyzer<'_>) -> T) -> Option<T> {
     let s = dae::locale::messages(dae::locale::Lang::En);
     let platform = dae::cli::resolve_platform(raw, None, &s).ok()?;
     let (offs, used_fallback) = dae::platform::locate_snapshots(raw, &platform).ok()?;
