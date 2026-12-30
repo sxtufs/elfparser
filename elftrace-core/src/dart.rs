@@ -768,6 +768,217 @@ pub fn group_dart_by_prefix(ctx: &ElfContext, min_count: usize) -> Vec<DartPrefi
     groups
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartRenameResult {
+    pub old_prefix: String,
+    pub new_prefix: String,
+    pub renamed_count: usize,
+    pub samples: Vec<String>,
+}
+
+pub fn rename_dart_prefix(
+    ctx: &mut ElfContext,
+    old_prefix: &str,
+    new_prefix: &str,
+) -> DartRenameResult {
+    let mut renamed_count = 0usize;
+    let mut samples = Vec::new();
+    for sym in ctx.syms_map.values_mut() {
+        let current = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
+        if let Some(rest) = current.strip_prefix(old_prefix) {
+            let updated = format!("{new_prefix}{rest}");
+            sym.sym = updated.clone();
+            sym.demangled = Some(updated.clone());
+            renamed_count += 1;
+            if samples.len() < 15 {
+                samples.push(updated);
+            }
+        }
+    }
+    if renamed_count > 0 {
+        ctx.revision = ctx.revision.saturating_add(1);
+    }
+    DartRenameResult {
+        old_prefix: old_prefix.to_string(),
+        new_prefix: new_prefix.to_string(),
+        renamed_count,
+        samples,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartPoolCodeRef {
+    pub address: String,
+    pub function: Option<String>,
+    pub instruction: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartPoolLookupResult {
+    pub pool_offset: String,
+    pub value: String,
+    pub code_refs: Vec<DartPoolCodeRef>,
+}
+
+pub fn lookup_dart_pool(ctx: &ElfContext, query: u64) -> Vec<DartPoolLookupResult> {
+    let mut targets: Vec<(u64, String)> = Vec::new();
+    if let Ok(pool) = ctx.dart_pool.read() {
+        if let Some(val) = pool.get(&query) {
+            targets.push((query, val.clone()));
+        }
+    }
+    if targets.is_empty() {
+        targets = find_dart_pool_offsets_for_vaddr(ctx, query);
+    }
+    if targets.is_empty() {
+        return Vec::new();
+    }
+
+    let Ok(obj_file) = object::File::parse(&*ctx.raw) else {
+        return Vec::new();
+    };
+    use object::{Object, ObjectSegment};
+    let mut exec_regions: Vec<(u64, &[u8])> = Vec::new();
+    for segment in obj_file.segments() {
+        if let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() {
+            if (p_flags.0 & 1) != 0 {
+                if let Ok(data) = segment.data() {
+                    if !data.is_empty() {
+                        exec_regions.push((segment.address(), data));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut sym_table: Vec<(u64, u64, String)> = ctx
+        .syms_map
+        .values()
+        .filter(|s| !s.sym.is_empty() && s.size > 0)
+        .map(|s| {
+            let name = s.demangled.as_deref().unwrap_or(s.sym.as_str());
+            (s.value, s.value + s.size, name.to_string())
+        })
+        .collect();
+    sym_table.sort_by_key(|s| s.0);
+    let find_caller = |addr: u64| -> Option<String> {
+        sym_table
+            .binary_search_by(|(start, end, _)| {
+                if addr < *start {
+                    std::cmp::Ordering::Greater
+                } else if addr >= *end {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .ok()
+            .map(|idx| sym_table[idx].2.clone())
+    };
+
+    let target_map: std::collections::HashMap<u64, String> = targets.iter().cloned().collect();
+    let mut refs_by_off: std::collections::HashMap<u64, Vec<DartPoolCodeRef>> =
+        std::collections::HashMap::new();
+
+    for &(sec_vaddr, data) in &exec_regions {
+        let mut pp_hi: [Option<(u64, u8)>; 32] = [None; 32];
+        let mut i = 0usize;
+        while i + 4 <= data.len() {
+            let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            let from_addr = sec_vaddr + i as u64;
+            for slot in &mut pp_hi {
+                if let Some((_, ttl)) = slot {
+                    if *ttl == 0 {
+                        *slot = None;
+                    } else {
+                        *ttl -= 1;
+                    }
+                }
+            }
+            if (word & 0xFFC0_03E0) == 0xF940_0360 {
+                let rt = (word & 0x1F) as usize;
+                let imm = (((word >> 10) & 0xFFF) as u64) * 8;
+                if target_map.contains_key(&imm) {
+                    refs_by_off.entry(imm).or_default().push(DartPoolCodeRef {
+                        address: format!("0x{from_addr:x}"),
+                        function: find_caller(from_addr),
+                        instruction: format!("ldr x{rt}, [PP, #0x{imm:x}]"),
+                    });
+                }
+                pp_hi[rt] = None;
+            } else if (word & 0xFFC0_03E0) == 0x9140_0360 {
+                let rd = (word & 0x1F) as usize;
+                let hi = (((word >> 10) & 0xFFF) as u64) << 12;
+                if rd < 31 {
+                    pp_hi[rd] = Some((hi, 6));
+                }
+            } else if (word & 0xFFC0_0000) == 0xF940_0000 {
+                let rn = ((word >> 5) & 0x1F) as usize;
+                let rt = (word & 0x1F) as usize;
+                if let Some((hi, _)) = pp_hi[rn] {
+                    let lo = (((word >> 10) & 0xFFF) as u64) * 8;
+                    let total = hi + lo;
+                    if target_map.contains_key(&total) {
+                        refs_by_off.entry(total).or_default().push(DartPoolCodeRef {
+                            address: format!("0x{from_addr:x}"),
+                            function: find_caller(from_addr),
+                            instruction: format!("ldr x{rt}, [PP, #0x{total:x}]"),
+                        });
+                    }
+                }
+                pp_hi[rt] = None;
+            }
+            i += 4;
+        }
+    }
+
+    targets
+        .into_iter()
+        .map(|(off, value)| DartPoolLookupResult {
+            pool_offset: format!("0x{off:x}"),
+            value,
+            code_refs: refs_by_off.remove(&off).unwrap_or_default(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartFfiEntry {
+    pub pool_offset: String,
+    pub symbol_or_lib: String,
+    pub callers: Vec<DartPoolCodeRef>,
+}
+
+pub fn map_dart_ffi(ctx: &ElfContext) -> Vec<DartFfiEntry> {
+    let Ok(pool) = ctx.dart_pool.read() else {
+        return Vec::new();
+    };
+    let mut ffi_offsets: Vec<u64> = pool
+        .iter()
+        .filter(|(_, v)| {
+            v.contains(".so")
+                || v.contains("DynamicLibrary")
+                || v.contains("Ffi")
+                || v.contains("lookupFunction")
+        })
+        .map(|(&off, _)| off)
+        .collect();
+    ffi_offsets.sort_unstable();
+    ffi_offsets.truncate(100);
+
+    let mut out = Vec::new();
+    for off in ffi_offsets {
+        for res in lookup_dart_pool(ctx, off) {
+            out.push(DartFfiEntry {
+                pool_offset: res.pool_offset,
+                symbol_or_lib: res.value,
+                callers: res.code_refs,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

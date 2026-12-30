@@ -445,6 +445,9 @@ pub const TOOL_NAMES: &[&str] = &[
     "dart_class",
     "dart_function_info",
     "dart_group_by_prefix",
+    "dart_rename_prefix",
+    "dart_pool_lookup",
+    "dart_ffi_map",
     "unpack_trace",
     "generate_bypass",
     "il2cpp_dump_cs",
@@ -1029,6 +1032,30 @@ fn tool_definitions() -> Value {
             }), &["path"])
         },
         {
+            "name": "dart_rename_prefix",
+            "description": "Batch-rename all recovered Dart symbols sharing a prefix (e.g. Ikr_ -> CertInstaller_) in memory.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "old_prefix": string_prop("Existing symbol prefix to match"),
+                "new_prefix": string_prop("Replacement prefix")
+            }), &["path", "old_prefix", "new_prefix"])
+        },
+        {
+            "name": "dart_pool_lookup",
+            "description": "Look up a Dart Object Pool (PP) offset or string/data address and list all referencing code PCs.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": string_prop("Pool offset (e.g. 0x290) or string/data virtual address")
+            }), &["path", "address"])
+        },
+        {
+            "name": "dart_ffi_map",
+            "description": "Map Dart Object Pool FFI/DynamicLibrary/.so references to the Dart functions that call them.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
             "name": "unpack_trace",
             "description": "Emulate library initialization (.init_array constructors and JNI_OnLoad) to trace native unpackers and dump decrypted in-memory DEX/ELF payloads.",
             "inputSchema": object_schema(json!({
@@ -1437,6 +1464,9 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "dart_class" => tool_dart_class(host, args),
         "dart_function_info" => tool_dart_function_info(host, args),
         "dart_group_by_prefix" => tool_dart_group_by_prefix(host, args),
+        "dart_rename_prefix" => tool_dart_rename_prefix(host, args),
+        "dart_pool_lookup" => tool_dart_pool_lookup(host, args),
+        "dart_ffi_map" => tool_dart_ffi_map(host, args),
         "unpack_trace" => tool_unpack_trace(host, args),
         "generate_bypass" => tool_generate_bypass(host, args),
         "il2cpp_dump_cs" => tool_il2cpp_dump_cs(host, args),
@@ -2293,6 +2323,38 @@ fn tool_dart_group_by_prefix(host: &mut Host, args: &Value) -> Result<String, St
     let ctx = host.context(&path)?;
     serde_json::to_string(&crate::dart::group_dart_by_prefix(ctx, min_count))
         .map_err(|e| format!("could not serialize dart prefix groups: {e}"))
+}
+
+fn tool_dart_rename_prefix(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let old_prefix = args
+        .get("old_prefix")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'old_prefix'".to_string())?;
+    let new_prefix = args
+        .get("new_prefix")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'new_prefix'".to_string())?;
+    let ctx = host.context_mut(&path)?;
+    serde_json::to_string(&crate::dart::rename_dart_prefix(
+        ctx, old_prefix, new_prefix,
+    ))
+    .map_err(|e| format!("could not serialize dart rename result: {e}"))
+}
+
+fn tool_dart_pool_lookup(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::dart::lookup_dart_pool(ctx, address))
+        .map_err(|e| format!("could not serialize dart pool lookup: {e}"))
+}
+
+fn tool_dart_ffi_map(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::dart::map_dart_ffi(ctx))
+        .map_err(|e| format!("could not serialize dart ffi map: {e}"))
 }
 
 fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
