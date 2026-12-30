@@ -619,28 +619,51 @@ pub struct DartPrefixGroup {
     pub sample_functions: Vec<DartFuncSummary>,
 }
 
-fn open_dae_analyzer(raw: &[u8]) -> Option<dae::Analyzer<'_>> {
+fn with_dae_analyzer<T>(raw: &[u8], f: impl FnOnce(&dae::Analyzer<'_>) -> T) -> Option<T> {
     let s = dae::locale::messages(dae::locale::Lang::En);
     let platform = dae::cli::resolve_platform(raw, None, &s).ok()?;
     let (offs, used_fallback) = dae::platform::locate_snapshots(raw, &platform).ok()?;
     let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
-    dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback).ok()
+    let analyzer = dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback).ok()?;
+    Some(f(&analyzer))
 }
 
 pub fn list_dart_libraries(ctx: &ElfContext, include_stdlib: bool) -> Vec<DartLibraryInfo> {
-    let Some(analyzer) = open_dae_analyzer(&ctx.raw) else {
-        return Vec::new();
-    };
-    let groups = analyzer.build_functions(include_stdlib);
-    groups
-        .into_iter()
-        .map(|(uri, classes)| DartLibraryInfo {
-            uri,
-            classes: classes
-                .into_iter()
-                .map(|(cname, funcs)| DartClassSummary {
-                    name: cname,
-                    functions: funcs
+    with_dae_analyzer(&ctx.raw, |analyzer| {
+        let groups = analyzer.build_functions(include_stdlib);
+        groups
+            .into_iter()
+            .map(|(uri, classes)| DartLibraryInfo {
+                uri,
+                classes: classes
+                    .into_iter()
+                    .map(|(cname, funcs)| DartClassSummary {
+                        name: cname,
+                        functions: funcs
+                            .into_iter()
+                            .map(|f| DartFuncSummary {
+                                name: f.mangled.clone(),
+                                address: format!("0x{:x}", f.ep),
+                                size: analyzer.code_size(f.idx),
+                                is_closure: f.mangled.contains("closure"),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDetail> {
+    let q = query.to_lowercase();
+    with_dae_analyzer(&ctx.raw, |analyzer| {
+        let groups = analyzer.build_functions(true);
+        for (lib, classes) in groups {
+            for (cname, funcs) in classes {
+                if cname.to_lowercase() == q || cname.to_lowercase().contains(&q) {
+                    let methods: Vec<DartFuncSummary> = funcs
                         .into_iter()
                         .map(|f| DartFuncSummary {
                             name: f.mangled.clone(),
@@ -648,51 +671,35 @@ pub fn list_dart_libraries(ctx: &ElfContext, include_stdlib: bool) -> Vec<DartLi
                             size: analyzer.code_size(f.idx),
                             is_closure: f.mangled.contains("closure"),
                         })
-                        .collect(),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDetail> {
-    let analyzer = open_dae_analyzer(&ctx.raw)?;
-    let q = query.to_lowercase();
-    let groups = analyzer.build_functions(true);
-    for (lib, classes) in groups {
-        for (cname, funcs) in classes {
-            if cname.to_lowercase() == q || cname.to_lowercase().contains(&q) {
-                let methods: Vec<DartFuncSummary> = funcs
-                    .into_iter()
-                    .map(|f| DartFuncSummary {
-                        name: f.mangled.clone(),
-                        address: format!("0x{:x}", f.ep),
-                        size: analyzer.code_size(f.idx),
-                        is_closure: f.mangled.contains("closure"),
-                    })
-                    .collect();
-                return Some(DartClassDetail {
-                    name: cname,
-                    library: lib,
-                    method_count: methods.len(),
-                    methods,
-                });
+                        .collect();
+                    return Some(DartClassDetail {
+                        name: cname,
+                        library: lib,
+                        method_count: methods.len(),
+                        methods,
+                    });
+                }
             }
         }
-    }
-    None
+        None
+    })
+    .flatten()
 }
 
 pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunctionDetail> {
-    let analyzer = open_dae_analyzer(&ctx.raw)?;
-    let groups = analyzer.build_functions(true);
-    let mut found: Option<(String, String, dae::analyzer::FuncEntry, u64)> = None;
-    for (lib, classes) in &groups {
-        for (cname, funcs) in classes {
-            for f in funcs {
-                let sz = analyzer.code_size(f.idx);
-                if address >= f.ep && address < f.ep.saturating_add(sz.max(4)) {
-                    found = Some((lib.clone(), cname.clone(), f.clone(), sz));
+    with_dae_analyzer(&ctx.raw, |analyzer| {
+        let groups = analyzer.build_functions(true);
+        let mut found: Option<(String, String, dae::analyzer::FuncEntry, u64)> = None;
+        for (lib, classes) in &groups {
+            for (cname, funcs) in classes {
+                for f in funcs {
+                    let sz = analyzer.code_size(f.idx);
+                    if address >= f.ep && address < f.ep.saturating_add(sz.max(4)) {
+                        found = Some((lib.clone(), cname.clone(), f.clone(), sz));
+                        break;
+                    }
+                }
+                if found.is_some() {
                     break;
                 }
             }
@@ -700,27 +707,25 @@ pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunct
                 break;
             }
         }
-        if found.is_some() {
-            break;
-        }
-    }
-    let (library, class_name, func, size) = found?;
-    let edges = dae::export::callgraph::collect_edges(&analyzer, &groups);
-    let calls: Vec<String> = edges
-        .into_iter()
-        .filter(|e| e.from == func.ep)
-        .map(|e| e.to_text)
-        .collect();
-    Some(DartFunctionDetail {
-        name: func.mangled.clone(),
-        library,
-        class_name,
-        start: format!("0x{:x}", func.ep),
-        end: format!("0x{:x}", func.ep.saturating_add(size)),
-        size,
-        is_closure: func.mangled.contains("closure"),
-        calls,
+        let (library, class_name, func, size) = found?;
+        let edges = dae::export::callgraph::collect_edges(analyzer, &groups);
+        let calls: Vec<String> = edges
+            .into_iter()
+            .filter(|e| e.from == func.ep)
+            .map(|e| e.to_text)
+            .collect();
+        Some(DartFunctionDetail {
+            name: func.mangled.clone(),
+            library,
+            class_name,
+            start: format!("0x{:x}", func.ep),
+            end: format!("0x{:x}", func.ep.saturating_add(size)),
+            size,
+            is_closure: func.mangled.contains("closure"),
+            calls,
+        })
     })
+    .flatten()
 }
 
 pub fn group_dart_by_prefix(ctx: &ElfContext, min_count: usize) -> Vec<DartPrefixGroup> {
@@ -781,22 +786,22 @@ pub fn rename_dart_prefix(
     old_prefix: &str,
     new_prefix: &str,
 ) -> DartRenameResult {
-    let mut renamed_count = 0usize;
-    let mut samples = Vec::new();
-    for sym in ctx.syms_map.values_mut() {
+    let mut to_rename: Vec<(u64, String)> = Vec::new();
+    for (&addr, sym) in &ctx.syms_map {
         let current = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
         if let Some(rest) = current.strip_prefix(old_prefix) {
-            let updated = format!("{new_prefix}{rest}");
-            sym.sym = updated.clone();
-            sym.demangled = Some(updated.clone());
+            to_rename.push((addr, format!("{new_prefix}{rest}")));
+        }
+    }
+    let mut renamed_count = 0usize;
+    let mut samples = Vec::new();
+    for (addr, updated) in to_rename {
+        if ctx.rename_function(addr, &updated).is_ok() {
             renamed_count += 1;
             if samples.len() < 15 {
                 samples.push(updated);
             }
         }
-    }
-    if renamed_count > 0 {
-        ctx.revision = ctx.revision.saturating_add(1);
     }
     DartRenameResult {
         old_prefix: old_prefix.to_string(),

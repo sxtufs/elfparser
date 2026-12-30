@@ -3132,6 +3132,13 @@ fn tool_strings(host: &mut Host, args: &Value) -> Result<String, String> {
     let min_length = optional_usize(args, "min_length", 4)?;
     let limit = optional_usize(args, "limit", 200)?.min(5000);
     let ctx = host.context(&path)?;
+    let section_range: Option<(u64, u64)> = section_filter.as_deref().and_then(|sec_name| {
+        use object::{Object, ObjectSection};
+        let obj = object::File::parse(&*ctx.raw).ok()?;
+        obj.sections()
+            .find(|s| s.name().ok() == Some(sec_name))
+            .map(|s| (s.address(), s.address().saturating_add(s.size())))
+    });
     let data = ctx.extract_strings()?;
 
     let mut matched = 0usize;
@@ -3140,8 +3147,8 @@ fn tool_strings(host: &mut Host, args: &Value) -> Result<String, String> {
         if item.string.chars().count() < min_length {
             continue;
         }
-        if let Some(sec) = &section_filter {
-            if item.section != *sec {
+        if let Some((start, end)) = section_range {
+            if item.vaddr < start || item.vaddr >= end {
                 continue;
             }
         }
