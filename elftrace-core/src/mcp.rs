@@ -441,6 +441,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_save",
     "dart_info",
     "dart_embedded_scripts",
+    "dart_libraries",
+    "dart_class",
+    "dart_function_info",
+    "dart_group_by_prefix",
     "unpack_trace",
     "generate_bypass",
     "il2cpp_dump_cs",
@@ -558,7 +562,9 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "filter": string_prop("Optional case-insensitive substring, e.g. 'http' or 'license'"),
                 "min_length": int_prop("Minimum string length (default 4)"),
-                "limit": int_prop("Maximum strings to return (default 200, max 5000)")
+                "limit": int_prop("Maximum strings to return (default 200, max 5000)"),
+                "section": string_prop("Optional section name filter, e.g. '.rodata'"),
+                "filter_noise": { "type": "boolean", "description": "Skip long base64/identifier-like table strings (default false)" }
             }), &["path"])
         },
         {
@@ -991,6 +997,38 @@ fn tool_definitions() -> Value {
             }), &["path"])
         },
         {
+            "name": "dart_libraries",
+            "description": "List Dart libraries, classes, and functions recovered from a Flutter libapp.so snapshot.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "include_stdlib": { "type": "boolean", "description": "Include dart:* stdlib libraries (default false)" }
+            }), &["path"])
+        },
+        {
+            "name": "dart_class",
+            "description": "Inspect a Dart class by name (or substring) and list its recovered methods.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "name": string_prop("Class name or substring")
+            }), &["path", "name"])
+        },
+        {
+            "name": "dart_function_info",
+            "description": "Dart-aware function info: library, class, PC range, closure flag, and outgoing calls.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": string_prop("Virtual address inside the Dart function")
+            }), &["path", "address"])
+        },
+        {
+            "name": "dart_group_by_prefix",
+            "description": "Group recovered Dart symbols by module/obfuscated prefix (e.g. Ikr, Sfq, Ocq) with counts and samples.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "min_count": int_prop("Minimum functions per prefix group (default 2)")
+            }), &["path"])
+        },
+        {
             "name": "unpack_trace",
             "description": "Emulate library initialization (.init_array constructors and JNI_OnLoad) to trace native unpackers and dump decrypted in-memory DEX/ELF payloads.",
             "inputSchema": object_schema(json!({
@@ -1395,6 +1433,10 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "hbc_save" => tool_hbc_save(host, args),
         "dart_info" => tool_dart_info(host, args),
         "dart_embedded_scripts" => tool_dart_embedded_scripts(host, args),
+        "dart_libraries" => tool_dart_libraries(host, args),
+        "dart_class" => tool_dart_class(host, args),
+        "dart_function_info" => tool_dart_function_info(host, args),
+        "dart_group_by_prefix" => tool_dart_group_by_prefix(host, args),
         "unpack_trace" => tool_unpack_trace(host, args),
         "generate_bypass" => tool_generate_bypass(host, args),
         "il2cpp_dump_cs" => tool_il2cpp_dump_cs(host, args),
@@ -2209,6 +2251,50 @@ fn tool_dart_embedded_scripts(host: &mut Host, args: &Value) -> Result<String, S
         .map_err(|e| format!("could not serialize embedded scripts: {e}"))
 }
 
+fn tool_dart_libraries(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let include_stdlib = args
+        .get("include_stdlib")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::dart::list_dart_libraries(ctx, include_stdlib))
+        .map_err(|e| format!("could not serialize dart libraries: {e}"))
+}
+
+fn tool_dart_class(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'name'".to_string())?;
+    let ctx = host.context(&path)?;
+    match crate::dart::inspect_dart_class(ctx, name) {
+        Some(detail) => serde_json::to_string(&detail)
+            .map_err(|e| format!("could not serialize dart class: {e}")),
+        None => Err(format!("no Dart class matching '{name}'")),
+    }
+}
+
+fn tool_dart_function_info(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx = host.context(&path)?;
+    match crate::dart::inspect_dart_function(ctx, address) {
+        Some(detail) => serde_json::to_string(&detail)
+            .map_err(|e| format!("could not serialize dart function info: {e}")),
+        None => Err(format!("no Dart function at 0x{address:x}")),
+    }
+}
+
+fn tool_dart_group_by_prefix(host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let min_count = optional_usize(args, "min_count", 2)?;
+    let ctx = host.context(&path)?;
+    serde_json::to_string(&crate::dart::group_dart_by_prefix(ctx, min_count))
+        .map_err(|e| format!("could not serialize dart prefix groups: {e}"))
+}
+
 fn tool_unpack_trace(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx = host.context(&path)?;
@@ -2976,6 +3062,11 @@ fn tool_entropy(host: &mut Host, args: &Value) -> Result<String, String> {
 fn tool_strings(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let filter = optional_string(args, "filter").map(|f| f.to_lowercase());
+    let section_filter = optional_string(args, "section");
+    let filter_noise = args
+        .get("filter_noise")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let min_length = optional_usize(args, "min_length", 4)?;
     let limit = optional_usize(args, "limit", 200)?.min(5000);
     let ctx = host.context(&path)?;
@@ -2985,6 +3076,20 @@ fn tool_strings(host: &mut Host, args: &Value) -> Result<String, String> {
     let mut strings = Vec::new();
     for item in &data.data {
         if item.string.chars().count() < min_length {
+            continue;
+        }
+        if let Some(sec) = &section_filter {
+            if item.section != *sec {
+                continue;
+            }
+        }
+        if filter_noise
+            && item.string.len() >= 20
+            && !item.string.contains(' ')
+            && item.string.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'.' | b'_' | b'-')
+            })
+        {
             continue;
         }
         if let Some(needle) = &filter {

@@ -572,6 +572,201 @@ pub fn find_dart_pool_offsets_for_vaddr(ctx: &ElfContext, target_vaddr: u64) -> 
     matches
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartFuncSummary {
+    pub name: String,
+    pub address: String,
+    pub size: u64,
+    pub is_closure: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartClassSummary {
+    pub name: String,
+    pub functions: Vec<DartFuncSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartLibraryInfo {
+    pub uri: String,
+    pub classes: Vec<DartClassSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartClassDetail {
+    pub name: String,
+    pub library: String,
+    pub method_count: usize,
+    pub methods: Vec<DartFuncSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartFunctionDetail {
+    pub name: String,
+    pub library: String,
+    pub class_name: String,
+    pub start: String,
+    pub end: String,
+    pub size: u64,
+    pub is_closure: bool,
+    pub calls: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DartPrefixGroup {
+    pub prefix: String,
+    pub count: usize,
+    pub sample_functions: Vec<DartFuncSummary>,
+}
+
+fn open_dae_analyzer(raw: &[u8]) -> Option<dae::Analyzer<'_>> {
+    let s = dae::locale::messages(dae::locale::Lang::En);
+    let platform = dae::cli::resolve_platform(raw, None, &s).ok()?;
+    let (offs, used_fallback) = dae::platform::locate_snapshots(raw, &platform).ok()?;
+    let sdk = dae::profile::detect::detect_or_default(raw, offs, &s);
+    dae::Analyzer::new_located(raw, sdk, &platform, offs, used_fallback).ok()
+}
+
+pub fn list_dart_libraries(ctx: &ElfContext, include_stdlib: bool) -> Vec<DartLibraryInfo> {
+    let Some(analyzer) = open_dae_analyzer(&ctx.raw) else {
+        return Vec::new();
+    };
+    let groups = analyzer.build_functions(include_stdlib);
+    groups
+        .into_iter()
+        .map(|(uri, classes)| DartLibraryInfo {
+            uri,
+            classes: classes
+                .into_iter()
+                .map(|(cname, funcs)| DartClassSummary {
+                    name: cname,
+                    functions: funcs
+                        .into_iter()
+                        .map(|f| DartFuncSummary {
+                            name: f.name,
+                            address: format!("0x{:x}", f.vaddr),
+                            size: f.size,
+                            is_closure: f.is_closure,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+pub fn inspect_dart_class(ctx: &ElfContext, query: &str) -> Option<DartClassDetail> {
+    let analyzer = open_dae_analyzer(&ctx.raw)?;
+    let q = query.to_lowercase();
+    let groups = analyzer.build_functions(true);
+    for (lib, classes) in groups {
+        for (cname, funcs) in classes {
+            if cname.to_lowercase() == q || cname.to_lowercase().contains(&q) {
+                let methods: Vec<DartFuncSummary> = funcs
+                    .into_iter()
+                    .map(|f| DartFuncSummary {
+                        name: f.name,
+                        address: format!("0x{:x}", f.vaddr),
+                        size: f.size,
+                        is_closure: f.is_closure,
+                    })
+                    .collect();
+                return Some(DartClassDetail {
+                    name: cname,
+                    library: lib,
+                    method_count: methods.len(),
+                    methods,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub fn inspect_dart_function(ctx: &ElfContext, address: u64) -> Option<DartFunctionDetail> {
+    let analyzer = open_dae_analyzer(&ctx.raw)?;
+    let groups = analyzer.build_functions(true);
+    let mut found: Option<(String, String, dae::analyzer::FuncEntry)> = None;
+    for (lib, classes) in &groups {
+        for (cname, funcs) in classes {
+            for f in funcs {
+                if address >= f.vaddr && address < f.vaddr.saturating_add(f.size.max(4)) {
+                    found = Some((lib.clone(), cname.clone(), f.clone()));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (library, class_name, func) = found?;
+    let edges = dae::export::callgraph::collect_edges(&analyzer, &groups);
+    let calls: Vec<String> = edges
+        .into_iter()
+        .filter(|e| e.from == func.vaddr)
+        .map(|e| e.to_text)
+        .collect();
+    Some(DartFunctionDetail {
+        name: func.name,
+        library,
+        class_name,
+        start: format!("0x{:x}", func.vaddr),
+        end: format!("0x{:x}", func.vaddr.saturating_add(func.size)),
+        size: func.size,
+        is_closure: func.is_closure,
+        calls,
+    })
+}
+
+pub fn group_dart_by_prefix(ctx: &ElfContext, min_count: usize) -> Vec<DartPrefixGroup> {
+    let mut map: std::collections::BTreeMap<String, Vec<DartFuncSummary>> =
+        std::collections::BTreeMap::new();
+    for sym in ctx.syms_map.values() {
+        if sym.sym.starts_with("_kDart") {
+            continue;
+        }
+        let prefix = sym
+            .sym
+            .split("::")
+            .next()
+            .unwrap_or(&sym.sym)
+            .split('_')
+            .next()
+            .unwrap_or(&sym.sym)
+            .to_string();
+        if prefix.is_empty() {
+            continue;
+        }
+        map.entry(prefix).or_default().push(DartFuncSummary {
+            name: sym.sym.clone(),
+            address: format!("0x{:x}", sym.value),
+            size: sym.size,
+            is_closure: sym.sym.contains("closure"),
+        });
+    }
+    let mut groups: Vec<DartPrefixGroup> = map
+        .into_iter()
+        .filter(|(_, v)| v.len() >= min_count.max(1))
+        .map(|(prefix, mut funcs)| {
+            funcs.sort_by(|a, b| a.address.cmp(&b.address));
+            let count = funcs.len();
+            funcs.truncate(10);
+            DartPrefixGroup {
+                prefix,
+                count,
+                sample_functions: funcs,
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| b.count.cmp(&a.count));
+    groups.truncate(100);
+    groups
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
