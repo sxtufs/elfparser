@@ -1043,11 +1043,20 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "dart_pool_lookup",
-            "description": "Look up a Dart Object Pool (PP) offset or string/data address and list all referencing code PCs.",
+            "description": "Look up a Dart Object Pool (PP) offset (e.g. 0x290) or string/data virtual address and list all referencing code PCs.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "address": string_prop("Pool offset (e.g. 0x290) or string/data virtual address")
+                "address": string_prop("PP pool offset (e.g. 0x290) or string/data virtual address")
             }), &["path", "address"])
+        },
+        {
+            "name": "dart_pool_lookup_by_string",
+            "description": "Search Dart Object Pool (PP) entries by substring and return matching pool offsets with all referencing code PCs.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "query": string_prop("Case-insensitive substring to match against pool values"),
+                "limit": int_prop("Maximum pool entries to return (default 10, max 100)")
+            }), &["path", "query"])
         },
         {
             "name": "dart_ffi_map",
