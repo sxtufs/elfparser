@@ -427,6 +427,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "apk_extract",
     "apk_info",
     "apk_native_links",
+    "cross_strings",
     "apk_resources",
     "apk_components",
     "apk_icon",
@@ -831,6 +832,20 @@ fn tool_definitions() -> Value {
                 "filter": string_prop("Case-insensitive substring of the class descriptor or method name"),
                 "missing_only": bool_prop("Only methods not implemented in every ABI (default false)"),
                 "limit": int_prop("Maximum methods to return (default 500, max 5000)")
+            }), &["path"])
+        },
+        {
+            "name": "cross_strings",
+            "description": "Cross-layer string reference: the string literals an APK's DEX files carry that its native libraries also hold, with the libraries that hold them. 'via' is 'exact' when a library carries the literal verbatim and 'prefix' when the two strings only share a prefix (the longer side is in 'fragment'). This is a containment test on text, not data flow: it says the two layers hold related text, not that a value crosses between them.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "filter": string_prop("Case-insensitive substring of the literal"),
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Only these shapes: url, ipv4, class, path, key, other"
+                },
+                "limit": int_prop("Maximum rows to return (default 200, max 2000)")
             }), &["path"])
         },
         {
@@ -1338,6 +1353,24 @@ fn u64_list(args: &Value, key: &str) -> Result<Vec<u64>, String> {
     }
 }
 
+/// A list of strings. Absent or null is an empty list, so a caller can always
+/// pass the result straight to a filter that treats "no filter" as empty.
+fn string_list(args: &Value, key: &str) -> Result<Vec<String>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("'{key}[{index}]' must be a string"))
+            })
+            .collect(),
+        Some(_) => Err(format!("'{key}' must be an array of strings")),
+    }
+}
+
 /// Accept 4096, "4096" or "0x1000".
 fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
     match args.get(key) {
@@ -1456,6 +1489,7 @@ fn call_tool(host: &mut Host, name: &str, args: &Value) -> Result<String, String
         "apk_extract" => tool_apk_extract(host, args),
         "apk_info" => tool_apk_info(host, args),
         "apk_native_links" => tool_apk_native_links(host, args),
+        "cross_strings" => tool_cross_strings(host, args),
         "apk_resources" => tool_apk_resources(host, args),
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
@@ -3496,6 +3530,45 @@ fn tool_apk_native_links(_host: &mut Host, args: &Value) -> Result<String, Strin
     let limit = optional_usize(args, "limit", 500)?.min(5000);
     let value = crate::link::report_json(&bytes, filter.as_deref(), missing_only, limit)?;
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// Cross-layer string reference: the string literals an APK's DEX files carry
+/// that its native libraries also hold, with the libraries that hold them.
+///
+/// A `native` entry is one library, named by its file name; `via` says whether
+/// the library carries the literal verbatim (`exact`) or only shares a prefix
+/// with it (`prefix`). That is a containment test on text, not data flow.
+fn tool_cross_strings(_host: &mut Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path, args)?;
+    let search = optional_string(args, "filter");
+    let kinds = string_list(args, "kinds")?;
+    let limit = optional_usize(args, "limit", 200)?.min(2000);
+
+    let dex = crate::cross::dex_strings(&package, &bytes);
+    let mut native: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for entry in package.entries.iter().filter(|e| e.kind == "native") {
+        let Ok(data) = crate::apk::extract(&bytes, entry) else {
+            continue;
+        };
+        let strings = crate::cross::native_strings(&data);
+        if strings.is_empty() {
+            continue;
+        }
+        let short = entry
+            .name
+            .rsplit('/')
+            .next()
+            .unwrap_or(&entry.name)
+            .to_string();
+        native.insert(short, strings);
+    }
+
+    // An empty shape list is "no filter", not "match nothing".
+    let kinds = (!kinds.is_empty()).then_some(kinds.as_slice());
+    let report = crate::cross::compare(&dex, &native, search.as_deref(), kinds, limit);
+    serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
 fn tool_apk_resources(_host: &mut Host, args: &Value) -> Result<String, String> {

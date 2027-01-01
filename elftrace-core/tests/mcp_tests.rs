@@ -1781,3 +1781,117 @@ fn http_cors_echoes_only_local_origin_and_rejects_foreign_host() {
         "foreign Host with a LAN origin must be refused: {response}"
     );
 }
+
+// ---- Cross-layer string reference -------------------------------------------
+
+/// Minimal stored-only zip writer, enough for `apk::open` to read the central
+/// directory back.
+fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = body.len() as u32;
+        let name_len = name.len() as u16;
+        let size = data.len() as u32;
+        body.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        for _ in 0..4 {
+            body.extend_from_slice(&0u16.to_le_bytes()); // version, flags, method, time
+        }
+        body.extend_from_slice(&0u16.to_le_bytes()); // date
+        body.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unchecked)
+        body.extend_from_slice(&size.to_le_bytes());
+        body.extend_from_slice(&size.to_le_bytes());
+        body.extend_from_slice(&name_len.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        body.extend_from_slice(name.as_bytes());
+        body.extend_from_slice(data);
+
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        for _ in 0..4 {
+            central.extend_from_slice(&0u16.to_le_bytes());
+        }
+        central.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        for _ in 0..4 {
+            central.extend_from_slice(&0u16.to_le_bytes()); // extra, comment, disk, internal
+        }
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = body.len() as u32;
+    let cd_size = central.len() as u32;
+    body.extend_from_slice(&central);
+    body.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    body.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    body.extend_from_slice(&cd_size.to_le_bytes());
+    body.extend_from_slice(&cd_offset.to_le_bytes());
+    body.extend_from_slice(&0u16.to_le_bytes());
+    body
+}
+
+#[test]
+fn cross_strings_reads_both_layers_of_a_package() {
+    let fixture = |name: &str| {
+        std::fs::read(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|e| panic!("read {name}: {e}"))
+    };
+    let apk = zip_of(&[
+        ("classes.dex", fixture("sample.dex")),
+        ("lib/arm64-v8a/libjni_sample.so", fixture("jni_sample.so")),
+    ]);
+    let path =
+        std::env::temp_dir().join(format!("elftrace-cross-strings-{}.apk", std::process::id()));
+    std::fs::write(&path, &apk).expect("write apk");
+    let path = path.to_string_lossy().into_owned();
+
+    let mut host = Host::new();
+    let (report, is_error) = call_tool(&mut host, "cross_strings", json!({"path": path}));
+    assert!(!is_error, "cross_strings failed: {report}");
+    let report: Value = serde_json::from_str(&report).expect("cross_strings JSON");
+
+    assert!(
+        report["dex_strings"].as_u64().unwrap_or(0) > 0,
+        "the DEX fixture carries literals: {report}"
+    );
+    assert!(
+        report["native_strings"].as_u64().unwrap_or(0) > 0,
+        "the library carries strings: {report}"
+    );
+    let rows = report["strings"].as_array().expect("strings array").len();
+    assert_eq!(
+        report["returned"].as_u64().unwrap_or(99),
+        rows as u64,
+        "returned must match the rows it sent"
+    );
+
+    // The shape filter is applied to the literal, so a kind nothing matches
+    // returns no rows rather than the whole list.
+    let (filtered, is_error) = call_tool(
+        &mut host,
+        "cross_strings",
+        json!({"path": path, "kinds": ["ipv4"], "limit": 5}),
+    );
+    assert!(!is_error, "filtered cross_strings failed: {filtered}");
+    let filtered: Value = serde_json::from_str(&filtered).expect("cross_strings JSON");
+    assert!(
+        filtered["strings"]
+            .as_array()
+            .expect("strings array")
+            .iter()
+            .all(|row| row["kind"] == "ipv4"),
+        "every row must have the requested shape: {filtered}"
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
