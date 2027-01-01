@@ -38,7 +38,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
-import io.elftrace.app.core.models.BypassReport
 import io.elftrace.app.core.models.LoadedPlugin
 import io.elftrace.app.core.models.PluginFinding
 import io.elftrace.app.core.models.PluginManifest

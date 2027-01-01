@@ -109,25 +109,46 @@ fn test_aarch64_branch_assembly_accuracy() {
     let addr = 0x2E248u64;
 
     // b instruction
-    let b_bytes = assemble_instruction("b #0x37d58", addr).expect("Should assemble b");
+    let b_bytes = assemble_instruction("b #0x37d58", addr, 183).expect("Should assemble b");
     assert_eq!(b_bytes, vec![0xC4, 0x26, 0x00, 0x14]);
 
     // bl instruction
-    let bl_bytes = assemble_instruction("bl #0x37d58", addr).expect("Should assemble bl");
+    let bl_bytes = assemble_instruction("bl #0x37d58", addr, 183).expect("Should assemble bl");
     assert_eq!(bl_bytes, vec![0xC4, 0x26, 0x00, 0x94]);
 
     // nop
-    let nop_bytes = assemble_instruction("nop", addr).expect("Should assemble nop");
+    let nop_bytes = assemble_instruction("nop", addr, 183).expect("Should assemble nop");
     assert_eq!(nop_bytes, vec![0x1F, 0x20, 0x03, 0xD5]);
 
     // ret
-    let ret_bytes = assemble_instruction("ret", addr).expect("Should assemble ret");
+    let ret_bytes = assemble_instruction("ret", addr, 183).expect("Should assemble ret");
     assert_eq!(ret_bytes, vec![0xC0, 0x03, 0x5F, 0xD6]);
 
     // Out-of-range branch target (> 128 MB)
     let too_far = addr + 200 * 1024 * 1024;
-    let err = assemble_instruction(&format!("b #0x{:x}", too_far), addr);
+    let err = assemble_instruction(&format!("b #0x{:x}", too_far), addr, 183);
     assert!(err.is_err(), "Should reject branch target exceeding 128 MB");
+}
+
+#[test]
+fn mnemonics_are_refused_on_a_non_aarch64_image() {
+    // Every mnemonic the assembler knows encodes AArch64. Writing one into an
+    // x86 or ARM32 image would place a well-formed instruction of another
+    // architecture there, so the mismatch must be refused rather than guessed.
+    for e_machine in [62u32, 3, 40] {
+        let err = assemble_instruction("nop", 0x1000, e_machine)
+            .expect_err("mnemonics must not encode for another architecture");
+        assert!(
+            err.contains("AArch64-only"),
+            "the error must say why it was refused: {err}"
+        );
+    }
+
+    // Raw hex bytes are architecture-free, so they stay accepted everywhere.
+    assert_eq!(
+        assemble_instruction("90 90", 0x1000, 62).expect("hex bytes assemble on any machine"),
+        vec![0x90, 0x90]
+    );
 }
 
 #[test]

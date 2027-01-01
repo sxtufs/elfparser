@@ -665,7 +665,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assemble",
-            "description": "Assemble one AArch64/ARM instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch.",
+            "description": "Assemble one AArch64 instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch. Only AArch64 binaries are assembled: on another architecture pass raw hex bytes to patch instead.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address the instruction would be placed at"),
@@ -1911,13 +1911,13 @@ fn tool_assemble(host: &mut Host, args: &Value) -> Result<String, String> {
     let address = address_arg(args, "address")?;
     let instruction = string_arg(args, "instruction")?;
     let ctx = host.context(&path)?;
-    let bytes = crate::patcher::assemble_instruction(&instruction, address)?;
+    let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+    let bytes = crate::patcher::assemble_instruction(&instruction, address, e_machine)?;
     let rendered: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(json!({
         "address": hex(address),
         "length": bytes.len(),
         "bytes": rendered.join(" "),
-        "predictable": !ctx.raw.is_empty(),
     })
     .to_string())
 }
@@ -1940,22 +1940,32 @@ fn tool_patch(host: &mut Host, args: &Value) -> Result<String, String> {
                 "void" => QuickPatchType::ReturnVoid,
                 other => return Err(format!("unknown patch kind: {other}")),
             };
-            let is_thumb = ctx
-                .get_info()
-                .map(|info| info.e_machine == 40)
-                .unwrap_or(false);
+            let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+            // ARM32 callers pass the Thumb bit in the address, and a bare address
+            // does not say which encoding the function uses; the app's own patch
+            // path resolves this the same way, so the two cannot disagree.
+            let is_thumb = e_machine == 40
+                && ((address & 1) != 0
+                    || crate::decompiler::find_function_range(ctx, address & !1).thumb);
+            let address = if is_thumb { address & !1 } else { address };
             crate::patcher::apply_quick_patch(ctx, address, patch_type, is_thumb)
         }
         (None, Some(bytes)) => {
-            let patch = crate::patcher::assemble_instruction(&bytes, address)?;
+            let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+            let patch = crate::patcher::assemble_instruction(&bytes, address, e_machine)?;
             let offset = ctx
                 .vaddr_to_offset(address)
                 .ok_or_else(|| format!("{} is not mapped in any program segment", hex(address)))?;
             let offset = usize::try_from(offset).map_err(|_| "file offset is too large")?;
-            let end = (offset + patch.len()).min(ctx.raw.len());
-            if end - offset != patch.len() {
-                return Err("patch runs past the end of the file".to_string());
-            }
+            // The same rule the quick-patch path and the app apply: a patch may
+            // not straddle an instruction boundary or land outside executable
+            // code. This branch used to skip it, so bytes could be written into
+            // .rodata or a misaligned address.
+            crate::patcher::validate_patch_target_public(ctx, address, offset, &patch)?;
+            let end = offset
+                .checked_add(patch.len())
+                .filter(|end| *end <= ctx.raw.len())
+                .ok_or_else(|| "patch runs past the end of the file".to_string())?;
             let original = ctx.raw[offset..end].to_vec();
             // `patch_bytes` records the undo entry itself.
             ctx.patch_bytes(address, &patch)?;
@@ -3779,6 +3789,12 @@ fn tool_read_bytes(host: &mut Host, args: &Value) -> Result<String, String> {
         .vaddr_to_offset(address)
         .ok_or_else(|| format!("{} is not mapped in any program segment", hex(address)))?;
     let offset = usize::try_from(mapped).map_err(|_| "file offset is too large")?;
+    // A section header may claim a file range larger than the file holds, so the
+    // mapped offset can land past EOF. Slicing then panics; the JNI twin guards
+    // this the same way.
+    if offset >= ctx.raw.len() {
+        return Err(format!("{} points past the end of the file", hex(address)));
+    }
     let end = offset.saturating_add(length).min(ctx.raw.len());
     let bytes = &ctx.raw[offset..end];
     let hex_bytes: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();

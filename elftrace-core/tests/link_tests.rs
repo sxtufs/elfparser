@@ -165,3 +165,60 @@ fn native_link_rows_keep_one_row_per_address_and_name_missing_methods() {
     assert_eq!(rows[1]["address"], 0);
     assert_eq!(rows[1]["library"], "");
 }
+
+#[test]
+fn jni_demangle_decodes_escapes_and_drops_the_overload_suffix() {
+    use elftrace::link::jni_demangle;
+
+    // The class components are joined with '.', and a '$' or a '_' in the name
+    // comes back from its escape.
+    assert_eq!(
+        jni_demangle("Java_com_example_Foo_nativeInit"),
+        Some(("com.example.Foo".to_string(), "nativeInit".to_string()))
+    );
+    assert_eq!(
+        jni_demangle("Java_com_example_Foo_00024Bar_nativeInit"),
+        Some(("com.example.Foo$Bar".to_string(), "nativeInit".to_string()))
+    );
+    assert_eq!(
+        jni_demangle("Java_com_example_a_1b_run"),
+        Some(("com.example.a_b".to_string(), "run".to_string()))
+    );
+
+    // An overloaded method keeps its name and loses the parameter descriptors:
+    // reading them as part of the name produced a class like
+    // "com.example.Foo.bar..ILjava.lang.String".
+    assert_eq!(
+        jni_demangle("Java_com_example_Foo_bar__ILjava_lang_String_2"),
+        Some(("com.example.Foo".to_string(), "bar".to_string()))
+    );
+}
+
+#[test]
+fn every_mangled_jni_name_decodes_back_to_what_encoded_it() {
+    use elftrace::link::{jni_demangle, jni_mangle};
+
+    for (class, method) in [
+        ("com/example/Foo", "nativeInit"),
+        ("com/example/Foo$Bar", "a_b"),
+        ("org/app/My_Class", "tick"),
+    ] {
+        let symbol = format!("Java_{}_{}", jni_mangle(class), jni_mangle(method));
+        assert_eq!(
+            jni_demangle(&symbol),
+            Some((class.replace('/', "."), method.to_string())),
+            "round-trip of {symbol}"
+        );
+    }
+}
+
+#[test]
+fn a_symbol_that_is_not_a_jni_export_has_no_class_or_method() {
+    use elftrace::link::jni_demangle;
+
+    // A C symbol, a bare prefix and a symbol with no method component all fall
+    // back to the raw name instead of showing a mangled one.
+    assert_eq!(jni_demangle("plain_function"), None);
+    assert_eq!(jni_demangle("Java_"), None);
+    assert_eq!(jni_demangle("Java_onlyonecomponent"), None);
+}

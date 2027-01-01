@@ -570,7 +570,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     )
                     val editActions = listOf(
-                        SheetAction("Assemble", Icons.Default.Build) {
+                        // The assembler only encodes AArch64, so on another
+                        // machine the dialog could only ever fail: it stays
+                        // visible but disabled instead of opening a dead end.
+                        SheetAction("Assemble", Icons.Default.Build, enabled = elfInfo?.e_machine == 183) {
                             assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
                             currentEditInsnAddr = ins.address
                             showAssembleDialog = true

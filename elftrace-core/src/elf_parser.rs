@@ -2213,17 +2213,9 @@ impl ElfContext {
 }
 
 fn parse_jni_name(sym: &str) -> (Option<String>, Option<String>) {
-    if !sym.starts_with("Java_") {
-        return (None, None);
-    }
-    let rest = &sym[5..];
-    let parts: Vec<&str> = rest.split('_').collect();
-    if parts.len() >= 2 {
-        let method = parts.last().unwrap().to_string();
-        let class = parts[..parts.len() - 1].join(".");
-        (Some(class), Some(method))
-    } else {
-        (None, None)
+    match crate::link::jni_demangle(sym) {
+        Some((class, method)) => (Some(class), Some(method)),
+        None => (None, None),
     }
 }
 

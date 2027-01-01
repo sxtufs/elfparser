@@ -152,7 +152,8 @@ pub fn apply_quick_patch(
 }
 
 pub fn assemble_and_patch(ctx: &mut ElfContext, address: u64, text: &str) -> PatchResult {
-    let patch_bytes = match assemble_instruction(text, address) {
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let patch_bytes = match assemble_instruction(text, address, e_machine) {
         Ok(b) => b,
         Err(e) => {
             return PatchResult {
@@ -255,10 +256,12 @@ fn validate_patch_target(
     Ok(())
 }
 
-pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String> {
+pub fn assemble_instruction(text: &str, address: u64, e_machine: u32) -> Result<Vec<u8>, String> {
     let t = text.trim();
 
-    // Raw hex bytes: e.g. "C4 26 00 14" or "C4260014".
+    // Raw hex bytes are architecture-free, so they are accepted for every
+    // machine: the caller may well be pasting bytes it already knows.
+    // `C4 26 00 14` or `C4260014`.
     let clean_hex: String = t
         .chars()
         .filter(|c| !c.is_whitespace() && *c != ',')
@@ -277,6 +280,18 @@ pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String>
         if !bytes.is_empty() {
             return Ok(bytes);
         }
+    }
+
+    // Every mnemonic below encodes AArch64. Writing one into an x86 or ARM32
+    // image would put a well-formed instruction of another architecture in its
+    // place, so the mismatch is refused rather than guessed at.
+    if e_machine != 183 {
+        return Err(format!(
+            "Assembling mnemonics is AArch64-only: this binary is {} (e_machine {}); \
+             enter raw hex bytes instead",
+            crate::elf_parser::arch_name(e_machine),
+            e_machine
+        ));
     }
 
     // Parse the mnemonic and operands.

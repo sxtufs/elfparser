@@ -692,6 +692,107 @@ fn patch_undo_and_save_round_trip_on_a_real_elf() {
 }
 
 #[test]
+fn patch_bytes_refuses_a_target_outside_executable_code() {
+    let elf = std::env::current_exe().expect("test binary path");
+    let path = elf.to_string_lossy().into_owned();
+    let mut host = Host::new();
+
+    let (info, _) = call_tool(&mut host, "elf_info", json!({"path": path}));
+    let info: Value = serde_json::from_str(&info).expect("elf_info JSON");
+    let sections = info["sections"].as_array().expect("sections array");
+    // A section that holds file bytes (not .bss) and is not executable: the
+    // patch has to be refused there.
+    let non_executable = |sec: &&Value| {
+        let flags = sec["flags"].as_str().unwrap_or_default();
+        let kind = sec["sh_type"].as_str().unwrap_or_default();
+        sec["vaddr"].as_u64().unwrap_or(0) != 0
+            && flags.contains('A')
+            && !flags.contains('X')
+            && !kind.contains("Uninitialized")
+    };
+    let rodata = sections
+        .iter()
+        .find(|sec| sec["name"].as_str() == Some(".rodata") && non_executable(sec))
+        .or_else(|| sections.iter().find(|sec| non_executable(sec)))
+        .expect("a non-executable section with file data");
+    let address = rodata["vaddr"].as_u64().expect("section vaddr");
+
+    // The bytes branch used to skip the target validation its own description
+    // promised, so a patch could land in .rodata or a misaligned address.
+    let (refused, is_error) = call_tool(
+        &mut host,
+        "patch",
+        json!({"path": path, "address": address, "bytes": "9090"}),
+    );
+    assert!(
+        is_error,
+        "a patch into {rodata:?} must be refused: {refused}"
+    );
+    assert!(
+        refused.contains("not in an executable segment"),
+        "the refusal must name the reason: {refused}"
+    );
+
+    // Nothing was written: the section still holds its original bytes.
+    let (after, is_error) = call_tool(
+        &mut host,
+        "read_bytes",
+        json!({"path": path, "address": address, "length": 2}),
+    );
+    assert!(!is_error, "read_bytes failed: {after}");
+    let after: Value = serde_json::from_str(&after).expect("read_bytes JSON");
+    assert_ne!(
+        after["hex"].as_str().unwrap_or_default(),
+        "90 90",
+        "a refused patch must not touch the image"
+    );
+}
+
+#[test]
+fn patch_kind_picks_the_encoding_of_the_function_it_patches() {
+    // The fixture ships an ARM-mode and a Thumb entry point. A quick patch must
+    // choose the encoding from the function, not from the machine alone: treating
+    // every ARM32 address as Thumb wrote 2-byte encodings into 4-byte ARM code.
+    let fixture = format!(
+        "{}/tests/fixtures/arm32_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut host = Host::new();
+
+    let (symbols, is_error) = call_tool(&mut host, "list_symbols", json!({"path": fixture}));
+    assert!(!is_error, "list_symbols failed: {symbols}");
+    let symbols: Value = serde_json::from_str(&symbols).expect("list_symbols JSON");
+    let address_of = |name: &str| {
+        symbols["symbols"]
+            .as_array()
+            .expect("symbols array")
+            .iter()
+            .find(|sym| sym["name"].as_str() == Some(name))
+            .and_then(|sym| sym["address"].as_str())
+            .and_then(|address| u64::from_str_radix(address.trim_start_matches("0x"), 16).ok())
+            .unwrap_or_else(|| panic!("fixture exports {name}: {symbols}"))
+    };
+
+    for (name, expected) in [
+        ("thumb_entry", "70 47"),     // Thumb: bx lr
+        ("arm_entry", "1e ff 2f e1"), // ARM: bx lr
+    ] {
+        let (patched, is_error) = call_tool(
+            &mut host,
+            "patch",
+            json!({"path": fixture, "address": address_of(name), "kind": "void"}),
+        );
+        assert!(!is_error, "patch {name} refused: {patched}");
+        let patched: Value = serde_json::from_str(&patched).expect("patch JSON");
+        assert_eq!(
+            patched["patched"].as_str().unwrap_or_default(),
+            expected,
+            "{name} must be patched in its own encoding"
+        );
+    }
+}
+
+#[test]
 fn tools_work_without_a_path_when_a_file_is_open() {
     let _guard = CURRENT_FILE_LOCK
         .lock()

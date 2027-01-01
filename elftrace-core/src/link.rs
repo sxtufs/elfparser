@@ -360,6 +360,87 @@ pub fn jni_mangle(name: &str) -> String {
     out
 }
 
+/// The inverse of [`jni_mangle`] for a `Java_*` export: the class and method the
+/// symbol name stands for.
+///
+/// The class components are joined with `.` and every escape is decoded. An
+/// overloaded method's `__<parameters>` suffix is dropped — the parameter
+/// descriptors are not part of the name, and keeping them made the class read as
+/// `com.example.Foo.bar..ILjava.lang.String`. `None` when the symbol is not a
+/// `Java_*` export, carries no method component, or holds a malformed escape, so
+/// a caller can fall back to the raw name instead of showing a mangled one.
+pub fn jni_demangle(sym: &str) -> Option<(String, String)> {
+    let rest = sym.strip_prefix("Java_")?;
+    // Escapes are defined in UTF-16 code units, so a non-BMP character arrives
+    // as two of them and only the pair decodes.
+    let mut components: Vec<Vec<u16>> = vec![Vec::new()];
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'_' {
+            let ch = rest[i..].chars().next()?;
+            components
+                .last_mut()
+                .expect("components is never empty")
+                .push(ch as u16);
+            i += ch.len_utf8();
+            continue;
+        }
+        // `_` starts an escape only in the four mangled forms; any other `_` is
+        // the separator between the class, the method and the overload suffix.
+        let tail = &rest[i + 1..];
+        let escape = match tail.as_bytes().first().copied() {
+            Some(b'1') => Some((u16::from(b'_'), 2)),
+            Some(b'2') => Some((u16::from(b';'), 2)),
+            Some(b'3') => Some((u16::from(b'['), 2)),
+            Some(b'0') => {
+                let digits = tail.get(1..5)?;
+                Some((u16::from_str_radix(digits, 16).ok()?, 6))
+            }
+            _ => None,
+        };
+        match escape {
+            Some((unit, len)) => {
+                components
+                    .last_mut()
+                    .expect("components is never empty")
+                    .push(unit);
+                i += len;
+            }
+            None => {
+                components.push(Vec::new());
+                i += 1;
+            }
+        }
+    }
+    // An overloaded method mangles to `_<method>__<params>`, so the first empty
+    // component marks where the suffix begins; the method is the one before it.
+    let method_index = match components.iter().position(|component| component.is_empty()) {
+        Some(0) => return None,
+        Some(at) => {
+            if at + 1 >= components.len() {
+                return None;
+            }
+            at - 1
+        }
+        None => components.len().checked_sub(1)?,
+    };
+    if method_index == 0 {
+        return None;
+    }
+    let mut class_units: Vec<u16> = Vec::new();
+    for (index, component) in components[..method_index].iter().enumerate() {
+        if index > 0 {
+            class_units.push(u16::from(b'.'));
+        }
+        class_units.extend_from_slice(component);
+    }
+    Some((
+        String::from_utf16(&class_units).ok()?,
+        String::from_utf16(&components[method_index]).ok()?,
+    ))
+}
+
 /// `com/example/Foo$Bar` for a descriptor `Lcom/example/Foo$Bar;`.
 pub fn class_binary_name(descriptor: &str) -> String {
     let inner = descriptor
