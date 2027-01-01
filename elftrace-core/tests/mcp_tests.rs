@@ -719,8 +719,8 @@ fn patch_bytes_refuses_a_target_outside_executable_code() {
     };
     let rodata = sections
         .iter()
-        .find(|sec| sec["name"].as_str() == Some(".rodata") && non_executable(*sec))
-        .or_else(|| sections.iter().find(|sec| non_executable(*sec)))
+        .find(|sec| sec["name"].as_str() == Some(".rodata") && non_executable(sec))
+        .or_else(|| sections.iter().find(|sec| non_executable(sec)))
         .expect("a non-executable section with file data");
     let address = vaddr_of(rodata).expect("section vaddr");
 
