@@ -700,22 +700,29 @@ fn patch_bytes_refuses_a_target_outside_executable_code() {
     let (info, _) = call_tool(&mut host, "elf_info", json!({"path": path}));
     let info: Value = serde_json::from_str(&info).expect("elf_info JSON");
     let sections = info["sections"].as_array().expect("sections array");
+    // `elf_info` reports virtual addresses as "0x..." strings, so they have to
+    // be parsed rather than read as numbers, and the section kind is called
+    // "type" in its JSON.
+    let vaddr_of = |sec: &Value| -> Option<u64> {
+        let text = sec["vaddr"].as_str()?;
+        u64::from_str_radix(text.trim_start_matches("0x"), 16).ok()
+    };
     // A section that holds file bytes (not .bss) and is not executable: the
     // patch has to be refused there.
-    let non_executable = |sec: &&Value| {
+    let non_executable = |sec: &Value| {
         let flags = sec["flags"].as_str().unwrap_or_default();
-        let kind = sec["sh_type"].as_str().unwrap_or_default();
-        sec["vaddr"].as_u64().unwrap_or(0) != 0
+        let kind = sec["type"].as_str().unwrap_or_default();
+        vaddr_of(sec).unwrap_or(0) != 0
             && flags.contains('A')
             && !flags.contains('X')
             && !kind.contains("Uninitialized")
     };
     let rodata = sections
         .iter()
-        .find(|sec| sec["name"].as_str() == Some(".rodata") && non_executable(sec))
-        .or_else(|| sections.iter().find(|sec| non_executable(sec)))
+        .find(|sec| sec["name"].as_str() == Some(".rodata") && non_executable(*sec))
+        .or_else(|| sections.iter().find(|sec| non_executable(*sec)))
         .expect("a non-executable section with file data");
-    let address = rodata["vaddr"].as_u64().expect("section vaddr");
+    let address = vaddr_of(rodata).expect("section vaddr");
 
     // The bytes branch used to skip the target validation its own description
     // promised, so a patch could land in .rodata or a misaligned address.
