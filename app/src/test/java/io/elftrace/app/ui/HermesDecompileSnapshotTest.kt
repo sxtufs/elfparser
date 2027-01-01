@@ -51,10 +51,6 @@ import io.elftrace.app.core.models.HermesFunctionCalls
 import io.elftrace.app.core.models.HermesFunctionRef
 import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesStringXref
-import io.elftrace.app.core.models.PackageHermes
-import io.elftrace.app.core.models.PackageHermesFunction
-import io.elftrace.app.core.models.PackageHermesPage
-import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
 import io.elftrace.app.ui.screens.HASM_MAX_BYTES
 import io.elftrace.app.ui.screens.HASM_MAX_LINES
@@ -62,7 +58,6 @@ import io.elftrace.app.ui.screens.HermesCompactFilter
 import io.elftrace.app.ui.screens.HermesCompactValueField
 import io.elftrace.app.ui.screens.HermesInstructionEditor
 import io.elftrace.app.ui.screens.HermesPatchEditor
-import io.elftrace.app.ui.screens.HermesRow
 import io.elftrace.app.ui.screens.HermesCallRow
 import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesStringsEmptyState
@@ -122,90 +117,6 @@ class HermesDecompileSnapshotTest {
 
     @get:Rule
     val compose = createComposeRule()
-
-    private val bundle = PackageHermes(
-        name = "assets/index.android.bundle",
-        size = 3_418_112,
-        summary = PackageHermesSummary(
-            version = 96,
-            functions = 15_204,
-            strings = 41_887,
-            roundtrip_identical = true
-        )
-    )
-
-    private val functions = listOf(
-        PackageHermesFunction(
-            index = 3,
-            name = "add",
-            source = "function add(a, b) {\n  return a + b;\n}"
-        ),
-        PackageHermesFunction(index = 9, name = "greet"),
-        PackageHermesFunction(index = 12, name = "loadConfig", error = "function has no trustworthy body")
-    )
-
-    private val page = PackageHermesPage(
-        functions = functions,
-        matched = 2030,
-        offset = 0,
-        nextOffset = 3,
-        trustworthy = 2030,
-        totalFunctions = 18_894
-    )
-
-    @Test
-    fun row_opens_onto_decompiled_source() {
-        compose.setContent {
-            ELFTraceTheme {
-                Surface(color = DarkThemeColors.bg) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        HermesRow(
-                            bundle = bundle,
-                            selected = true,
-                            page = page,
-                            loading = false,
-                            error = null,
-                            onLookup = {}
-                        )
-                    }
-                }
-            }
-        }
-        compose.onNodeWithText("Decompile").performClick()
-        compose.onNodeWithText("add", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("function has no trustworthy body").assertIsDisplayed()
-        // The coverage line has to say how much of the bundle is reachable, so a
-        // short list is never read as the whole file.
-        compose.onNodeWithText("headers resolved", substring = true).assertIsDisplayed()
-        // Every collapsed function carries a "Show" label; opening the first
-        // one has to put its JavaScript on screen.
-        compose.onAllNodesWithText("Show")[0].performClick()
-        compose.onNodeWithText("return a + b", substring = true).assertIsDisplayed()
-        snapshot("hermes-row-grown")
-    }
-
-    @Test
-    fun row_shows_why_a_bundle_failed() {
-        compose.setContent {
-            ELFTraceTheme {
-                Surface(color = DarkThemeColors.bg) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        HermesRow(
-                            bundle = bundle,
-                            selected = true,
-                            page = null,
-                            loading = false,
-                            error = "unsupported bytecode version 121",
-                            onLookup = {}
-                        )
-                    }
-                }
-            }
-        }
-        compose.onNodeWithText("Decompile").performClick()
-        compose.onNodeWithText("unsupported bytecode version 121").assertIsDisplayed()
-        snapshot("hermes-row-error")
-    }
 
     /**
      * JNI looks the bundle entry points up as

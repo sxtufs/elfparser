@@ -96,11 +96,6 @@ class JNIBridge private constructor(private var nativeHandle: Long, val path: St
 
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)
-        @JvmStatic private external fun dartInfo0(handle: Long): String
-        @JvmStatic private external fun unpackTrace0(handle: Long): String
-        @JvmStatic private external fun generateBypass0(handle: Long): String
-        @JvmStatic private external fun il2cppDumpCs0(handle: Long, metadataPath: String?): String
-        @JvmStatic private external fun decryptStrings0(handle: Long): String
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long): String
@@ -322,51 +317,6 @@ class JNIBridge private constructor(private var nativeHandle: Long, val path: St
             Gson().fromJson(json, PathToOffsetReport::class.java)
         } catch (_: Exception) {
             PathToOffsetReport(error = json)
-        }
-    }
-
-    fun getDartInfo(): DartInfo? {
-        val json = dartInfo0(handle)
-        return try {
-            Gson().fromJson(json, DartInfo::class.java)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun unpackTrace(): UnpackReport {
-        val json = unpackTrace0(handle)
-        return try {
-            Gson().fromJson(json, UnpackReport::class.java) ?: UnpackReport()
-        } catch (_: Exception) {
-            UnpackReport(error = json)
-        }
-    }
-
-    fun generateBypass(): BypassReport {
-        val json = generateBypass0(handle)
-        return try {
-            Gson().fromJson(json, BypassReport::class.java) ?: BypassReport()
-        } catch (_: Exception) {
-            BypassReport(summary = "Failed to parse bypass report")
-        }
-    }
-
-    fun il2cppDumpCs(metadataPath: String? = null): Il2CppDumpReport? {
-        val json = il2cppDumpCs0(handle, metadataPath)
-        return try {
-            Gson().fromJson(json, Il2CppDumpReport::class.java)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun decryptStrings(): DecryptReport {
-        val json = decryptStrings0(handle)
-        return try {
-            Gson().fromJson(json, DecryptReport::class.java) ?: DecryptReport()
-        } catch (_: Exception) {
-            DecryptReport(summary = "Failed to parse decrypted strings report")
         }
     }
 
