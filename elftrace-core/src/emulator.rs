@@ -363,6 +363,10 @@ pub struct Emulation {
     /// `jni_unsupported`, `bad_branch`, `aborted` or `error`.
     pub stop_reason: String,
     pub fault: Option<Fault>,
+    /// Address of the first null-page access the run survived (the page was
+    /// mapped on demand, so the run did not stop). `None` when it never
+    /// dereferenced a null pointer.
+    pub null_page: Option<u64>,
     /// x0 after the run (the AAPCS64 return value).
     pub return_value: u64,
     /// The argument/return registers after the run (x0..x7 on AArch64,
@@ -460,8 +464,12 @@ impl Emulation {
     /// the register the image's architecture uses; the panel's stop line owns
     /// the fault address, so the hint stays one line.
     pub fn null_argument_hint(&self, args_given: bool) -> Option<String> {
-        let fault = self.fault.as_ref()?;
-        if args_given || self.jni.is_some() || fault.address >= PAGE {
+        let null_address = match (&self.fault, self.null_page) {
+            (Some(fault), _) if fault.address < PAGE => fault.address,
+            (_, Some(addr)) => addr,
+            _ => return None,
+        };
+        if args_given || self.jni.is_some() || null_address >= PAGE {
             return None;
         }
         let this = match self.arch {
@@ -1128,6 +1136,8 @@ struct HookState {
     /// True when the run is a JNI entry point, so a null `JNIEnv*` resolves to
     /// the dispatch table instead of reading zeros.
     null_page_env: bool,
+    /// Address of the first null-page access the run survived, when it had one.
+    null_page_hit: Option<u64>,
     /// Address of a stub slot that no relocation owns, when the run stopped there.
     bad_branch: Option<u64>,
     /// Name of a call that never returns on a device (`abort`, stack protector,
@@ -3357,26 +3367,17 @@ fn c_str_len(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
 /// Write the return register for the architecture.
 /// Satisfy an invalid memory access instead of stopping the run: lazily map
 /// pages that were never mapped, and widen permissions on protection faults.
-/// Page 0 stays invalid so null dereferences still report a fault, unless
-/// allow_page_zero is explicitly true (for VM runs with an input buffer).
+/// Page 0 is mapped like any other page, so a null pointer (a missing
+/// this/self, a failed allocation, a JNI call that returned NULL) reads zeros
+/// and the run keeps going; the result records that it happened.
 fn satisfy_memory_fault(
     uc: &mut Unicorn<'_, ()>,
     access: MemType,
     addr: u64,
     size: u64,
     state: &mut HookState,
-    allow_page_zero: bool,
 ) -> bool {
     if addr < PAGE {
-        // A null pointer inside a run that was given its inputs is a value the
-        // guest produced (a failed allocation, a JNI call that returned NULL, a
-        // null field), not a missing argument: map the zero page and let the
-        // access through so the run keeps going. With no inputs at all the
-        // fault is still reported, because the hint points at the argument the
-        // caller did not supply.
-        if !allow_page_zero {
-            return false;
-        }
         if uc.mem_map(0, PAGE, Prot::ALL).is_err() {
             return false;
         }
@@ -6750,19 +6751,6 @@ pub fn emulate_function(
     let unmapped = Rc::clone(&state);
     let fault_guest = guest;
     let fault_bias = bias;
-    // Page 0 is mapped on demand once the caller has given the run something
-    // to work with (arguments, a string, a this, a JavaEnv, an input buffer).
-    // With none of those a null dereference is the "missing this" case and is
-    // reported as a fault with a hint instead.
-    let allow_page_zero = opts.input_buffer.is_some()
-        || opts.stack_string.is_some()
-        || !opts.args.is_empty()
-        || !opts.string_args.is_empty()
-        || !opts.object_args.is_empty()
-        || opts.java_env.is_some()
-        || opts.construct_this
-        || opts.synthetic_this
-        || opts.synthetic_args;
     emu.add_mem_hook(
         HookType::MEM_READ_UNMAPPED
             | HookType::MEM_WRITE_UNMAPPED
@@ -6825,20 +6813,14 @@ pub fn emulate_function(
                 }
             }
             if st.fault.is_none()
-                && satisfy_memory_fault(
-                    uc,
-                    access,
-                    addr,
-                    size.max(1) as u64,
-                    &mut st,
-                    allow_page_zero,
-                )
+                && satisfy_memory_fault(uc, access, addr, size.max(1) as u64, &mut st)
             {
                 // Unicorn discards the store that hit a protection fault even
                 // after the hook widens permissions, so apply it ourselves.
                 // A store wider than 8 bytes cannot be rebuilt from the hook
                 // value, so it stops with a fault instead of landing half.
                 if addr < PAGE {
+                    st.null_page_hit.get_or_insert(addr);
                     let note = format!(
                         "null page mapped on demand: a null pointer was dereferenced at 0x{:x} from 0x{:x}; reads return 0",
                         addr,
@@ -7396,6 +7378,7 @@ pub fn emulate_function(
         st_syscalls,
         st_writes,
         mut st_fault,
+        st_null_page,
         st_write_bytes,
         st_notes,
         st_trace,
@@ -7407,6 +7390,7 @@ pub fn emulate_function(
             st.syscalls.clone(),
             st.writes.clone(),
             st.fault.clone(),
+            st.null_page_hit,
             st.write_bytes,
             st.notes.clone(),
             st.trace.clone(),
@@ -7614,6 +7598,7 @@ pub fn emulate_function(
         returned,
         stop_reason,
         fault: st_fault,
+        null_page: st_null_page,
         return_value: arg_registers[0],
         arg_registers,
         stack_pointer,

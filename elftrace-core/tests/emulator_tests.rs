@@ -260,7 +260,18 @@ fn synthetic_this_runs_past_the_first_field_read_and_says_so() {
     let address = function_address(&ctx, "emu_first_char");
     let plain = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
         .expect("emu_first_char() with no arguments");
-    assert!(!plain.returned, "a null pointer must fault");
+    assert!(
+        plain.returned,
+        "a null pointer is mapped and the run finishes"
+    );
+    assert!(
+        plain.null_page.is_some(),
+        "the report records the null pointer"
+    );
+    assert!(
+        plain.null_argument_hint(false).is_some(),
+        "the report still names the missing this/self"
+    );
     let opts = EmulationOptions {
         synthetic_this: true,
         ..EmulationOptions::default()
@@ -571,21 +582,31 @@ fn tiny_elf64(machine: u16, entry: u64, vaddr: u64, code: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
-    // `mov rax, [rdi]; ret` with no arguments: rdi (this) is 0.
+fn a_null_dereference_is_mapped_and_still_hints_at_the_missing_argument() {
+    // `mov rax, [rdi]; ret` with no arguments: rdi (this) is 0. The zero page is
+    // mapped so the run finishes, and the report still names the argument the
+    // caller did not supply.
     let elf = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
     let run = emulate_function(&elf, 0x400000, &EmulationOptions::default())
         .expect("a hand-built x86-64 ELF runs");
-    let fault = run.fault.as_ref().expect("the load faults");
-    assert_eq!(fault.access, "read", "Unicorn reports READ_UNMAPPED");
-    assert_eq!(fault.address, 0);
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert!(run.fault.is_none(), "{:?}", run.fault);
+    assert_eq!(run.return_value, 0);
+    assert_eq!(run.null_page, Some(0));
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|n| n.starts_with("null page mapped on demand")),
+        "{:?}",
+        run.stub_notes
+    );
     let hint = run
         .null_argument_hint(false)
-        .expect("no arguments plus a null fault is explained");
+        .expect("no arguments plus a null access is explained");
     assert!(hint.contains("this/self"), "{hint}");
     assert!(
         run.null_argument_hint(true).is_none(),
-        "with arguments the fault is the caller's data, not a missing this"
+        "with arguments the null is the caller's data, not a missing this"
     );
 }
 
@@ -983,16 +1004,18 @@ fn a_thread_pointer_read_lands_in_the_mapped_block() {
         assert_eq!(run.return_value, 0, "{file}: the mapped block is zeroed");
     }
     // i386 keeps a zero GS base (Unicorn's 32-bit GS_BASE write is a no-op), so
-    // the read faults at the canary's offset and the report must say why.
+    // the read lands in the zero page at the canary's offset and the report
+    // must say why.
     let ctx = ElfContext::open(&heap_path("tls_sample_i386.so")).expect("i386 fixture parses");
     let address = function_address(&ctx, "emu_tls_canary");
     let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
         .expect("i386 tls fixture emulates");
-    assert!(!run.returned, "i386 has no settable thread pointer");
+    assert!(run.returned, "i386 has no settable thread pointer");
+    assert_eq!(run.return_value, 0, "the zero page reads as 0");
     assert_eq!(
-        run.fault.as_ref().map(|f| f.address),
+        run.null_page,
         Some(0x28),
-        "i386 faults at the %gs canary offset: {:?}",
+        "i386 reads the %gs canary at 0x28: {:?}",
         run.fault
     );
     assert!(
@@ -2320,9 +2343,17 @@ fn construct_this_falls_back_to_a_zeroed_receiver_without_a_constructor() {
     for file in ["bionic_sample.so", "bionic_sample_x64.so"] {
         let plain = heap_run(file, METHOD, EmulationOptions::default());
         assert!(
-            !plain.returned,
-            "{file}: a null this/self must fault its field load ({})",
+            plain.returned,
+            "{file}: a null this/self is mapped to the zero page ({})",
             plain.stop_reason
+        );
+        assert!(
+            plain.null_page.is_some(),
+            "{file}: the report records the null this/self"
+        );
+        assert!(
+            plain.null_argument_hint(false).is_some(),
+            "{file}: the report still names the missing this/self"
         );
 
         let run = heap_run(
