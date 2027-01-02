@@ -1055,7 +1055,8 @@ fn function_info_and_resolve_import_answer_questions_about_a_real_elf() {
         "a function needs a name: {func}"
     );
     assert!(
-        ["symbol", "eh_frame", "scan"].contains(&func["source"].as_str().unwrap_or("")),
+        ["symbol", "eh_frame", "arm_exidx", "scan"]
+            .contains(&func["source"].as_str().unwrap_or("")),
         "unknown size source: {func}"
     );
 

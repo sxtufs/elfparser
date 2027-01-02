@@ -35,6 +35,10 @@ sha2 = "0.10"
 rsa = { version = "0.9", features = ["sha2"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
+# FLIRT signature parsing and matching (IDA .sig and .pat): the cross-build
+# half of function naming, where the masked-prefix fingerprint in signatures.rs
+# only answers for a build of the same source.
+lancelot-flirt = "0.11"
 # Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
 # JS decompilation and HASM/string patch write-back. Pinned to SokolskyNikita's
 # `hbc99` branch (8 commits on top of upstream ad4c924) for full HBC v99 fixes.

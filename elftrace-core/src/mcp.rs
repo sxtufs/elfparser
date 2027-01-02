@@ -909,13 +909,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "identify_functions",
-            "description": "Match a signature file against the undefined/`sub_*` functions of a binary and optionally rename them. Returns {considered, renamed, matches:[{address, from, to}]}. The signature file's architecture must match the target.",
+            "description": "Name the `sub_*` functions of a binary from a signature source and optionally rename them. Pass exactly one of 'signatures' (a JSON file written by build_signatures: a masked-prefix fingerprint of a reference build, exact for the same source) or 'flirt' (a FLIRT .sig/.pat file, or a directory of them: a cross-build byte pattern with wildcards, CRC16 and tail bytes). Returns {via, considered, matched, renamed, signatures?, returned, matches:[{address, from, to}], note?} where via is 'fingerprint' or 'flirt'. A function is renamed only when exactly one name matches its bytes; two signatures that disagree on the name leave it alone. A stripped library with no discovered functions needs discover_functions first (or all=true to re-check the functions that already have a name).",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the stripped target binary"),
-                "signatures": string_prop("Path to a signature file written by build_signatures"),
+                "path": string_prop("Path to the target binary"),
+                "signatures": string_prop("Path to a JSON signature file written by build_signatures"),
+                "flirt": string_prop("Path to a FLIRT .sig/.pat file, or a directory of them"),
+                "all": bool_prop("Also match functions that already have a name (default false: only sub_* / FUN_*)"),
                 "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
                 "limit": int_prop("Most matches to return (default 200, max 5000)")
-            }), &["path", "signatures"])
+            }), &["path"])
         },
         {
             "name": "hbc_info",
@@ -1752,15 +1754,16 @@ fn tool_function_info(host: &mut Host, args: &Value) -> Result<String, String> {
     let ctx = host.context(&path)?;
 
     let range = crate::decompiler::find_function_range(ctx, address);
-    let fde = crate::discovery::fde_bounds_for(ctx, address);
+    let unwind = crate::discovery::unwind_bounds_for(ctx, address);
     let exact = ctx.syms_map.get(&range.start);
 
     // Say where the size came from, so a caller knows how much to trust it:
-    // a declared symbol size and an FDE length are facts, a scan is a guess.
+    // a declared symbol size and an unwind table entry are facts, a scan is a
+    // guess.
     let source = if exact.is_some_and(|sym| sym.size > 0) {
         "symbol"
-    } else if fde.is_some_and(|(start, _)| start == range.start) {
-        "eh_frame"
+    } else if let Some((_, _, table)) = unwind.filter(|(start, _, _)| *start == range.start) {
+        table
     } else {
         "scan"
     };
@@ -1773,7 +1776,7 @@ fn tool_function_info(host: &mut Host, args: &Value) -> Result<String, String> {
         "size": range.size,
         "thumb": range.thumb,
         "source": source,
-        "eh_frame": fde.map(|(start, size)| json!({
+        "eh_frame": unwind.map(|(start, size, _)| json!({
             "start": hex(start),
             "size": size,
         })),
@@ -3791,7 +3794,50 @@ fn tool_build_signatures(host: &mut Host, args: &Value) -> Result<String, String
 
 fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let signature_arg = string_arg(args, "signatures")?;
+    let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
+    let all = args.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let limit = optional_usize(args, "limit", 200)?.min(5000);
+    let signature_arg = optional_string(args, "signatures")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let flirt_arg = optional_string(args, "flirt")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if signature_arg.is_some() && flirt_arg.is_some() {
+        return Err("pass either 'signatures' or 'flirt', not both".to_string());
+    }
+
+    // A FLIRT database is tried on its own: it carries its own match rules, so
+    // the two sources never mix into one report.
+    if let Some(flirt_arg) = flirt_arg {
+        let db_path = resolve_path(&flirt_arg, "flirt")?;
+        let db = crate::flirt::FlirtDatabase::load_path(&db_path)?;
+        let ctx = host.context_mut(&path)?;
+        let report = crate::flirt::identify_with(ctx, &db, apply, all);
+        let matches: Vec<Value> = report
+            .matches
+            .iter()
+            .take(limit)
+            .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
+            .collect();
+        let mut out = json!({
+            "via": "flirt",
+            "considered": report.considered,
+            "matched": report.matches.len(),
+            "renamed": report.renamed,
+            "signatures": report.signatures,
+            "returned": matches.len(),
+            "matches": matches,
+        });
+        if let Some(note) = &report.note {
+            out["note"] = json!(note);
+        }
+        return Ok(out.to_string());
+    }
+
+    let signature_arg = signature_arg.ok_or(
+        "pass 'signatures' (a file built by build_signatures) or 'flirt' (a FLIRT .sig/.pat file or a directory of them)",
+    )?;
     let text = if signature_arg.trim_start().starts_with('{') {
         signature_arg
     } else {
@@ -3800,8 +3846,6 @@ fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, Stri
             .map_err(|e| format!("cannot read signatures '{path}': {e}"))?
     };
     let file = crate::signatures::from_json(&text)?;
-    let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
-    let limit = optional_usize(args, "limit", 200)?.min(5000);
     let ctx = host.context_mut(&path)?;
     let report = crate::signatures::identify(ctx, &file, apply);
     let matches: Vec<Value> = report
@@ -3811,6 +3855,7 @@ fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, Stri
         .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
         .collect();
     Ok(json!({
+        "via": "fingerprint",
         "considered": report.considered,
         "matched": report.matches.len(),
         "renamed": report.renamed,

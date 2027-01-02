@@ -644,24 +644,88 @@ pub fn scan_eh_frame(data: &[u8]) -> Vec<(u64, u64)> {
     out
 }
 
-/// Bounds of the `.eh_frame` FDE that covers `address`, as `(start, size)`.
+/// Recover function starts from `.ARM.exidx`, the ARM exception index.
+///
+/// `.eh_frame` is DWARF; the ARM32 equivalent is `.ARM.exidx`: a sorted array
+/// of 8-byte entries, each a `prel31` offset from the entry's own address to
+/// the function it describes, followed by a `prel31` to the unwind
+/// instructions (or the constant `1`, "cannot unwind"). Every entry names one
+/// function, so the table is an exact function list — the job the FDEs do on
+/// AArch64, and the reason an `armeabi-v7a` library needs no prologue guessing
+/// for the functions that have unwind data.
+///
+/// A function's size is the distance to the next entry; the last entry has no
+/// next entry, so its size is 0 and the caller falls back. The linker's
+/// terminator points at itself, which is filtered here.
+pub fn scan_arm_exidx(data: &[u8], base: u64) -> Vec<(u64, u64)> {
+    let mut starts: Vec<u64> = Vec::new();
+    let whole = data.len() - data.len() % 8;
+    for i in (0..whole).step_by(8) {
+        let place = base + i as u64;
+        let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        // A prel31 field is a signed 31-bit offset from `place`.
+        let raw = word & 0x7FFF_FFFF;
+        let offset = ((raw as i32) << 1) >> 1;
+        let target = place.wrapping_add(offset as i64 as u64);
+        if target != 0 && target != place {
+            starts.push(target);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, &start)| {
+            let size = starts
+                .get(index + 1)
+                .map(|&next| next.saturating_sub(start))
+                .unwrap_or(0);
+            (start, size)
+        })
+        .collect()
+}
+
+/// Bounds of the unwind table entry that covers `address`, as `(start, size)`.
 ///
 /// Cheap on purpose: it parses section headers and scans only `.eh_frame`
-/// instead of running the full discovery pass. Returns `None` when the file has
-/// no `.eh_frame`, when no FDE covers the address, or when the addressing is a
-/// form this scanner does not decode.
+/// (and `.ARM.exidx`, its ARM32 counterpart) instead of running the full
+/// discovery pass. Returns `None` when the file has neither section, when no
+/// entry covers the address, or when the addressing is a form this scanner
+/// does not decode.
 pub fn fde_bounds_for(ctx: &ElfContext, address: u64) -> Option<(u64, u64)> {
+    unwind_bounds_for(ctx, address).map(|(start, size, _)| (start, size))
+}
+
+/// Like [`fde_bounds_for`], but also says which table the bound came from:
+/// `"eh_frame"` or `"arm_exidx"`, so a caller can report how the size was
+/// established rather than guessing.
+pub fn unwind_bounds_for(ctx: &ElfContext, address: u64) -> Option<(u64, u64, &'static str)> {
     use object::{Object, ObjectSection};
 
     let obj_file = object::File::parse(&*ctx.raw).ok()?;
-    let sec = obj_file.section_by_name(".eh_frame")?;
-    let data = sec.data().ok()?;
-    let mut best: Option<(u64, u64)> = None;
-    for (start, size) in scan_eh_frame(data) {
-        if address >= start && address < start.saturating_add(size) {
-            // Nested/duplicate FDEs: keep the innermost, i.e. the latest start.
-            if best.is_none_or(|(prev, _)| start >= prev) {
-                best = Some((start, size));
+    let mut best: Option<(u64, u64, &'static str)> = None;
+    // Nested/duplicate entries: keep the innermost, i.e. the latest start.
+    let mut consider = |start: u64, size: u64, source: &'static str| {
+        if size > 0
+            && address >= start
+            && address < start.saturating_add(size)
+            && best.is_none_or(|(prev, _, _)| start >= prev)
+        {
+            best = Some((start, size, source));
+        }
+    };
+    if let Some(sec) = obj_file.section_by_name(".eh_frame") {
+        if let Ok(data) = sec.data() {
+            for (start, size) in scan_eh_frame(data) {
+                consider(start, size, "eh_frame");
+            }
+        }
+    }
+    if let Some(sec) = obj_file.section_by_name(".ARM.exidx") {
+        if let Ok(data) = sec.data() {
+            for (start, size) in scan_arm_exidx(data, sec.address()) {
+                consider(start, size, "arm_exidx");
             }
         }
     }
@@ -736,6 +800,30 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     }
     for &start in fde_sizes.keys() {
         seeds.insert(start);
+    }
+
+    // `.ARM.exidx` (ARM32): the exception index names every function that has
+    // unwind data — the exact-start role the FDEs have on AArch64. The table
+    // is sorted, so the entry after a function gives that function's end.
+    let mut exidx_starts: HashSet<u64> = HashSet::new();
+    for sec in obj_file.sections() {
+        if sec.name().unwrap_or("") == ".ARM.exidx" {
+            if let Ok(data) = sec.data() {
+                for (start, size) in scan_arm_exidx(data, sec.address()) {
+                    if !in_exec_regions(&regions, start) {
+                        continue;
+                    }
+                    let start = align(start);
+                    exidx_starts.insert(start);
+                    if size > 0 {
+                        fde_sizes.entry(start).or_insert(size);
+                    }
+                }
+            }
+        }
+    }
+    for start in &exidx_starts {
+        seeds.insert(*start);
     }
     report.known = seeds.len();
 

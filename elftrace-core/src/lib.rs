@@ -21,6 +21,7 @@ pub mod discovery;
 pub mod dwarf;
 pub mod elf_parser;
 pub mod emulator;
+pub mod flirt;
 pub mod ghidra;
 pub mod hermes;
 pub mod il2cpp;
@@ -46,6 +47,7 @@ pub use elf_parser::ElfContext;
 pub use emulator::{
     decrypt_strings, unpack_trace, DecryptReport, DecryptedString, DumpedPayload, UnpackReport,
 };
+pub use flirt::{FlirtDatabase, FlirtReport};
 pub use il2cpp::{
     generate_cs_dump, load_global_metadata, load_script_json, Il2CppClassDump, Il2CppDumpReport,
 };

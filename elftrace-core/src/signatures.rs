@@ -15,6 +15,10 @@
 //!
 //! Matching compares the hash first and then the masked bytes, so a hash
 //! collision cannot rename a function.
+//!
+//! This is a fingerprint of one reference build: it answers for the same
+//! source, not for a different build of the same library. That case is what
+//! [`crate::flirt`] is for.
 
 use crate::elf_parser::ElfContext;
 use serde::{Deserialize, Serialize};
@@ -254,7 +258,7 @@ pub fn build(ctx: &ElfContext, limit: usize) -> Result<SignatureFile, String> {
     })
 }
 
-fn is_unnamed(name: &str) -> bool {
+pub(crate) fn is_unnamed(name: &str) -> bool {
     name.starts_with("sub_") || name.starts_with("FUN_")
 }
 

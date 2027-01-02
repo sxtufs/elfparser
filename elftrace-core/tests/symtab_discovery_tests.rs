@@ -357,6 +357,59 @@ fn test_scan_eh_frame_extracts_fde_starts_and_sizes() {
 }
 
 #[test]
+fn test_scan_arm_exidx_extracts_function_starts_and_sizes() {
+    use elftrace::discovery::scan_arm_exidx;
+
+    // Two entries at 0x1000 and 0x1008: a prel31 is a signed offset from the
+    // entry's own address, so the first points at 0x2000 and the second at
+    // 0x2030. The linker's terminator points at itself and must be dropped.
+    let base: u64 = 0x1000;
+    let entry = |place: u64, target: u64| -> [u8; 8] {
+        let offset = (target as i64 - place as i64) as i32;
+        let word = (offset as u32) & 0x7FFF_FFFF;
+        let mut out = [0u8; 8];
+        out[0..4].copy_from_slice(&word.to_le_bytes());
+        out[4..8].copy_from_slice(&1u32.to_le_bytes()); // EXIDX_CANTUNWIND
+        out
+    };
+    let mut data = Vec::new();
+    data.extend_from_slice(&entry(base, 0x2000));
+    data.extend_from_slice(&entry(base + 8, 0x2030));
+    data.extend_from_slice(&entry(base + 16, base + 16));
+
+    let out = scan_arm_exidx(&data, base);
+    assert_eq!(out, vec![(0x2000u64, 0x30u64), (0x2030u64, 0u64)]);
+}
+
+#[test]
+fn arm_exidx_starts_are_discovered_with_exact_sizes() {
+    let path = format!(
+        "{}/tests/fixtures/arm32_stripped.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = ElfContext::open(&path).expect("fixture ELF should open");
+    let report = elftrace::discovery::discover(&ctx, 1024 * 1024);
+
+    // The fixture's .ARM.exidx holds three entries: 0x374 -> 0x3b4 -> 0x42a.
+    // The first two get an exact size from the distance to the next entry; the
+    // last has no next entry, so no size is recorded and discovery falls back.
+    assert_eq!(
+        report.fde_sizes.get(&0x374),
+        Some(&0x40),
+        "0x374 must be bounded by the next entry (0x3b4)"
+    );
+    assert_eq!(
+        report.fde_sizes.get(&0x3b4),
+        Some(&0x76),
+        "0x3b4 must be bounded by the next entry (0x42a)"
+    );
+    assert!(
+        !report.fde_sizes.contains_key(&0x42a),
+        "the last entry has no next entry to take a size from"
+    );
+}
+
+#[test]
 fn function_addresses_leave_data_symbols_out() {
     let path = format!(
         "{}/tests/fixtures/jni_sample.so",
