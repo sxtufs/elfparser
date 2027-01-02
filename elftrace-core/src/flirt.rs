@@ -24,6 +24,7 @@ use crate::signatures::{is_unnamed, Match};
 use lancelot_flirt::{parse, FlirtSignatureSet};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Most candidate functions one call will try, so a large binary cannot make
 /// the match walk unbounded.
@@ -121,6 +122,61 @@ impl FlirtDatabase {
     pub fn files(&self) -> &[String] {
         &self.files
     }
+}
+
+/// The directory the app unpacked its signature database into. `None` until a
+/// host hands one over; `ELFTRACE_FLIRT_HOME` covers the CLI and the tests.
+static DEFAULT_DIR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Tell the core where the shipped signature database lives.
+///
+/// The app cannot pass the directory on every call — it is inside the APK, not
+/// a path the core can guess — so it hands it over once at startup, the same
+/// way it does for the decompiler's sleigh specs.
+pub fn set_default_dir(path: Option<String>) {
+    if let Ok(mut dir) = DEFAULT_DIR.lock() {
+        *dir = path;
+    }
+}
+
+/// The directory set by [`set_default_dir`], else `ELFTRACE_FLIRT_HOME`.
+pub fn default_dir() -> Option<String> {
+    if let Ok(dir) = DEFAULT_DIR.lock() {
+        if let Some(path) = dir.as_ref() {
+            return Some(path.clone());
+        }
+    }
+    std::env::var("ELFTRACE_FLIRT_HOME")
+        .ok()
+        .filter(|path| !path.is_empty())
+}
+
+/// The subdirectory of the shipped database that holds an image's signatures.
+///
+/// Matching is byte-based, so an AArch64 function would otherwise be tried
+/// against every x86 signature too. The shipped layout is one directory per
+/// architecture (`arm64`, `arm32`, `x86_64`, `x86`); anything else falls back to
+/// the root, where a hand-made flat directory lives.
+pub fn arch_subdir(e_machine: u32) -> Option<&'static str> {
+    match e_machine {
+        183 => Some("arm64"),
+        40 => Some("arm32"),
+        62 => Some("x86_64"),
+        3 => Some("x86"),
+        _ => None,
+    }
+}
+
+/// Load the signatures that fit an image from [`default_dir`].
+pub fn load_default(e_machine: u32) -> Result<FlirtDatabase, String> {
+    let root = default_dir().ok_or_else(|| "no signature database is configured".to_string())?;
+    if let Some(sub) = arch_subdir(e_machine) {
+        let sub = Path::new(&root).join(sub);
+        if sub.is_dir() {
+            return FlirtDatabase::load_path(&sub.to_string_lossy());
+        }
+    }
+    FlirtDatabase::load_path(&root)
 }
 
 /// What one pass over a target found.

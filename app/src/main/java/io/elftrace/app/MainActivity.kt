@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             ) { viewModel.isDarkMode.value }
         )
         installDecompilerBackend()
+        installFlirtSignatures()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
 
@@ -214,31 +215,56 @@ class MainActivity : ComponentActivity() {
      * writable scratch dir for the image it decompiles. Rust reads neither from
      * the environment on Android, so they are handed over here.
      */
-    private fun installDecompilerBackend() {
-        Thread {
-            val specDir = java.io.File(filesDir, "sleigh")
-            val names = runCatching { assets.list("sleigh")?.toList() ?: emptyList() }
-                .getOrDefault(emptyList())
-            // The backend needs every spec file, not just the .sla: with a
-            // partial set it throws while opening the architecture.
-            if (!names.all { java.io.File(specDir, it).isFile }) {
-                runCatching {
-                    specDir.mkdirs()
-                    names.forEach { name ->
-                        assets.open("sleigh/$name").use { input ->
-                            java.io.File(specDir, name).outputStream().use { output ->
-                                input.copyTo(output)
-                            }
+    /**
+     * Unpack one flat asset directory into [dest], once. Returns true when
+     * every file listed under [assetDir] is present in [dest] afterwards.
+     */
+    private fun unpackAssets(assetDir: String, dest: java.io.File): Boolean {
+        val names = runCatching { assets.list(assetDir)?.toList() ?: emptyList() }
+            .getOrDefault(emptyList())
+        if (names.isEmpty()) return false
+        if (!names.all { java.io.File(dest, it).isFile }) {
+            runCatching {
+                dest.mkdirs()
+                names.forEach { name ->
+                    assets.open("$assetDir/$name").use { input ->
+                        java.io.File(dest, name).outputStream().use { output ->
+                            input.copyTo(output)
                         }
                     }
                 }
             }
-            val complete = names.isNotEmpty() &&
-                names.all { java.io.File(specDir, it).isFile }
+        }
+        return names.all { java.io.File(dest, it).isFile }
+    }
+
+    private fun installDecompilerBackend() {
+        Thread {
+            val specDir = java.io.File(filesDir, "sleigh")
+            // The backend needs every spec file, not just the .sla: with a
+            // partial set it throws while opening the architecture.
+            val complete = unpackAssets("sleigh", specDir)
             JNIBridge.setBackendDirs(
                 if (complete) specDir.absolutePath else null,
                 cacheDir.absolutePath
             )
+        }.start()
+    }
+
+    /**
+     * The FLIRT signature database is a directory of `.sig` files inside the
+     * APK, one subdirectory per architecture. The core reads files, not assets,
+     * so it is unpacked once and the root handed over: identify_functions then
+     * needs no path argument.
+     */
+    private fun installFlirtSignatures() {
+        Thread {
+            val root = java.io.File(filesDir, "flirt")
+            val arches = runCatching { assets.list("flirt")?.toList() ?: emptyList() }
+                .getOrDefault(emptyList())
+            val complete = arches.isNotEmpty() &&
+                arches.all { arch -> unpackAssets("flirt/$arch", java.io.File(root, arch)) }
+            JNIBridge.setFlirtDir(if (complete) root.absolutePath else null)
         }.start()
     }
 }

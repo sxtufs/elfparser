@@ -909,11 +909,11 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "identify_functions",
-            "description": "Name the `sub_*` functions of a binary from a signature source and optionally rename them. Pass exactly one of 'signatures' (a JSON file written by build_signatures: a masked-prefix fingerprint of a reference build, exact for the same source) or 'flirt' (a FLIRT .sig/.pat file, or a directory of them: a cross-build byte pattern with wildcards, CRC16 and tail bytes). Returns {via, considered, matched, renamed, signatures?, returned, matches:[{address, from, to}], note?} where via is 'fingerprint' or 'flirt'. A function is renamed only when exactly one name matches its bytes; two signatures that disagree on the name leave it alone. A stripped library with no discovered functions needs discover_functions first (or all=true to re-check the functions that already have a name).",
+            "description": "Name the `sub_*` functions of a binary from a signature source and optionally rename them. Pass exactly one of 'signatures' (a JSON file written by build_signatures: a masked-prefix fingerprint of a reference build, exact for the same source) or 'flirt' (a FLIRT .sig/.pat file, or a directory of them: a cross-build byte pattern with wildcards, CRC16 and tail bytes). With neither, the bundled Android NDK database is used for the image's architecture. Returns {via, considered, matched, renamed, signatures?, returned, matches:[{address, from, to}], note?} where via is 'fingerprint' or 'flirt'. A function is renamed only when exactly one name matches its bytes; two signatures that disagree on the name leave it alone. A stripped library with no discovered functions needs discover_functions first (or all=true to re-check the functions that already have a name).",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the target binary"),
                 "signatures": string_prop("Path to a JSON signature file written by build_signatures"),
-                "flirt": string_prop("Path to a FLIRT .sig/.pat file, or a directory of them"),
+                "flirt": string_prop("Path to a FLIRT .sig/.pat file, or a directory of them (default: the bundled Android NDK database)"),
                 "all": bool_prop("Also match functions that already have a name (default false: only sub_* / FUN_*)"),
                 "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
                 "limit": int_prop("Most matches to return (default 200, max 5000)")
@@ -3804,6 +3804,36 @@ fn tool_build_signatures(host: &mut Host, args: &Value) -> Result<String, String
     .to_string())
 }
 
+/// Run a FLIRT database over the context and shape the report the tool returns.
+fn flirt_report(
+    ctx: &mut ElfContext,
+    db: &crate::flirt::FlirtDatabase,
+    apply: bool,
+    all: bool,
+    limit: usize,
+) -> String {
+    let report = crate::flirt::identify_with(ctx, db, apply, all);
+    let matches: Vec<Value> = report
+        .matches
+        .iter()
+        .take(limit)
+        .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
+        .collect();
+    let mut out = json!({
+        "via": "flirt",
+        "considered": report.considered,
+        "matched": report.matches.len(),
+        "renamed": report.renamed,
+        "signatures": report.signatures,
+        "returned": matches.len(),
+        "matches": matches,
+    });
+    if let Some(note) = &report.note {
+        out["note"] = json!(note);
+    }
+    out.to_string()
+}
+
 fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
@@ -3825,31 +3855,21 @@ fn tool_identify_functions(host: &mut Host, args: &Value) -> Result<String, Stri
         let db_path = resolve_path(&flirt_arg, "flirt")?;
         let db = crate::flirt::FlirtDatabase::load_path(&db_path)?;
         let ctx = host.context_mut(&path)?;
-        let report = crate::flirt::identify_with(ctx, &db, apply, all);
-        let matches: Vec<Value> = report
-            .matches
-            .iter()
-            .take(limit)
-            .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
-            .collect();
-        let mut out = json!({
-            "via": "flirt",
-            "considered": report.considered,
-            "matched": report.matches.len(),
-            "renamed": report.renamed,
-            "signatures": report.signatures,
-            "returned": matches.len(),
-            "matches": matches,
-        });
-        if let Some(note) = &report.note {
-            out["note"] = json!(note);
-        }
-        return Ok(out.to_string());
+        return Ok(flirt_report(ctx, &db, apply, all, limit));
     }
 
-    let signature_arg = signature_arg.ok_or(
-        "pass 'signatures' (a file built by build_signatures) or 'flirt' (a FLIRT .sig/.pat file or a directory of them)",
-    )?;
+    // No database named: use the shipped one. The app hands the core its
+    // directory at startup, so the caller does not have to know the path.
+    let Some(signature_arg) = signature_arg else {
+        let ctx = host.context_mut(&path)?;
+        let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+        return match crate::flirt::load_default(e_machine) {
+            Ok(db) => Ok(flirt_report(ctx, &db, apply, all, limit)),
+            Err(message) => Err(format!(
+                "{message}: pass 'signatures' (a file built by build_signatures) or 'flirt' (a FLIRT .sig/.pat file or a directory of them)"
+            )),
+        };
+    };
     let text = if signature_arg.trim_start().starts_with('{') {
         signature_arg
     } else {

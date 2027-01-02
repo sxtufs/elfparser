@@ -237,3 +237,41 @@ fn all_re_examines_named_functions() {
         "all=true must consider named functions too"
     );
 }
+
+#[test]
+fn the_default_database_is_picked_by_the_images_architecture() {
+    let root = std::env::temp_dir().join(format!("elftrace_flirt_default_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let arm64 = root.join("arm64");
+    std::fs::create_dir_all(&arm64).expect("temp dir");
+    // The shipped layout is one directory per architecture; a flat directory is
+    // the fallback for an architecture it does not name.
+    std::fs::write(
+        arm64.join("android-ndk.pat"),
+        pat_file("0011223344556677", 0, 0, 8, "arm64_only"),
+    )
+    .expect("write arm64");
+    std::fs::write(
+        root.join("flat.pat"),
+        pat_file("8899AABBCCDDEEFF", 0, 0, 8, "flat_only"),
+    )
+    .expect("write flat");
+
+    elftrace::flirt::set_default_dir(Some(root.to_string_lossy().into_owned()));
+
+    let db = elftrace::flirt::load_default(183).expect("arm64 database loads");
+    assert_eq!(db.len(), 1, "only the AArch64 directory is read");
+    assert!(db.files()[0].ends_with("android-ndk.pat"));
+
+    // MIPS has no directory of its own, so the root is used.
+    let db = elftrace::flirt::load_default(8).expect("root database loads");
+    assert_eq!(db.len(), 1);
+    assert!(db.files()[0].ends_with("flat.pat"));
+
+    elftrace::flirt::set_default_dir(None);
+    assert!(
+        elftrace::flirt::load_default(183).is_err(),
+        "without a configured directory there is nothing to load"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -42,6 +42,7 @@ class JNIBridge private constructor(private var nativeHandle: Long, val path: St
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
         @JvmStatic private external fun setMcpHomeDir0(path: String?)
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
+        @JvmStatic private external fun setFlirtDir0(path: String?)
 
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
         fun stopMcp(): Boolean {
@@ -76,6 +77,12 @@ class JNIBridge private constructor(private var nativeHandle: Long, val path: St
          */
         fun setBackendDirs(sleighHome: String?, cacheDir: String?) =
             setBackendDirs0(sleighHome, cacheDir)
+
+        /**
+         * Points the core at the FLIRT signature database the app unpacked, so
+         * identify_functions can run without the caller naming a path.
+         */
+        fun setFlirtDir(path: String?) = setFlirtDir0(path)
 
         // Native Links: the APK's DEX `native` declarations against its `.so`
         // exports and `RegisterNatives` tables, as flat rows.
