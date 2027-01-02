@@ -6986,90 +6986,98 @@ pub fn emulate_function(
         }
         let mut begin = start;
         loop {
-            match emu.emu_start(begin, end, 0, opts.max_instructions as usize) {
-                Err(err) if format!("{:?}", err) == "EXCEPTION" => {
-                    // ARM64 has instructions Unicorn does not implement; they
-                    // are emulated here before the exception is treated as a
-                    // syscall or a crash.
-                    if matches!(guest, Guest::Arm64) {
-                        let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(begin);
-                        if emulate_arm64_arch_insn(emu, pc) {
-                            begin = pc.wrapping_add(4);
-                            continue;
-                        }
-                    }
-
-                    // A Linux syscall is an exception on every architecture:
-                    // ARM64 `SVC #0`, ARM32 `svc`, i386 `int 0x80`.
-                    if let Some(next) = syscall_trap_pc(emu, guest) {
-                        handle_syscall(emu, guest, &state);
-                        // Resuming in Thumb needs the low bit: it is what tells
-                        // Unicorn which instruction set the next fetch is in.
-                        begin = next | u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
-                        continue;
-                    }
-
-                    let pc = match guest {
-                        Guest::Arm64 => emu.reg_read(RegisterARM64::PC),
-                        Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC),
-                        Guest::X86_64 => emu.reg_read(RegisterX86::RIP),
-                        Guest::X86_32 => emu.reg_read(RegisterX86::EIP),
-                    }
-                    .unwrap_or(begin);
-                    // A fetch at an address nothing can be mapped at (a wild
-                    // function pointer such as 0xFFFFFFFFE0000000, outside the
-                    // address space) raises a CPU exception in Unicorn instead
-                    // of an unmapped-fetch hook. Treat it like the unmapped
-                    // indirect call the hook recovers from: return 0 when the
-                    // link register points at real code, otherwise stop on a
-                    // branch to nowhere.
-                    let mut probe = [0u8; 4];
-                    if emu.mem_read(pc, &mut probe).is_err() {
-                        let mut st = state.borrow_mut();
-                        if st.unmapped_call_recoveries < 16
-                            && recover_unmapped_call(emu, guest).is_some()
-                        {
-                            st.unmapped_call_recoveries += 1;
-                            st.notes.push(format!(
-                                "unmapped call target 0x{:x}: no code is mapped there; returned 0",
-                                pc
-                            ));
-                            begin = match guest {
-                                Guest::Arm64 => emu.reg_read(RegisterARM64::PC).unwrap_or(begin),
-                                Guest::Arm32 { .. } => {
-                                    emu.reg_read(RegisterARM::PC).unwrap_or(begin)
-                                }
-                                Guest::X86_64 | Guest::X86_32 => {
-                                    emu.reg_read(RegisterX86::RIP).unwrap_or(begin)
-                                }
-                            };
-                            continue;
-                        }
-                        let at = pc.wrapping_sub(bias);
-                        st.bad_branch = Some(at);
-                        st.fault = Some(Fault {
-                            access: "execute".to_string(),
-                            address: at,
-                            pc: at,
-                        });
-                        st.notes.push(format!(
-                            "branch to unmapped address 0x{:x}: no code is mapped there",
-                            pc
-                        ));
-                        return Err(err);
-                    }
-                    let mut insn_bytes = [0u8; 4];
-                    let _ = emu.mem_read(pc, &mut insn_bytes);
-                    let insn = u32::from_le_bytes(insn_bytes);
-                    state.borrow_mut().notes.push(format!(
-                        "Unhandled CPU exception at 0x{:08X}: opcode 0x{:08X}",
-                        pc.wrapping_sub(bias),
-                        insn
-                    ));
-                    return Err(err);
-                }
-                other => return other,
+            let err = match emu.emu_start(begin, end, 0, opts.max_instructions as usize) {
+                Ok(()) => return Ok(()),
+                Err(err) => err,
+            };
+            let kind = format!("{:?}", err);
+            if kind != "EXCEPTION" && kind != "MAP" {
+                return Err(err);
             }
+            // A fetch at an address nothing can be mapped at (a wild function
+            // pointer such as 0xFFFFFFFFE0000000, outside the address space)
+            // comes back as MAP, or as EXCEPTION when Unicorn mapped the page.
+            // Treat it like the unmapped indirect call the memory hook recovers
+            // from: return 0 when the link register points at real code,
+            // otherwise stop on a branch to nowhere.
+            let fault_pc = match guest {
+                Guest::Arm64 => emu.reg_read(RegisterARM64::PC),
+                Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC),
+                Guest::X86_64 => emu.reg_read(RegisterX86::RIP),
+                Guest::X86_32 => emu.reg_read(RegisterX86::EIP),
+            }
+            .unwrap_or(begin);
+            let mut probe = [0u8; 4];
+            if emu.mem_read(fault_pc, &mut probe).is_err() {
+                let mut st = state.borrow_mut();
+                if st.unmapped_call_recoveries < 16 && recover_unmapped_call(emu, guest).is_some() {
+                    st.unmapped_call_recoveries += 1;
+                    st.notes.push(format!(
+                        "unmapped call target 0x{:x}: no code is mapped there; returned 0",
+                        fault_pc
+                    ));
+                    begin = match guest {
+                        Guest::Arm64 => emu.reg_read(RegisterARM64::PC).unwrap_or(begin),
+                        Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC).unwrap_or(begin),
+                        Guest::X86_64 | Guest::X86_32 => {
+                            emu.reg_read(RegisterX86::RIP).unwrap_or(begin)
+                        }
+                    };
+                    continue;
+                }
+                let at = fault_pc.wrapping_sub(bias);
+                st.bad_branch = Some(at);
+                st.fault = Some(Fault {
+                    access: "execute".to_string(),
+                    address: at,
+                    pc: at,
+                });
+                st.notes.push(format!(
+                    "branch to unmapped address 0x{:x}: no code is mapped there",
+                    fault_pc
+                ));
+                return Err(err);
+            }
+            if kind == "MAP" {
+                return Err(err);
+            }
+            // ARM64 has instructions Unicorn does not implement; they
+            // are emulated here before the exception is treated as a
+            // syscall or a crash.
+            if matches!(guest, Guest::Arm64) {
+                let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(begin);
+                if emulate_arm64_arch_insn(emu, pc) {
+                    begin = pc.wrapping_add(4);
+                    continue;
+                }
+            }
+
+            // A Linux syscall is an exception on every architecture:
+            // ARM64 `SVC #0`, ARM32 `svc`, i386 `int 0x80`.
+            if let Some(next) = syscall_trap_pc(emu, guest) {
+                handle_syscall(emu, guest, &state);
+                // Resuming in Thumb needs the low bit: it is what tells
+                // Unicorn which instruction set the next fetch is in.
+                begin = next | u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
+                continue;
+            }
+
+            let pc = match guest {
+                Guest::Arm64 => emu.reg_read(RegisterARM64::PC),
+                Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC),
+                Guest::X86_64 => emu.reg_read(RegisterX86::RIP),
+                Guest::X86_32 => emu.reg_read(RegisterX86::EIP),
+            }
+            .unwrap_or(begin);
+            let mut insn_bytes = [0u8; 4];
+            let _ = emu.mem_read(pc, &mut insn_bytes);
+            let insn = u32::from_le_bytes(insn_bytes);
+            state.borrow_mut().notes.push(format!(
+                "Unhandled CPU exception at 0x{:08X}: opcode 0x{:08X}",
+                pc.wrapping_sub(bias),
+                insn
+            ));
+            return Err(err);
         }
     };
 
