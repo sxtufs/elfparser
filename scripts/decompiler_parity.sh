@@ -21,23 +21,27 @@ RS_CONSOLE="$GHIDRA_RS/target/release/examples/decomp"
 OUT=${OUT:-/tmp/decompiler-parity}
 mkdir -p "$OUT"
 
-# fixture:function pairs. AArch64, ARM32 (ARM + Thumb), x86-64, a stripped
-# image, a JNI export (vtable slots) and a printf family (variadic calls).
-CASES=${CASES:-"$(cat <<'EOF'
-emu_sample.so:emu_add
-emu_sample.so:emu_call_import
-emu_sample.so:emu_hello
-emu_sample.so:emu_fill
-arm32_sample.so:arm_entry
-arm32_sample.so:thumb_entry
-x86_sample.so:helper
-x86_sample.so:compute
-arm32_stripped.so:arm_entry
-jni_sample.so:Java_elftrace_probe_arg_string
-jni_sample.so:Java_elftrace_probe_findClass
-print_sample.so:emu_snprintf_hash
-EOF
-)"}
+# Every defined function symbol of these fixtures: AArch64, ARM32 (ARM and
+# Thumb), x86-64, a stripped image, JNI exports (vtable slots), the printf
+# family (variadic calls), heap and NEON samples. `CASES=fixture:fn ...`
+# overrides the list.
+FIXTURES_LIST=${FIXTURES_LIST:-"emu_sample.so arm32_sample.so x86_sample.so arm32_stripped.so jni_sample.so print_sample.so jni_probe_sample.so heap_sample.so neon_sample_arm32.so string_return.so data_imports.so"}
+
+function_symbols() {
+    readelf -sW "$1" 2>/dev/null |
+        awk '$4 == "FUNC" && $5 != "UND" { print $8 }' |
+        sed 's/@.*//' | sort -u
+}
+
+CASES=${CASES:-}
+if [ -z "$CASES" ]; then
+    for fixture in $FIXTURES_LIST; do
+        [ -f "$FIXTURES/$fixture" ] || continue
+        while read -r function; do
+            [ -n "$function" ] && CASES="$CASES $fixture:$function"
+        done <<<"$(function_symbols "$FIXTURES/$fixture")"
+    done
+fi
 
 same=0
 differing=0
