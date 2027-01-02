@@ -3364,7 +3364,43 @@ fn c_str_len(uc: &Unicorn<'_, ()>, addr: u64) -> u64 {
     done
 }
 
-/// Write the return register for the architecture.
+/// Simulate `ret 0` for a call into an address where nothing is mapped: the
+/// link register points at real code, so return to it with 0 in the return
+/// register instead of stopping the run. Returns the address to resume at.
+fn recover_unmapped_call(uc: &mut Unicorn<'_, ()>, guest: Guest) -> Option<u64> {
+    match guest {
+        Guest::Arm64 => {
+            let lr = uc.reg_read(RegisterARM64::X30).unwrap_or(0);
+            let mut probe = [0u8; 4];
+            if lr >= PAGE && uc.mem_read(lr, &mut probe).is_ok() {
+                let _ = uc.reg_write(RegisterARM64::X0, 0);
+                let _ = uc.reg_write(RegisterARM64::PC, lr);
+                return Some(lr);
+            }
+            None
+        }
+        Guest::Arm32 { .. } => {
+            let lr = uc.reg_read(RegisterARM::LR).unwrap_or(0);
+            let mut probe = [0u8; 2];
+            if lr >= PAGE && uc.mem_read(lr & !1, &mut probe).is_ok() {
+                let _ = uc.reg_write(RegisterARM::R0, 0);
+                if let Ok(cpsr) = uc.reg_read(RegisterARM::CPSR) {
+                    let next_cpsr = if (lr & 1) != 0 {
+                        cpsr | 0x20
+                    } else {
+                        cpsr & !0x20
+                    };
+                    let _ = uc.reg_write(RegisterARM::CPSR, next_cpsr);
+                }
+                let _ = uc.reg_write(RegisterARM::PC, lr & !1);
+                return Some(lr & !1);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 /// Satisfy an invalid memory access instead of stopping the run: lazily map
 /// pages that were never mapped, and widen permissions on protection faults.
 /// Page 0 is mapped like any other page, so a null pointer (a missing
@@ -3435,6 +3471,7 @@ fn grant_fault_page(
     uc.mem_protect(page, PAGE, Prot::ALL).is_ok()
 }
 
+/// Write the return register for the architecture.
 fn set_return(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
     let _ = match guest {
         Guest::Arm64 => uc.reg_write(RegisterARM64::X0, value),
@@ -6773,44 +6810,14 @@ pub fn emulate_function(
             if access == MemType::FETCH_UNMAPPED
                 && st.fault.is_none()
                 && st.unmapped_call_recoveries < 16
+                && recover_unmapped_call(uc, fault_guest).is_some()
             {
-                let recovered = match fault_guest {
-                    Guest::Arm64 => {
-                        let lr = uc.reg_read(RegisterARM64::X30).unwrap_or(0);
-                        let mut probe = [0u8; 4];
-                        if lr >= PAGE && uc.mem_read(lr, &mut probe).is_ok() {
-                            let _ = uc.reg_write(RegisterARM64::X0, 0);
-                            let _ = uc.reg_write(RegisterARM64::PC, lr);
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Guest::Arm32 { .. } => {
-                        let lr = uc.reg_read(RegisterARM::LR).unwrap_or(0);
-                        let mut probe = [0u8; 2];
-                        if lr >= PAGE && uc.mem_read(lr & !1, &mut probe).is_ok() {
-                            let _ = uc.reg_write(RegisterARM::R0, 0);
-                            if let Ok(cpsr) = uc.reg_read(RegisterARM::CPSR) {
-                                let next_cpsr = if (lr & 1) != 0 {
-                                    cpsr | 0x20
-                                } else {
-                                    cpsr & !0x20
-                                };
-                                let _ = uc.reg_write(RegisterARM::CPSR, next_cpsr);
-                            }
-                            let _ = uc.reg_write(RegisterARM::PC, lr & !1);
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    _ => false,
-                };
-                if recovered {
-                    st.unmapped_call_recoveries += 1;
-                    return true;
-                }
+                st.unmapped_call_recoveries += 1;
+                st.notes.push(format!(
+                    "unmapped call target 0x{:x}: no code is mapped there; returned 0",
+                    addr
+                ));
+                return true;
             }
             if st.fault.is_none()
                 && satisfy_memory_fault(uc, access, addr, size.max(1) as u64, &mut st)
@@ -7009,6 +7016,48 @@ pub fn emulate_function(
                         Guest::X86_32 => emu.reg_read(RegisterX86::EIP),
                     }
                     .unwrap_or(begin);
+                    // A fetch at an address nothing can be mapped at (a wild
+                    // function pointer such as 0xFFFFFFFFE0000000, outside the
+                    // address space) raises a CPU exception in Unicorn instead
+                    // of an unmapped-fetch hook. Treat it like the unmapped
+                    // indirect call the hook recovers from: return 0 when the
+                    // link register points at real code, otherwise stop on a
+                    // branch to nowhere.
+                    let mut probe = [0u8; 4];
+                    if emu.mem_read(pc, &mut probe).is_err() {
+                        let mut st = state.borrow_mut();
+                        if st.unmapped_call_recoveries < 16
+                            && recover_unmapped_call(emu, guest).is_some()
+                        {
+                            st.unmapped_call_recoveries += 1;
+                            st.notes.push(format!(
+                                "unmapped call target 0x{:x}: no code is mapped there; returned 0",
+                                pc
+                            ));
+                            begin = match guest {
+                                Guest::Arm64 => emu.reg_read(RegisterARM64::PC).unwrap_or(begin),
+                                Guest::Arm32 { .. } => {
+                                    emu.reg_read(RegisterARM::PC).unwrap_or(begin)
+                                }
+                                Guest::X86_64 | Guest::X86_32 => {
+                                    emu.reg_read(RegisterX86::RIP).unwrap_or(begin)
+                                }
+                            };
+                            continue;
+                        }
+                        let at = pc.wrapping_sub(bias);
+                        st.bad_branch = Some(at);
+                        st.fault = Some(Fault {
+                            access: "execute".to_string(),
+                            address: at,
+                            pc: at,
+                        });
+                        st.notes.push(format!(
+                            "branch to unmapped address 0x{:x}: no code is mapped there",
+                            pc
+                        ));
+                        return Err(err);
+                    }
                     let mut insn_bytes = [0u8; 4];
                     let _ = emu.mem_read(pc, &mut insn_bytes);
                     let insn = u32::from_le_bytes(insn_bytes);
@@ -7543,6 +7592,8 @@ pub fn emulate_function(
             let text = format!("{:?}", err);
             if state.borrow().timed_out {
                 ("timeout".to_string(), false, None)
+            } else if state.borrow().bad_branch.is_some() {
+                ("bad_branch".to_string(), false, None)
             } else if text.contains("EXCEPTION") {
                 let at = pc.wrapping_sub(bias);
                 if st_fault.is_none() {

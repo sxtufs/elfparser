@@ -691,6 +691,29 @@ fn unmapped_reads_and_writes_are_auto_mapped_instead_of_stopping() {
 }
 
 #[test]
+fn a_call_to_an_address_outside_the_address_space_returns_zero() {
+    // AArch64 `movz x8, #0xE000, lsl #16; movk x8, #0xFFFF, lsl #32;
+    // movk x8, #0xFFFF, lsl #48; br x8`: a wild function pointer
+    // (0xFFFFFFFFE0000000) that nothing can be mapped at. Unicorn raises a CPU
+    // exception there instead of an unmapped-fetch hook; the call is answered
+    // with 0 the same way an unmapped indirect call is.
+    let code: [u32; 4] = [0xD2BC0008, 0xF2DFFFE8, 0xF2FFFFE8, 0xD61F0100];
+    let bytes: Vec<u8> = code.iter().flat_map(|insn| insn.to_le_bytes()).collect();
+    let elf = tiny_elf64(183, 0x400000, 0x400000, &bytes);
+    let run = emulate_function(&elf, 0x400000, &EmulationOptions::default())
+        .expect("a hand-built AArch64 ELF runs");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0);
+    assert!(
+        run.stub_notes
+            .iter()
+            .any(|n| n.starts_with("unmapped call target")),
+        "{:?}",
+        run.stub_notes
+    );
+}
+
+#[test]
 fn writes_to_read_only_image_pages_upgrade_protection_instead_of_stopping() {
     // `mov [rdi], rsi; mov rax, [rdi]; ret` targeting the R|X code page at
     // 0x400800: Unicorn raises WRITE_PROT and must not discard the store.
