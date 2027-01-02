@@ -364,6 +364,62 @@ fn arm32_passes_arguments_past_r3_on_the_stack() {
     assert_eq!(run.return_value, 13, "the register argument is what counts");
 }
 
+// ARM32/i386 syscall fixtures: tests/fixtures/{arm32,i386}_syscall.so
+// (rebuilt by tests/fixtures_src/build-syscall.sh).
+
+fn syscall_context(file: &str) -> ElfContext {
+    let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+    ElfContext::open(&path).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+#[test]
+fn emulates_an_arm32_syscall_issued_by_svc() {
+    // `mov r7, #20; svc #0; bx lr` — getpid is served, so the guest sees the
+    // emulated pid instead of an unhandled exception.
+    let ctx = syscall_context("arm32_syscall.so");
+    let address = function_address(&ctx, "arm_getpid");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("arm_getpid emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.stop_reason, "returned");
+    assert_eq!(run.return_value, 1000);
+}
+
+#[test]
+fn emulates_an_arm32_thumb_syscall() {
+    // The same call in Thumb: the trap is two bytes, so the PC must be
+    // rewound by two, not four.
+    let ctx = syscall_context("arm32_syscall.so");
+    let address = function_address(&ctx, "thumb_getpid");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("thumb_getpid emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 1000);
+}
+
+#[test]
+fn an_arm32_syscall_writes_into_the_buffer_it_was_given() {
+    // uname(buf) is a syscall that returns data through a pointer, so the
+    // result is checked in guest memory rather than in r0.
+    let ctx = syscall_context("arm32_syscall.so");
+    let address = function_address(&ctx, "arm_uname");
+    let run = emulate_function(
+        &ctx.raw[..],
+        address,
+        &EmulationOptions {
+            input_buffer: Some(vec![0u8; 390]),
+            output_len: Some(390),
+            ..EmulationOptions::default()
+        },
+    )
+    .expect("arm_uname emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0);
+    let out = run.output.expect("output_len asked for the buffer back");
+    assert_eq!(&out[..5], b"Linux", "sysname");
+    assert_eq!(&out[260..267], b"armv7l\0", "machine");
+}
+
 // x86-64 and i386 fixtures: tests/fixtures/x86_sample{,32}.so
 
 fn x86_run(fixture: &str, name: &str, opts: EmulationOptions) -> elftrace::emulator::Emulation {
@@ -388,6 +444,38 @@ fn emulates_an_i386_function_through_the_cdecl_abi() {
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 20);
     assert_eq!(run.arg_registers.first(), Some(&20));
+}
+
+#[test]
+fn emulates_an_i386_syscall_issued_by_int_0x80() {
+    // `mov eax, 20; int 0x80; ret` — the i386 trap, with the number in eax.
+    let ctx = syscall_context("i386_syscall.so");
+    let address = function_address(&ctx, "i386_getpid");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("i386_getpid emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 1000);
+}
+
+#[test]
+fn an_i386_syscall_writes_into_the_buffer_it_was_given() {
+    let ctx = syscall_context("i386_syscall.so");
+    let address = function_address(&ctx, "i386_uname");
+    let run = emulate_function(
+        &ctx.raw[..],
+        address,
+        &EmulationOptions {
+            input_buffer: Some(vec![0u8; 390]),
+            output_len: Some(390),
+            ..EmulationOptions::default()
+        },
+    )
+    .expect("i386_uname emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0);
+    let out = run.output.expect("output_len asked for the buffer back");
+    assert_eq!(&out[..5], b"Linux", "sysname");
+    assert_eq!(&out[260..267], b"i686\0\0\0", "machine");
 }
 
 #[test]

@@ -8,6 +8,12 @@
 //! per-symbol return stub, and runs one function under both an instruction and a
 //! wall-clock budget.
 //!
+//! A function that talks to the kernel instead of a library — `svc` on ARM,
+//! `int 0x80` on i386 — is answered from one small table of modelled calls
+//! rather than stopping the run, so a routine that reads `getpid`,
+//! `clock_gettime` or `uname` gets a realistic value on every architecture the
+//! emulator takes.
+//!
 //! Everything here is deliberately bounded: the caller supplies the limits,
 //! memory writes are recorded (not replayed), and the report is the only thing
 //! that leaves the emulator.
@@ -657,77 +663,345 @@ fn emulate_arm64_arch_insn(uc: &mut Unicorn<'_, ()>, pc: u64) -> bool {
     false
 }
 
-/// Handle a Linux ARM64 syscall (SVC #0) during emulation.
-fn handle_arm64_syscall(uc: &mut Unicorn<'_, ()>, state: &Rc<RefCell<HookState>>) {
-    let nr = uc.reg_read(RegisterARM64::X8).unwrap_or(0);
-    let a1 = uc.reg_read(RegisterARM64::X1).unwrap_or(0);
+/// One Linux syscall the emulator answers, whichever architecture issued it.
+///
+/// The architectures number the same call differently (getpid is 172 on
+/// ARM64 and 20 on ARM and i386), so the trap handler decodes the number into
+/// this enum first; the service code below never looks at a number again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Syscall {
+    Close,
+    ClockGettime,
+    Getrandom,
+    Readlinkat,
+    Newfstatat,
+    Futex,
+    Ioctl,
+    SetTidAddress,
+    RtSigaction,
+    RtSigprocmask,
+    Prlimit64,
+    Munmap,
+    Uname,
+    Getpid,
+    Gettid,
+    Getuid,
+    Geteuid,
+    Getgid,
+    Getegid,
+    Prctl,
+    Kill,
+    Tgkill,
+    SchedYield,
+    Nanosleep,
+    Mprotect,
+}
 
-    let ret: u64 = match nr {
-        // __NR_close (57)
-        57 => 0,
-        // __NR_clock_gettime (113)
-        113 => {
+impl Syscall {
+    /// Decode a syscall number for the architecture that issued it.
+    fn decode(guest: Guest, number: u64) -> Option<Syscall> {
+        use Syscall::*;
+        Some(match guest {
+            Guest::Arm64 => match number {
+                57 => Close,
+                113 => ClockGettime,
+                278 => Getrandom,
+                78 => Readlinkat,
+                79 => Newfstatat,
+                98 => Futex,
+                29 => Ioctl,
+                96 => SetTidAddress,
+                134 => RtSigaction,
+                135 => RtSigprocmask,
+                261 => Prlimit64,
+                215 => Munmap,
+                160 => Uname,
+                172 => Getpid,
+                178 => Gettid,
+                174 => Getuid,
+                175 => Geteuid,
+                176 => Getgid,
+                177 => Getegid,
+                167 => Prctl,
+                129 => Kill,
+                131 => Tgkill,
+                124 => SchedYield,
+                101 => Nanosleep,
+                226 => Mprotect,
+                _ => return None,
+            },
+            Guest::Arm32 { .. } => match number {
+                6 => Close,
+                263 => ClockGettime,
+                384 => Getrandom,
+                332 => Readlinkat,
+                327 => Newfstatat,
+                240 => Futex,
+                54 => Ioctl,
+                256 => SetTidAddress,
+                134 => RtSigaction,
+                175 => RtSigprocmask,
+                369 => Prlimit64,
+                91 => Munmap,
+                122 => Uname,
+                20 => Getpid,
+                224 => Gettid,
+                199 => Getuid,
+                201 => Geteuid,
+                200 => Getgid,
+                202 => Getegid,
+                172 => Prctl,
+                37 => Kill,
+                268 => Tgkill,
+                158 => SchedYield,
+                162 => Nanosleep,
+                125 => Mprotect,
+                _ => return None,
+            },
+            Guest::X86_32 => match number {
+                6 => Close,
+                265 => ClockGettime,
+                355 => Getrandom,
+                332 => Readlinkat,
+                300 => Newfstatat,
+                240 => Futex,
+                54 => Ioctl,
+                258 => SetTidAddress,
+                67 => RtSigaction,
+                175 => RtSigprocmask,
+                340 => Prlimit64,
+                91 => Munmap,
+                122 => Uname,
+                20 => Getpid,
+                224 => Gettid,
+                199 => Getuid,
+                201 => Geteuid,
+                200 => Getgid,
+                202 => Getegid,
+                172 => Prctl,
+                37 => Kill,
+                270 => Tgkill,
+                158 => SchedYield,
+                162 => Nanosleep,
+                125 => Mprotect,
+                _ => return None,
+            },
+            Guest::X86_64 => match number {
+                3 => Close,
+                228 => ClockGettime,
+                318 => Getrandom,
+                267 => Readlinkat,
+                262 => Newfstatat,
+                202 => Futex,
+                16 => Ioctl,
+                218 => SetTidAddress,
+                13 => RtSigaction,
+                14 => RtSigprocmask,
+                302 => Prlimit64,
+                11 => Munmap,
+                63 => Uname,
+                39 => Getpid,
+                186 => Gettid,
+                102 => Getuid,
+                107 => Geteuid,
+                104 => Getgid,
+                108 => Getegid,
+                157 => Prctl,
+                62 => Kill,
+                234 => Tgkill,
+                24 => SchedYield,
+                35 => Nanosleep,
+                10 => Mprotect,
+                _ => return None,
+            },
+        })
+    }
+}
+
+/// Read the syscall number and its first six arguments from the registers
+/// each architecture passes them in.
+fn read_syscall_args(uc: &Unicorn<'_, ()>, guest: Guest) -> (u64, [u64; 6]) {
+    match guest {
+        Guest::Arm64 => (
+            uc.reg_read(RegisterARM64::X8).unwrap_or(0),
+            [
+                uc.reg_read(RegisterARM64::X0).unwrap_or(0),
+                uc.reg_read(RegisterARM64::X1).unwrap_or(0),
+                uc.reg_read(RegisterARM64::X2).unwrap_or(0),
+                uc.reg_read(RegisterARM64::X3).unwrap_or(0),
+                uc.reg_read(RegisterARM64::X4).unwrap_or(0),
+                uc.reg_read(RegisterARM64::X5).unwrap_or(0),
+            ],
+        ),
+        Guest::Arm32 { .. } => (
+            uc.reg_read(RegisterARM::R7).unwrap_or(0),
+            [
+                uc.reg_read(RegisterARM::R0).unwrap_or(0),
+                uc.reg_read(RegisterARM::R1).unwrap_or(0),
+                uc.reg_read(RegisterARM::R2).unwrap_or(0),
+                uc.reg_read(RegisterARM::R3).unwrap_or(0),
+                uc.reg_read(RegisterARM::R4).unwrap_or(0),
+                uc.reg_read(RegisterARM::R5).unwrap_or(0),
+            ],
+        ),
+        Guest::X86_32 => (
+            uc.reg_read(RegisterX86::EAX).unwrap_or(0),
+            [
+                uc.reg_read(RegisterX86::EBX).unwrap_or(0),
+                uc.reg_read(RegisterX86::ECX).unwrap_or(0),
+                uc.reg_read(RegisterX86::EDX).unwrap_or(0),
+                uc.reg_read(RegisterX86::ESI).unwrap_or(0),
+                uc.reg_read(RegisterX86::EDI).unwrap_or(0),
+                uc.reg_read(RegisterX86::EBP).unwrap_or(0),
+            ],
+        ),
+        Guest::X86_64 => (
+            uc.reg_read(RegisterX86::RAX).unwrap_or(0),
+            [
+                uc.reg_read(RegisterX86::RDI).unwrap_or(0),
+                uc.reg_read(RegisterX86::RSI).unwrap_or(0),
+                uc.reg_read(RegisterX86::RDX).unwrap_or(0),
+                uc.reg_read(RegisterX86::R10).unwrap_or(0),
+                uc.reg_read(RegisterX86::R8).unwrap_or(0),
+                uc.reg_read(RegisterX86::R9).unwrap_or(0),
+            ],
+        ),
+    }
+}
+
+/// Write the syscall result back to the register the architecture returns in.
+fn write_syscall_result(uc: &mut Unicorn<'_, ()>, guest: Guest, value: u64) {
+    let _ = match guest {
+        Guest::Arm64 => uc.reg_write(RegisterARM64::X0, value),
+        Guest::Arm32 { .. } => uc.reg_write(RegisterARM::R0, value),
+        Guest::X86_32 => uc.reg_write(RegisterX86::EAX, value),
+        Guest::X86_64 => uc.reg_write(RegisterX86::RAX, value),
+    };
+}
+
+/// The PC to resume at if the guest stopped on a Linux syscall trap.
+///
+/// Unicorn reports the PC after the trap instruction, so the trap is looked
+/// for just below it; the reported address itself is checked too, because
+/// Unicorn sometimes leaves the PC on the instruction.
+fn syscall_trap_pc(uc: &mut Unicorn<'_, ()>, guest: Guest) -> Option<u64> {
+    match guest {
+        Guest::Arm64 => {
+            let pc = uc.reg_read(RegisterARM64::PC).ok()?;
+            let mut word = [0u8; 4];
+            let is_svc = |bytes: [u8; 4]| u32::from_le_bytes(bytes) & 0xFFE0_001F == 0xD400_0001;
+            if pc >= 4 && uc.mem_read(pc - 4, &mut word).is_ok() && is_svc(word) {
+                return Some(pc);
+            }
+            if uc.mem_read(pc, &mut word).is_ok() && is_svc(word) {
+                let _ = uc.reg_write(RegisterARM64::PC, pc.wrapping_add(4));
+                return Some(pc.wrapping_add(4));
+            }
+            None
+        }
+        Guest::Arm32 { thumb } => {
+            let pc = uc.reg_read(RegisterARM::PC).ok()?;
+            let width: u64 = if thumb { 2 } else { 4 };
+            if pc >= width && arm32_svc_at(uc, pc - width, thumb) {
+                return Some(pc);
+            }
+            if arm32_svc_at(uc, pc, thumb) {
+                return Some(pc.wrapping_add(width));
+            }
+            None
+        }
+        Guest::X86_32 => {
+            let pc = uc.reg_read(RegisterX86::EIP).ok()?;
+            let mut bytes = [0u8; 2];
+            if pc >= 2 && uc.mem_read(pc - 2, &mut bytes).is_ok() && bytes == [0xCD, 0x80] {
+                return Some(pc);
+            }
+            None
+        }
+        Guest::X86_64 => None,
+    }
+}
+
+/// Whether the instruction at `at` is an ARM32 `svc`.
+fn arm32_svc_at(uc: &Unicorn<'_, ()>, at: u64, thumb: bool) -> bool {
+    if thumb {
+        let mut half = [0u8; 2];
+        uc.mem_read(at, &mut half).is_ok() && u16::from_le_bytes(half) & 0xFF00 == 0xDF00
+    } else {
+        let mut word = [0u8; 4];
+        uc.mem_read(at, &mut word).is_ok() && u32::from_le_bytes(word) & 0xFF00_0000 == 0xEF00_0000
+    }
+}
+
+/// Handle a Linux syscall the guest issued.
+///
+/// The architectures reach this through different traps — ARM64 `SVC #0`,
+/// ARM32 `svc`, i386 `int 0x80` — but the ABI is the same shape: a number in
+/// one register, arguments in the next ones, the result written back to the
+/// first. The caller has already confirmed which trap it was and where the
+/// guest resumes.
+fn handle_syscall(uc: &mut Unicorn<'_, ()>, guest: Guest, state: &Rc<RefCell<HookState>>) {
+    let (number, args) = read_syscall_args(uc, guest);
+    let Some(call) = Syscall::decode(guest, number) else {
+        state
+            .borrow_mut()
+            .notes
+            .push(format!("Syscall {} (0x{:x}) handled -> 0", number, number));
+        write_syscall_result(uc, guest, 0);
+        return;
+    };
+
+    let a0 = args[0];
+    let a1 = args[1];
+    let ret: u64 = match call {
+        Syscall::Close => 0,
+        Syscall::ClockGettime => {
             if a1 != 0 {
                 let timespec = [1000u64.to_le_bytes(), 500_000_000u64.to_le_bytes()].concat();
                 let _ = uc.mem_write(a1, &timespec);
             }
             0
         }
-        // __NR_getrandom (278)
-        278 => {
-            let buf = uc.reg_read(RegisterARM64::X0).unwrap_or(0);
+        Syscall::Getrandom => {
             let len = a1.min(4096) as usize;
-            if buf != 0 && len > 0 {
+            if a0 != 0 && len > 0 {
                 let mut bytes = vec![0u8; len];
                 for (i, b) in bytes.iter_mut().enumerate() {
                     *b = ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 24) as u8;
                 }
-                let _ = uc.mem_write(buf, &bytes);
+                let _ = uc.mem_write(a0, &bytes);
             }
             len as u64
         }
-        // __NR_readlinkat (78), __NR_newfstatat (79) -> -ENOENT (-2)
-        78 | 79 => (-2i64) as u64,
-        // __NR_futex (98) -> 0
-        98 => 0,
-        // __NR_ioctl (29) -> -ENOTTY (-25)
-        29 => (-25i64) as u64,
-        // __NR_set_tid_address (96) -> tid
-        96 => 1000,
-        // __NR_rt_sigaction (134), __NR_rt_sigprocmask (135), __NR_prlimit64 (261), __NR_munmap (215)
-        134 | 135 | 215 | 261 => 0,
-        // __NR_uname (160): populate sysname ("Linux") and machine ("aarch64")
-        160 => {
-            let buf = uc.reg_read(RegisterARM64::X0).unwrap_or(0);
-            if buf != 0 {
+        // No file system is modelled, so a lookup fails the way it does on a
+        // device with no such file.
+        Syscall::Readlinkat | Syscall::Newfstatat => (-2i64) as u64,
+        Syscall::Futex => 0,
+        Syscall::Ioctl => (-25i64) as u64,
+        Syscall::SetTidAddress => 1000,
+        Syscall::RtSigaction | Syscall::RtSigprocmask | Syscall::Prlimit64 | Syscall::Munmap => 0,
+        Syscall::Uname => {
+            if a0 != 0 {
                 let mut uts = [0u8; 390];
                 uts[0..5].copy_from_slice(b"Linux");
-                uts[260..267].copy_from_slice(b"aarch64");
-                let _ = uc.mem_write(buf, &uts);
+                uts[260..267].copy_from_slice(match guest {
+                    Guest::Arm64 => b"aarch64",
+                    Guest::Arm32 { .. } => b"armv7l\0",
+                    Guest::X86_64 => b"x86_64\0",
+                    Guest::X86_32 => b"i686\0\0\0",
+                });
+                let _ = uc.mem_write(a0, &uts);
             }
             0
         }
-        // __NR_getpid (172), __NR_gettid (178)
-        172 | 178 => 1000,
-        // __NR_getuid (174), __NR_geteuid (175), __NR_getgid (176), __NR_getegid (177)
-        174..=177 => 10000,
-        // __NR_prctl (167)
-        167 => 0,
-        // __NR_kill (129), __NR_tgkill (131)
-        129 | 131 => 0,
-        // __NR_sched_yield (124), __NR_nanosleep (101)
-        101 | 124 => 0,
-        // __NR_mprotect (226)
-        226 => 0,
-        other => {
-            state
-                .borrow_mut()
-                .notes
-                .push(format!("Syscall {} (0x{:x}) handled -> 0", other, other));
-            0
-        }
+        Syscall::Getpid | Syscall::Gettid => 1000,
+        Syscall::Getuid | Syscall::Geteuid | Syscall::Getgid | Syscall::Getegid => 10000,
+        Syscall::Prctl => 0,
+        Syscall::Kill | Syscall::Tgkill => 0,
+        Syscall::SchedYield | Syscall::Nanosleep => 0,
+        Syscall::Mprotect => 0,
     };
-    let _ = uc.reg_write(RegisterARM64::X0, ret);
+    write_syscall_result(uc, guest, ret);
 }
 
 /// Name a deliberate trap instruction at `pc`, for reporting a guest abort.
@@ -1046,11 +1320,20 @@ fn trace_symbol_at(syms: &[(u64, u64, String)], addr: u64) -> Option<String> {
 /// recovered `sub_<addr>`) fall back to the same call walk the decompiler uses.
 fn arm32_thumb_mode(obj: &object::File<'_>, segs: &[SegmentLoad], target: u64) -> bool {
     use object::{Object, ObjectSymbol};
+    // ARM mapping symbols (`$a`, `$t`, `$d`) describe a region's instruction
+    // set and sit at the same address as the function they cover, usually with
+    // the low bit clear. They must not stand in for the function's own symbol:
+    // its low bit is what says the code is Thumb.
     let from_symbol = obj
         .symbols()
         .chain(obj.dynamic_symbols())
-        .find(|sym| sym.address() & !1 == target && sym.address() != 0)
-        .map(|sym| sym.address() & 1 == 1);
+        .filter(|sym| {
+            sym.address() != 0
+                && sym.address() & !1 == target
+                && !sym.name().unwrap_or("").starts_with('$')
+        })
+        .map(|sym| sym.address() & 1 == 1)
+        .next();
     match from_symbol {
         Some(thumb) => thumb,
         None => {
@@ -6613,40 +6896,35 @@ pub fn emulate_function(
         let mut begin = start;
         loop {
             match emu.emu_start(begin, end, 0, opts.max_instructions as usize) {
-                Err(err)
-                    if matches!(guest, Guest::Arm64) && format!("{:?}", err) == "EXCEPTION" =>
-                {
-                    let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(begin);
-                    if emulate_arm64_arch_insn(emu, pc) {
-                        begin = pc.wrapping_add(4);
+                Err(err) if format!("{:?}", err) == "EXCEPTION" => {
+                    // ARM64 has instructions Unicorn does not implement; they
+                    // are emulated here before the exception is treated as a
+                    // syscall or a crash.
+                    if matches!(guest, Guest::Arm64) {
+                        let pc = emu.reg_read(RegisterARM64::PC).unwrap_or(begin);
+                        if emulate_arm64_arch_insn(emu, pc) {
+                            begin = pc.wrapping_add(4);
+                            continue;
+                        }
+                    }
+
+                    // A Linux syscall is an exception on every architecture:
+                    // ARM64 `SVC #0`, ARM32 `svc`, i386 `int 0x80`.
+                    if let Some(next) = syscall_trap_pc(emu, guest) {
+                        handle_syscall(emu, guest, &state);
+                        // Resuming in Thumb needs the low bit: it is what tells
+                        // Unicorn which instruction set the next fetch is in.
+                        begin = next | u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
                         continue;
                     }
 
-                    // Check if Unicorn halted on a Linux syscall (SVC #0):
-                    let mut is_svc = false;
-                    let mut prev_bytes = [0u8; 4];
-                    if pc >= 4 && emu.mem_read(pc - 4, &mut prev_bytes).is_ok() {
-                        let prev_insn = u32::from_le_bytes(prev_bytes);
-                        if prev_insn & 0xFFE0_001F == 0xD400_0001 {
-                            is_svc = true;
-                        }
+                    let pc = match guest {
+                        Guest::Arm64 => emu.reg_read(RegisterARM64::PC),
+                        Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC),
+                        Guest::X86_64 => emu.reg_read(RegisterX86::RIP),
+                        Guest::X86_32 => emu.reg_read(RegisterX86::EIP),
                     }
-                    if !is_svc {
-                        let mut curr_bytes = [0u8; 4];
-                        if emu.mem_read(pc, &mut curr_bytes).is_ok() {
-                            let curr_insn = u32::from_le_bytes(curr_bytes);
-                            if curr_insn & 0xFFE0_001F == 0xD400_0001 {
-                                is_svc = true;
-                                let _ = emu.reg_write(RegisterARM64::PC, pc.wrapping_add(4));
-                            }
-                        }
-                    }
-                    if is_svc {
-                        handle_arm64_syscall(emu, &state);
-                        begin = emu.reg_read(RegisterARM64::PC).unwrap_or(pc);
-                        continue;
-                    }
-
+                    .unwrap_or(begin);
                     let mut insn_bytes = [0u8; 4];
                     let _ = emu.mem_read(pc, &mut insn_bytes);
                     let insn = u32::from_le_bytes(insn_bytes);
