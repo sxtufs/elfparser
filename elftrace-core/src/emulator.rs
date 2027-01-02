@@ -371,6 +371,9 @@ pub struct Emulation {
     pub stack_pointer: u64,
     /// Imported symbols the function called, in first-call order with counts.
     pub imports_called: Vec<(String, u64)>,
+    /// Linux syscalls the function issued that the emulator answered, in
+    /// first-call order with counts.
+    pub syscalls: Vec<(String, u64)>,
     /// Control-flow targets in first-seen order, each with its hit count.
     pub trace: Vec<TraceStep>,
     /// Hits beyond `TRACE_MAX_ENTRIES`, which `trace` does not list.
@@ -818,6 +821,40 @@ impl Syscall {
     }
 }
 
+impl Syscall {
+    /// The kernel's name for the call, as the disassembler prints it.
+    fn name(self) -> &'static str {
+        use Syscall::*;
+        match self {
+            Close => "close",
+            ClockGettime => "clock_gettime",
+            Getrandom => "getrandom",
+            Readlinkat => "readlinkat",
+            Newfstatat => "newfstatat",
+            Futex => "futex",
+            Ioctl => "ioctl",
+            SetTidAddress => "set_tid_address",
+            RtSigaction => "rt_sigaction",
+            RtSigprocmask => "rt_sigprocmask",
+            Prlimit64 => "prlimit64",
+            Munmap => "munmap",
+            Uname => "uname",
+            Getpid => "getpid",
+            Gettid => "gettid",
+            Getuid => "getuid",
+            Geteuid => "geteuid",
+            Getgid => "getgid",
+            Getegid => "getegid",
+            Prctl => "prctl",
+            Kill => "kill",
+            Tgkill => "tgkill",
+            SchedYield => "sched_yield",
+            Nanosleep => "nanosleep",
+            Mprotect => "mprotect",
+        }
+    }
+}
+
 /// Read the syscall number and its first six arguments from the registers
 /// each architecture passes them in.
 fn read_syscall_args(uc: &Unicorn<'_, ()>, guest: Guest) -> (u64, [u64; 6]) {
@@ -951,6 +988,14 @@ fn handle_syscall(uc: &mut Unicorn<'_, ()>, guest: Guest, state: &Rc<RefCell<Hoo
         return;
     };
 
+    {
+        let mut st = state.borrow_mut();
+        match st.syscalls.iter_mut().find(|(name, _)| name == call.name()) {
+            Some(entry) => entry.1 += 1,
+            None => st.syscalls.push((call.name().to_string(), 1)),
+        }
+    }
+
     let a0 = args[0];
     let a1 = args[1];
     let ret: u64 = match call {
@@ -1070,6 +1115,10 @@ struct HookState {
     by_slot: BTreeMap<u64, u64>,
     /// What a serviced import could not do (unreadable source, capped length).
     notes: Vec<String>,
+    /// Linux syscalls the guest issued that the emulator answered, in
+    /// first-seen order with their counts. A call the kernel would have
+    /// served is otherwise invisible: it leaves no import call behind.
+    syscalls: Vec<(String, u64)>,
     /// Total bytes mapped lazily for unmapped guest accesses.
     auto_mapped_bytes: u64,
     writes: Vec<(u64, u64)>,
@@ -7301,10 +7350,20 @@ pub fn emulate_function(
         }
     }
 
-    let (st_calls, st_writes, mut st_fault, st_write_bytes, st_notes, st_trace, st_trace_dropped) = {
+    let (
+        st_calls,
+        st_syscalls,
+        st_writes,
+        mut st_fault,
+        st_write_bytes,
+        st_notes,
+        st_trace,
+        st_trace_dropped,
+    ) = {
         let st = state.borrow();
         (
             st.by_slot.clone(),
+            st.syscalls.clone(),
             st.writes.clone(),
             st.fault.clone(),
             st.write_bytes,
@@ -7518,6 +7577,7 @@ pub fn emulate_function(
         arg_registers,
         stack_pointer,
         imports_called,
+        syscalls: st_syscalls,
         trace: st_trace,
         trace_dropped: st_trace_dropped,
         stub_notes: st_notes,

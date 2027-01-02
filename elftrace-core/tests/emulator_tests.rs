@@ -383,6 +383,11 @@ fn emulates_an_arm32_syscall_issued_by_svc() {
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.stop_reason, "returned");
     assert_eq!(run.return_value, 1000);
+    assert_eq!(
+        run.syscalls,
+        vec![("getpid".to_string(), 1)],
+        "a serviced syscall is reported by name"
+    );
 }
 
 #[test]
@@ -415,6 +420,11 @@ fn an_arm32_syscall_writes_into_the_buffer_it_was_given() {
     .expect("arm_uname emulates");
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 0);
+    assert_eq!(
+        run.syscalls,
+        vec![("uname".to_string(), 1)],
+        "uname is reported by name"
+    );
     let out = run.output.expect("output_len asked for the buffer back");
     assert_eq!(&out[..5], b"Linux", "sysname");
     assert_eq!(&out[260..267], b"armv7l\0", "machine");
@@ -455,6 +465,7 @@ fn emulates_an_i386_syscall_issued_by_int_0x80() {
         .expect("i386_getpid emulates");
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 1000);
+    assert_eq!(run.syscalls, vec![("getpid".to_string(), 1)]);
 }
 
 #[test]
@@ -488,6 +499,7 @@ fn emulates_an_x86_64_syscall_issued_by_the_syscall_instruction() {
         .expect("x64_getpid emulates");
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
     assert_eq!(run.return_value, 1000);
+    assert_eq!(run.syscalls, vec![("getpid".to_string(), 1)]);
 }
 
 #[test]
