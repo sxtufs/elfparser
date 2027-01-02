@@ -1051,7 +1051,7 @@ fn collect_dart_pool_refs(
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
 pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
-    let fn_range = crate::decompiler::find_function_range(ctx, address);
+    let fn_range = crate::function_range::find_function_range(ctx, address);
     let callers = find_callers_to(ctx, address);
 
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
@@ -1369,7 +1369,7 @@ fn path_block_of(blocks: &[PathBlock], address: u64) -> Option<usize> {
 /// the disassembly, and walk it backwards from the entry block to report every
 /// branch decision that selects the path to `target`.
 pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
-    let range = crate::decompiler::find_function_range(ctx, target);
+    let range = crate::function_range::find_function_range(ctx, target);
     let func_start = range.start;
     let func_end = range.start.saturating_add(range.size);
     let mut out = PathToOffset {
@@ -1484,13 +1484,9 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
                 }
             }
             PathTerm::Indirect => {
-                if let Some(table) = crate::decompiler::structuring::jumptable::recover(
-                    ctx,
-                    block_start,
-                    block_end,
-                    func_start,
-                    func_end,
-                ) {
+                if let Some(table) =
+                    crate::jumptable::recover(ctx, block_start, block_end, func_start, func_end)
+                {
                     for (n, (_, target)) in table.cases.iter().enumerate() {
                         if *target >= func_start && *target < func_end {
                             succs.push((*target, PathEdge::Case(n)));

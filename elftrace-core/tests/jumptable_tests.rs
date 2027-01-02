@@ -5,15 +5,10 @@
 //! table (Clang/GCC `switch`) and an absolute-pointer table. They are linked
 //! `-no-pie` so the `.quad` entries are real link-time addresses.
 
-use elftrace::decompiler::analysis::DecompilerPipeline;
-use elftrace::decompiler::arch::ArchKind;
-use elftrace::decompiler::decompile_to_c_structured_in_house;
-use elftrace::decompiler::generate_flowchart_text;
-use elftrace::decompiler::ir::IrStmt;
-use elftrace::decompiler::structuring::cfgraph::CfGraph;
-use elftrace::decompiler::structuring::jumptable::{recover, JumpTable, MAX_CASES};
 use elftrace::disasm::disassemble;
 use elftrace::elf_parser::ElfContext;
+use elftrace::jumptable::{tables_in_function, JumpTable, MAX_CASES};
+use elftrace::listing::generate_flowchart_text;
 use elftrace::xref::path_to_offset;
 use std::path::PathBuf;
 use std::process::Command;
@@ -163,26 +158,12 @@ fn symbol(ctx: &ElfContext, name: &str) -> (u64, u64) {
     (sym.value, sym.size)
 }
 
-/// Address range of the indirect-branch block in the analyzed function.
+/// The function's dispatch block as `(branch address, block end, table)` — the
+/// same lookup the Ghidra backend's jumptable push and the flowchart use.
 fn dispatch_block(ctx: &ElfContext, addr: u64, size: u64) -> (u64, u64, JumpTable) {
-    let pipeline = DecompilerPipeline::new(ArchKind::AArch64);
-    let func = pipeline
-        .analyze_function(ctx, "jump".to_string(), addr, size, false)
-        .expect("analyze function");
-    let block = func
-        .blocks
-        .iter()
-        .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
-        .expect("function must end a block in an indirect branch");
-    let jt = recover(
-        ctx,
-        block.start_address,
-        block.end_address,
-        addr,
-        addr + size,
-    )
-    .expect("jump table must be recovered");
-    (block.start_address, block.end_address, jt)
+    let mut tables = tables_in_function(ctx, addr, size, false);
+    assert_eq!(tables.len(), 1, "exactly one dispatch block expected");
+    tables.remove(0)
 }
 
 #[test]
@@ -190,10 +171,10 @@ fn relative_offset_table_yields_all_cases() {
     let fixture = assemble("jump_relative", RELATIVE);
     let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
     let (addr, size) = symbol(&ctx, "jump_relative");
-    let (block_start, block_end, jt) = dispatch_block(&ctx, addr, size);
+    let (branch, block_end, jt) = dispatch_block(&ctx, addr, size);
 
-    assert_eq!(jt.block_start, block_start);
-    assert!(block_end > block_start);
+    assert_eq!(jt.block_start, branch);
+    assert!(block_end > branch);
     assert_eq!(
         jt.cases.iter().map(|(v, _)| *v).collect::<Vec<i64>>(),
         vec![0, 1, 2]
@@ -226,58 +207,10 @@ fn absolute_pointer_table_yields_all_cases() {
 }
 
 #[test]
-fn cfg_gets_an_edge_to_every_case_block() {
-    let fixture = assemble("jump_relative", RELATIVE);
-    let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
-    let (addr, size) = symbol(&ctx, "jump_relative");
-    let (block_start, block_end, jt) = dispatch_block(&ctx, addr, size);
-
-    let pipeline = DecompilerPipeline::new(ArchKind::AArch64);
-    let func = pipeline
-        .analyze_function(&ctx, "jump_relative".to_string(), addr, size, false)
-        .unwrap();
-    assert_eq!(
-        func.blocks
-            .iter()
-            .filter(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
-            .count(),
-        1
-    );
-    let mut graph = CfGraph::from_blocks(func.blocks.clone());
-    let from = graph.address_to_idx[&block_start];
-    let before = graph.succ[from].len();
-    graph.connect_indirect_targets(block_start, &jt.targets());
-    for (_, target) in &jt.cases {
-        let idx = graph.address_to_idx[target];
-        assert!(
-            graph.succ[from].contains(&idx),
-            "case block 0x{target:x} missing from succ"
-        );
-        assert!(graph.pred[idx].contains(&from));
-    }
-    assert!(graph.succ[from].len() > before);
-    let _ = block_end;
-}
-
-#[test]
-fn switch_is_emitted_for_decompile_and_flowchart() {
+fn switch_is_emitted_in_the_flowchart() {
     let fixture = assemble("jump_absolute", ABSOLUTE);
     let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
     let (addr, _) = symbol(&ctx, "jump_absolute");
-
-    // The in-house listing is the one that prints `case N: goto loc_`; the
-    // Ghidra backend, when it loads, inlines the case bodies instead.
-    let code = decompile_to_c_structured_in_house(&ctx, addr);
-    assert!(
-        code.contains("switch ("),
-        "no switch in decompiled C:\n{code}"
-    );
-    for case in 0..3 {
-        assert!(
-            code.contains(&format!("case {case}: goto loc_")),
-            "case {case} missing:\n{code}"
-        );
-    }
 
     let flow = generate_flowchart_text(&ctx, addr);
     assert!(
@@ -297,24 +230,8 @@ fn table_outside_the_function_is_rejected() {
     let fixture = assemble("jump_bad", BAD_ABSOLUTE);
     let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
     let (addr, size) = symbol(&ctx, "jump_bad");
-    let pipeline = DecompilerPipeline::new(ArchKind::AArch64);
-    let func = pipeline
-        .analyze_function(&ctx, "jump_bad".to_string(), addr, size, false)
-        .unwrap();
-    let block = func
-        .blocks
-        .iter()
-        .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
-        .unwrap();
     assert!(
-        recover(
-            &ctx,
-            block.start_address,
-            block.end_address,
-            addr,
-            addr + size
-        )
-        .is_none(),
+        tables_in_function(&ctx, addr, size, false).is_empty(),
         "out-of-function pointers must not become a switch"
     );
 }
@@ -345,24 +262,8 @@ jump_huge:
     let fixture = assemble("jump_huge", &asm);
     let ctx = ElfContext::open(fixture.file.to_str().unwrap()).unwrap();
     let (addr, size) = symbol(&ctx, "jump_huge");
-    let pipeline = DecompilerPipeline::new(ArchKind::AArch64);
-    let func = pipeline
-        .analyze_function(&ctx, "jump_huge".to_string(), addr, size, false)
-        .unwrap();
-    let block = func
-        .blocks
-        .iter()
-        .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
-        .unwrap();
     assert!(
-        recover(
-            &ctx,
-            block.start_address,
-            block.end_address,
-            addr,
-            addr + size
-        )
-        .is_none(),
+        tables_in_function(&ctx, addr, size, false).is_empty(),
         "more than MAX_CASES entries must be rejected"
     );
 }

@@ -545,7 +545,8 @@ fn execute_rhai_script(
                 }
                 let e_machine = ctx_ref.get_info().map(|i| i.e_machine).unwrap_or(183);
                 let is_thumb = if e_machine == 40 {
-                    (vaddr & 1) != 0 || crate::decompiler::find_function_range(ctx_ref, vaddr).thumb
+                    (vaddr & 1) != 0
+                        || crate::function_range::find_function_range(ctx_ref, vaddr).thumb
                 } else {
                     false
                 };
@@ -818,7 +819,7 @@ pub fn apply_plugin_patch(
             };
             let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
             let is_thumb = if e_machine == 40 {
-                (address & 1) != 0 || crate::decompiler::find_function_range(ctx, address).thumb
+                (address & 1) != 0 || crate::function_range::find_function_range(ctx, address).thumb
             } else {
                 false
             };

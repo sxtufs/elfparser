@@ -1083,7 +1083,7 @@ pub fn trace_value(ctx: &ElfContext, address: u64, target: &str) -> TraceValueRe
         );
     }
 
-    let range = crate::decompiler::find_function_range(ctx, address);
+    let range = crate::function_range::find_function_range(ctx, address);
     if range.size == 0 {
         let what = if range.name.is_empty() {
             "the function".to_string()

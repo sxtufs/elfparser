@@ -353,7 +353,7 @@ pub fn propagate_exact(
         );
     }
 
-    let fn_range = crate::decompiler::find_function_range(ctx, seed_addr);
+    let fn_range = crate::function_range::find_function_range(ctx, seed_addr);
     let (tpl_start_vaddr, tpl_end_vaddr) = if fn_range.size >= 8 {
         (fn_range.start, fn_range.start.saturating_add(fn_range.size))
     } else {
@@ -400,7 +400,8 @@ pub fn propagate_exact(
     // seed_patch into the template would only match already-patched code (i.e.
     // nothing on a fresh binary).
     let is_thumb = e_machine == 40
-        && ((seed_addr & 1) != 0 || crate::decompiler::find_function_range(ctx, seed_addr).thumb);
+        && ((seed_addr & 1) != 0
+            || crate::function_range::find_function_range(ctx, seed_addr).thumb);
     let can_wildcard = opts.operand_wildcard
         && seed_patch.len() >= 4
         && (e_machine == 183 || (e_machine == 40 && !is_thumb));

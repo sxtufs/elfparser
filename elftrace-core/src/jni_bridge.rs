@@ -2,8 +2,8 @@ use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 
-use crate::decompiler::{decompile_to_c, generate_disassembly_text, generate_flowchart_text};
 use crate::elf_parser::ElfContext;
+use crate::listing::{generate_disassembly_text, generate_flowchart_text};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -192,7 +192,7 @@ unsafe fn handle_disasm(
         // extent. Computing it once avoids a second O(n) symbol scan and lets us
         // clamp the requested size so disassembly cannot overrun into the next
         // function (the caller passes a fixed 128/256-byte default).
-        let fn_range = crate::decompiler::find_function_range(ctx, vaddr);
+        let fn_range = crate::function_range::find_function_range(ctx, vaddr);
         let is_thumb = if e_machine == 40 {
             thumb == JNI_TRUE || (raw_vaddr & 1) != 0 || fn_range.thumb
         } else {
@@ -230,7 +230,7 @@ unsafe fn handle_disasm(
                 return Some(dart);
             }
             ctx.get_string_at_vaddr(v)
-                .map(|s| crate::decompiler::c_string_literal(&s))
+                .map(|s| crate::text::c_string_literal(&s))
         };
         let is_dart = ctx
             .syms_map
@@ -264,7 +264,7 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
             .as_raw() as jstring;
     }
     let vaddr = address as u64;
-    if mode == 1 || mode == 4 || mode == 5 {
+    if mode == 1 || mode == 4 {
         if let Some(dart_code) = with_ctx(handle, |ctx| {
             crate::dart::decompile_dart_function(ctx, vaddr)
         })
@@ -278,49 +278,28 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
     }
     let output = if mode == 1 || mode == 4 {
         let prep = with_ctx(handle, |ctx| {
-            let range = crate::decompiler::find_function_range(ctx, vaddr);
+            let range = crate::function_range::find_function_range(ctx, vaddr);
             crate::ghidra::prepare_decompile(ctx, vaddr, &range.name)
         })
         .flatten();
-        if let Some(prep) = prep {
-            if let Some(raw_c) = crate::ghidra::run_prepared_raw(&prep) {
-                with_ctx(handle, |ctx| {
-                    crate::ghidra::finish_prepared(ctx, &prep, raw_c).unwrap_or_else(|| {
-                        if mode == 4 {
-                            crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr)
-                        } else {
-                            crate::decompiler::decompile_to_c_in_house(ctx, vaddr)
-                        }
-                    })
-                })
-            } else {
-                with_ctx(handle, |ctx| {
-                    if mode == 4 {
-                        crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr)
-                    } else {
-                        crate::decompiler::decompile_to_c_in_house(ctx, vaddr)
-                    }
-                })
-            }
-        } else {
-            with_ctx(handle, |ctx| {
-                if mode == 4 {
-                    crate::decompiler::decompile_to_c_structured(ctx, vaddr)
-                } else {
-                    decompile_to_c(ctx, vaddr)
-                }
-            })
+        // The native backend is the only decompiler: when it does not answer,
+        // the caller gets the error comment rather than a second engine's
+        // listing.
+        match prep {
+            Some(prep) => match crate::ghidra::run_prepared_raw(&prep) {
+                Some(raw_c) => with_ctx(handle, |ctx| {
+                    crate::ghidra::finish_prepared(ctx, &prep, raw_c)
+                        .unwrap_or_else(crate::decompile::failed)
+                }),
+                None => Some(crate::decompile::failed()),
+            },
+            None => Some(crate::decompile::failed()),
         }
     } else {
         with_ctx(handle, |ctx| match mode {
             2 => generate_disassembly_text(ctx, vaddr),
             3 => generate_flowchart_text(ctx, vaddr),
-            // Mode 5: the same structured listing without the Ghidra backend. The
-            // self-compile gate and the structuring tests call this directly so
-            // they exercise the Rust structurer even when the native backend is
-            // present.
-            5 => crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr),
-            _ => decompile_to_c(ctx, vaddr),
+            _ => crate::decompile::decompile_to_c(ctx, vaddr),
         })
     };
     let output = output.unwrap_or_else(|| "// Error: invalid ELF handle\n".to_string());
@@ -1115,7 +1094,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_quickPatch(
             e_machine == 40
                 && (thumb == JNI_TRUE
                     || (address & 1) != 0
-                    || crate::decompiler::find_function_range(ctx, address as u64).thumb)
+                    || crate::function_range::find_function_range(ctx, address as u64).thumb)
         };
         crate::patcher::apply_quick_patch(ctx, address as u64, ptype, is_thumb)
     });
@@ -1392,7 +1371,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_propagatePatch(
             // propagated as garbage into every clone site.
             let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
             let is_thumb = if e_machine == 40 {
-                (seed & 1) != 0 || crate::decompiler::find_function_range(ctx, seed).thumb
+                (seed & 1) != 0 || crate::function_range::find_function_range(ctx, seed).thumb
             } else {
                 false
             };

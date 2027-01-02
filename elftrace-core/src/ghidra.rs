@@ -2,8 +2,9 @@
 //!
 //! The backend is Ghidra's decompiler built as a standalone shared object. It
 //! is loaded lazily with `dlopen`, so neither the Rust build nor the process
-//! start depends on it: without the library, the app keeps using the in-house
-//! engine. The image is handed over as a `<binaryimage>` XML written once per
+//! start depends on it. It is the only native decompiler: without the library
+//! the app gets the error comment, not a listing. The image is handed over as
+//! a `<binaryimage>` XML written once per
 //! `(path, revision)`, so a patch or undo forces a reload instead of a stale
 //! decompilation.
 //!
@@ -333,26 +334,10 @@ fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
     // Clear whatever the previous function left behind: the adapter keeps one
     // engine per process.
     unsafe { set(0, 0, std::ptr::null(), 0) };
-    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
-    let range = crate::decompiler::find_function_range(ctx, address);
-    let pipeline = crate::decompiler::analysis::DecompilerPipeline::new(
-        crate::decompiler::arch::ArchKind::from_e_machine(e_machine),
-    );
-    let Ok(func) = pipeline.analyze_function(
-        ctx,
-        range.name.clone(),
-        range.start,
-        range.size,
-        range.thumb,
-    ) else {
-        return false;
-    };
-    let tables = crate::decompiler::structuring::regions::recover_jump_tables(ctx, &func);
+    let range = crate::function_range::find_function_range(ctx, address);
+    let tables = crate::jumptable::tables_in_function(ctx, range.start, range.size, range.thumb);
     let mut installed = false;
-    for b in &func.blocks {
-        let Some(jt) = tables.get(&b.start_address) else {
-            continue;
-        };
+    for (_, block_end, jt) in &tables {
         if jt.cases.is_empty() {
             continue;
         }
@@ -360,21 +345,14 @@ fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
         // and listing it would shift every case by one.
         let targets: Vec<u64> = jt.cases.iter().map(|(_, t)| *t).collect();
         let start = jt.cases[0].0 as u64;
-        unsafe {
-            set(
-                b.end_address,
-                start,
-                targets.as_ptr(),
-                targets.len() as c_int,
-            )
-        };
+        unsafe { set(*block_end, start, targets.as_ptr(), targets.len() as c_int) };
         installed = true;
     }
     installed
 }
 
 /// Decompile one function through the backend. `None` means "not available or
-/// the backend refused" and the caller should fall back to the in-house engine.
+/// the backend refused", which the caller reports as a decompilation error.
 /// Prepared Ghidra decompilation state so `jni_bridge` can drop `HANDLES.read()`
 /// before running the slow C++ `backend_decompile` call.
 pub struct PreparedGhidra {
@@ -497,7 +475,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // The backend answered, but with an address it could not decode (a stub, an
     // address outside the image, code in the other instruction mode). A body
     // that decoded and only met bad data in a dead tail is the opposite: far
-    // better than the in-house text, and the warning stays visible in it.
+    // better than nothing, and the warning stays visible in it.
     if text.contains("halt_baddata") && !has_body(&text) {
         // An ARM32 export can sit on a Thumb import veneer: .dynsym names the
         // trampoline, and the function the name really points at lives at a
@@ -542,7 +520,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         }
         // An even ARM32 address that refuses as ARM is usually a Thumb function
         // the image walk never reached, so no TMode range covers it. Retry once
-        // as Thumb before giving the address to the in-house engine.
+        // as Thumb before giving up.
         if arm32 && !thumb_pointer {
             mark_thumb(ctx, be, address);
             if let Ok(ranges) = THUMB_RANGES.lock() {
@@ -712,7 +690,7 @@ fn cache_dir() -> Option<PathBuf> {
 }
 
 /// The language id each supported machine maps to, or `None` when the backend
-/// has no spec for it (the caller then falls back to the in-house engine).
+/// has no spec for it.
 fn arch_id(arch: object::Architecture) -> Option<&'static str> {
     use object::Architecture::*;
     match arch {
@@ -797,8 +775,8 @@ fn plt_stub_slot(bytes: &[u8], i: usize, base: u64, got: Option<u64>) -> Option<
 /// relocations (rebased internal pointers), absolute 64-bit symbol pointers,
 /// and `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's stub so
 /// a call through the GOT reads as a call to the import. AArch64 and x86-64
-/// both use 24-byte RELA entries; 32-bit ELF uses REL (addend in the image) and
-/// stays on the in-house engine.
+/// both use 24-byte RELA entries; 32-bit ELF uses REL (addend in the image),
+/// which this pass does not read.
 fn relocation_patches(
     obj: &object::File,
     stub_by_name: &std::collections::HashMap<String, u64>,

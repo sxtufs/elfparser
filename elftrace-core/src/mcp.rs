@@ -512,7 +512,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "decompile",
-            "description": "Decompile the function containing an address to pseudo-C. style: structured (default, real if/while/switch), linear (non-structured; both styles use the same engine chain, so they differ only where the backend cannot serve the file), disassembly (annotated listing), flowchart (text graph).",
+            "description": "Decompile the function containing an address to pseudo-C. style: structured (default) or linear — the same listing now: Dart for Dart functions, the Ghidra backend for everything else (the in-house non-structured engine was removed); disassembly (annotated listing), flowchart (text graph).",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address inside the function"),
@@ -1753,7 +1753,7 @@ fn tool_function_info(host: &mut Host, args: &Value) -> Result<String, String> {
     let address = address_arg(args, "address")?;
     let ctx = host.context(&path)?;
 
-    let range = crate::decompiler::find_function_range(ctx, address);
+    let range = crate::function_range::find_function_range(ctx, address);
     let unwind = crate::discovery::unwind_bounds_for(ctx, address);
     let exact = ctx.syms_map.get(&range.start);
 
@@ -1953,7 +1953,8 @@ fn tool_assemble(host: &mut Host, args: &Value) -> Result<String, String> {
     // not say which encoding the function uses; the function range decides the
     // same way the patch path does, so the two cannot disagree.
     let is_thumb = e_machine == 40
-        && ((address & 1) != 0 || crate::decompiler::find_function_range(ctx, address & !1).thumb);
+        && ((address & 1) != 0
+            || crate::function_range::find_function_range(ctx, address & !1).thumb);
     let address = if is_thumb { address & !1 } else { address };
     let bytes =
         crate::patcher::assemble_instruction_for(&instruction, address, e_machine, is_thumb)?;
@@ -1990,7 +1991,7 @@ fn tool_patch(host: &mut Host, args: &Value) -> Result<String, String> {
             // path resolves this the same way, so the two cannot disagree.
             let is_thumb = e_machine == 40
                 && ((address & 1) != 0
-                    || crate::decompiler::find_function_range(ctx, address & !1).thumb);
+                    || crate::function_range::find_function_range(ctx, address & !1).thumb);
             let address = if is_thumb { address & !1 } else { address };
             crate::patcher::apply_quick_patch(ctx, address, patch_type, is_thumb)
         }
@@ -2958,7 +2959,7 @@ fn disassemble_at(
         return Err(format!("{} points past the end of the file", hex(vaddr)));
     }
     let code_slice = &ctx.raw[offset..];
-    let fn_range = crate::decompiler::find_function_range(ctx, vaddr);
+    let fn_range = crate::function_range::find_function_range(ctx, vaddr);
     let is_thumb = if e_machine == 40 {
         thumb || (address & 1) != 0 || fn_range.thumb
     } else {
@@ -2990,7 +2991,7 @@ fn disassemble_at(
             return Some(dart);
         }
         ctx.get_string_at_vaddr(v)
-            .map(|s| crate::decompiler::c_string_literal(&s))
+            .map(|s| crate::text::c_string_literal(&s))
     };
     let is_dart = ctx
         .syms_map
@@ -3064,10 +3065,9 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
     let ctx = host.context(&path)?;
     reject_undefined_import(ctx, address)?;
     let text = match style.as_str() {
-        "structured" | "c" => crate::decompiler::decompile_to_c_structured(ctx, address),
-        "linear" => crate::decompiler::decompile_to_c(ctx, address),
-        "disassembly" | "asm" => crate::decompiler::generate_disassembly_text(ctx, address),
-        "flowchart" => crate::decompiler::generate_flowchart_text(ctx, address),
+        "structured" | "c" | "linear" => crate::decompile::decompile_to_c(ctx, address),
+        "disassembly" | "asm" => crate::listing::generate_disassembly_text(ctx, address),
+        "flowchart" => crate::listing::generate_flowchart_text(ctx, address),
         other => {
             return Err(format!(
                 "unknown style '{other}': use structured, linear, disassembly or flowchart"
@@ -3077,10 +3077,10 @@ fn tool_decompile(host: &mut Host, args: &Value) -> Result<String, String> {
     if let Some(message) = decompile_failure(&text) {
         return Err(message);
     }
-    let range = crate::decompiler::find_function_range(ctx, address);
+    let range = crate::function_range::find_function_range(ctx, address);
     Ok(format!(
         "{}\n{}",
-        crate::decompiler::codegen::c_comment(&format!(
+        crate::text::c_comment(&format!(
             "{} @ {} (size {})",
             range.name,
             hex(range.start),

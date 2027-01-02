@@ -1,6 +1,7 @@
-//! Measure how often the native Ghidra backend answers vs the in-house
-//! fallback, per file, over every defined exported function symbol in
-//! `syms_map` (address 0 and size-0 data entries are skipped).
+//! Measure how often the native Ghidra backend answers, per file, over every
+//! defined exported function symbol in `syms_map` (address 0 and size-0 data
+//! entries are skipped). The backend is the only decompiler, so a function it
+//! refuses is one the app cannot show a listing for.
 use elftrace::elf_parser::ElfContext;
 use elftrace::ghidra;
 
@@ -33,7 +34,7 @@ fn main() {
     );
 
     let mut ghidra_ok = 0usize;
-    let mut fallbacks: Vec<(u64, String)> = Vec::new();
+    let mut unanswered: Vec<(u64, String)> = Vec::new();
     let mut first_call: Option<std::time::Duration> = None;
     for s in &syms {
         let t0 = std::time::Instant::now();
@@ -44,19 +45,19 @@ fn main() {
         if ok {
             ghidra_ok += 1;
         } else {
-            fallbacks.push((s.value, s.sym.clone()));
+            unanswered.push((s.value, s.sym.clone()));
         }
     }
     if let Some(d) = first_call {
         println!("first_call_ms={}", d.as_millis());
     }
-    for (addr, name) in &fallbacks {
-        eprintln!("  fallback: {:#x} {}", addr, name);
+    for (addr, name) in &unanswered {
+        eprintln!("  unanswered: {:#x} {}", addr, name);
     }
     println!(
-        "ghidra={} in_house={} fallback_rate={:.1}%",
+        "answered={} unanswered={} unanswered_rate={:.1}%",
         ghidra_ok,
-        fallbacks.len(),
-        100.0 * fallbacks.len() as f64 / syms.len().max(1) as f64
+        unanswered.len(),
+        100.0 * unanswered.len() as f64 / syms.len().max(1) as f64
     );
 }

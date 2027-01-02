@@ -513,3 +513,47 @@ pub fn recover(
 
     None
 }
+
+/// Recover every jump table of one function.
+///
+/// A dispatch block ends in an indirect branch (`br xN` on AArch64); `recover`
+/// re-disassembles the bytes around it, so the only thing the caller needs to
+/// find is the branch itself. Returns `(branch address, block end, table)`, in
+/// function order — the block end is what the Ghidra backend's jumptable hook
+/// wants, and the flowchart wants the table's targets.
+///
+/// Empty for an architecture other than AArch64: `recover` answers only for
+/// `e_machine == 183`.
+pub fn tables_in_function(
+    ctx: &ElfContext,
+    start: u64,
+    size: u64,
+    thumb: bool,
+) -> Vec<(u64, u64, JumpTable)> {
+    let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+    if e_machine != 183 || thumb || size == 0 {
+        return Vec::new();
+    }
+    let Some(offset) = ctx.vaddr_to_offset(start) else {
+        return Vec::new();
+    };
+    let offset = offset as usize;
+    if offset >= ctx.raw.len() {
+        return Vec::new();
+    }
+    let Ok(code) = disassemble(&ctx.raw[offset..], start, size, e_machine, false) else {
+        return Vec::new();
+    };
+    let end = start.saturating_add(size);
+    let mut out = Vec::new();
+    for ins in &code.data {
+        if ins.mnemonic != "br" || ins.op_str.trim().is_empty() {
+            continue;
+        }
+        let block_end = ins.address + ins.bytes.len() as u64;
+        if let Some(table) = recover(ctx, ins.address, block_end, start, end) {
+            out.push((ins.address, block_end, table));
+        }
+    }
+    out
+}

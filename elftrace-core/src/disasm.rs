@@ -838,7 +838,7 @@ mod tests {
     fn string_comment_is_quoted_once() {
         // adrp x1, #0x59000 ; add x1, x1, #0x8e1  →  "(core)jni_onload.c"
         let code = a64(&[0x90ff_f281, 0x9123_8421]);
-        let literal = crate::decompiler::c_string_literal("(core)jni_onload.c");
+        let literal = crate::text::c_string_literal("(core)jni_onload.c");
         let resolver = move |target: u64| {
             assert_eq!(target, 0x598e1);
             Some(literal.clone())
