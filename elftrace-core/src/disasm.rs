@@ -40,6 +40,65 @@ pub fn resolve_aarch64_syscall(num: u64) -> Option<&'static str> {
     }
 }
 
+/// The ARM32 (EABI) numbering of the same calls. ARM32 issues a syscall with
+/// `mov r7, #nr; svc #0`, and the numbers differ from ARM64's throughout
+/// (`getpid` is 20 rather than 172).
+pub fn resolve_arm32_syscall(num: u64) -> Option<&'static str> {
+    match num {
+        1 => Some("exit"),
+        3 => Some("read"),
+        4 => Some("write"),
+        6 => Some("close"),
+        11 => Some("execve"),
+        20 => Some("getpid"),
+        26 => Some("ptrace [Anti-Debug]"),
+        37 => Some("kill"),
+        54 => Some("ioctl"),
+        64 => Some("getppid"),
+        91 => Some("munmap"),
+        114 => Some("wait4"),
+        120 => Some("clone"),
+        125 => Some("mprotect [Memory Hook/Unpack]"),
+        134 => Some("rt_sigaction"),
+        175 => Some("rt_sigprocmask"),
+        192 => Some("mmap2"),
+        248 => Some("exit_group"),
+        322 => Some("openat"),
+        327 => Some("newfstatat"),
+        332 => Some("readlinkat"),
+        _ => None,
+    }
+}
+
+/// The i386 numbering: `mov eax, #nr; int 0x80`. `getpid` is 20 here too, but
+/// the signal and thread calls differ from ARM32's.
+pub fn resolve_i386_syscall(num: u64) -> Option<&'static str> {
+    match num {
+        1 => Some("exit"),
+        3 => Some("read"),
+        4 => Some("write"),
+        6 => Some("close"),
+        11 => Some("execve"),
+        20 => Some("getpid"),
+        26 => Some("ptrace [Anti-Debug]"),
+        37 => Some("kill"),
+        54 => Some("ioctl"),
+        64 => Some("getppid"),
+        67 => Some("rt_sigaction"),
+        91 => Some("munmap"),
+        114 => Some("wait4"),
+        120 => Some("clone"),
+        125 => Some("mprotect [Memory Hook/Unpack]"),
+        175 => Some("rt_sigprocmask"),
+        192 => Some("mmap2"),
+        252 => Some("exit_group"),
+        295 => Some("openat"),
+        300 => Some("newfstatat"),
+        332 => Some("readlinkat"),
+        _ => None,
+    }
+}
+
 pub fn disassemble(
     code_bytes: &[u8],
     address: u64,
@@ -151,6 +210,10 @@ pub fn disassemble_with_resolver_and_dart(
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
     let mut last_rax_val: Option<u64> = None;
+    // ARM32 and i386 numbers: `mov r7, #nr` before `svc`, `mov eax, #nr`
+    // before `int 0x80`.
+    let mut last_r7_val: Option<u64> = None;
+    let mut last_eax_val: Option<u64> = None;
     // Register → (index of the instruction that loaded the slot, JNI table
     // entry). The index lets a later call relabel the load when the slot turns
     // out to be on the JavaVM table (`GetEnv` shares its offset with
@@ -223,6 +286,48 @@ pub fn disassemble_with_resolver_and_dart(
                 last_rax_val = None;
             } else {
                 last_rax_val = None;
+            }
+        }
+
+        // 1c. ARM32 syscall resolution (`mov r7, <num>` then `svc #0`). The
+        //     trap is the same instruction in ARM and Thumb.
+        if e_machine == 40 && comment.is_none() {
+            let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
+            let sets_nr = matches!(mnem.as_str(), "mov" | "movs" | "movw")
+                && parts.len() == 2
+                && parts[0] == "r7";
+            if sets_nr {
+                last_r7_val = parse_imm(parts[1]);
+            } else if mnem == "svc" {
+                if let Some(nr) = last_r7_val {
+                    if let Some(name) = resolve_arm32_syscall(nr) {
+                        comment = Some(format!("; syscall: {}", name));
+                    }
+                }
+                last_r7_val = None;
+            } else {
+                last_r7_val = None;
+            }
+        }
+
+        // 1d. i386 syscall resolution (`mov eax, <num>` then `int 0x80`).
+        if e_machine == 3 && comment.is_none() {
+            if (mnem == "mov" || mnem == "movabs")
+                && matches!(
+                    ops.split(',').next().map(str::trim),
+                    Some("eax") | Some("ax")
+                )
+            {
+                last_eax_val = ops.split_once(',').and_then(|(_, nr)| parse_imm(nr));
+            } else if mnem == "int" && ops.trim() == "0x80" {
+                if let Some(nr) = last_eax_val {
+                    if let Some(name) = resolve_i386_syscall(nr) {
+                        comment = Some(format!("; syscall: {}", name));
+                    }
+                }
+                last_eax_val = None;
+            } else {
+                last_eax_val = None;
             }
         }
 
@@ -640,6 +745,45 @@ mod tests {
             out.data[1].comment.as_deref(),
             Some("; Dart PP[#0x71fa8] String: \"/data/payload.sh\"")
         );
+    }
+
+    #[test]
+    fn annotates_an_arm32_syscall_issued_by_svc() {
+        // mov r7, #20 ; svc #0
+        let code = [0x14, 0x70, 0xa0, 0xe3, 0x00, 0x00, 0x00, 0xef];
+        let out = disassemble(&code, 0x1000, code.len() as u64, 40, false)
+            .expect("ARM32 instructions decode");
+        assert_eq!(out.data.len(), 2);
+        assert_eq!(out.data[1].comment.as_deref(), Some("; syscall: getpid"));
+    }
+
+    #[test]
+    fn annotates_a_thumb_syscall_issued_by_svc() {
+        // movs r7, #4 ; svc #0
+        let code = [0x04, 0x27, 0x00, 0xdf];
+        let out = disassemble(&code, 0x1000, code.len() as u64, 40, true)
+            .expect("Thumb instructions decode");
+        assert_eq!(out.data.len(), 2);
+        assert_eq!(out.data[1].comment.as_deref(), Some("; syscall: write"));
+    }
+
+    #[test]
+    fn annotates_an_i386_syscall_issued_by_int_0x80() {
+        // mov eax, 4 ; int 0x80
+        let code = [0xb8, 0x04, 0x00, 0x00, 0x00, 0xcd, 0x80];
+        let out = disassemble(&code, 0x1000, code.len() as u64, 3, false)
+            .expect("i386 instructions decode");
+        assert_eq!(out.data.len(), 2);
+        assert_eq!(out.data[1].comment.as_deref(), Some("; syscall: write"));
+    }
+
+    #[test]
+    fn the_two_32_bit_syscall_tables_number_the_same_call_differently() {
+        // rt_sigaction is 134 on ARM32 and 67 on i386.
+        assert_eq!(resolve_arm32_syscall(134), Some("rt_sigaction"));
+        assert_eq!(resolve_i386_syscall(67), Some("rt_sigaction"));
+        assert_eq!(resolve_arm32_syscall(9_999), None);
+        assert_eq!(resolve_i386_syscall(9_999), None);
     }
 
     #[test]

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use object::{
     Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
 };
-use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot};
+use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot, X86Insn};
 use unicorn_engine::{RegisterARM, RegisterARM64, RegisterX86, Unicorn};
 
 const PAGE: u64 = 0x1000;
@@ -6841,6 +6841,18 @@ pub fn emulate_function(
             }
         })
         .map_err(|e| format!("Failed to hook the block budget: {}", e))?;
+    }
+
+    // x86-64 reaches the kernel through the `syscall` instruction. Unicorn
+    // cannot execute it (it reads the syscall-entry MSR and stops with an
+    // unmapped read), so the hook answers the call before it runs. Unicorn
+    // advances the PC past the two bytes itself after the hook returns.
+    if matches!(guest, Guest::X86_64) {
+        let syscalls = Rc::clone(&state);
+        emu.add_insn_sys_hook(X86Insn::SYSCALL, 1, 0, move |uc| {
+            handle_syscall(uc, Guest::X86_64, &syscalls);
+        })
+        .map_err(|e| format!("Failed to hook the syscall instruction: {}", e))?;
     }
 
     // Unicorn's AArch64 model predates pointer authentication and MTE, so PAC,

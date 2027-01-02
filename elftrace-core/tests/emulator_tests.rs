@@ -479,6 +479,39 @@ fn an_i386_syscall_writes_into_the_buffer_it_was_given() {
 }
 
 #[test]
+fn emulates_an_x86_64_syscall_issued_by_the_syscall_instruction() {
+    // `mov eax, 39; syscall; ret` — x86-64 has no trap vector: the hook runs
+    // before the instruction, answers the call and steps over the two bytes.
+    let ctx = syscall_context("x86_64_syscall.so");
+    let address = function_address(&ctx, "x64_getpid");
+    let run = emulate_function(&ctx.raw[..], address, &EmulationOptions::default())
+        .expect("x64_getpid emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 1000);
+}
+
+#[test]
+fn an_x86_64_syscall_writes_into_the_buffer_it_was_given() {
+    let ctx = syscall_context("x86_64_syscall.so");
+    let address = function_address(&ctx, "x64_uname");
+    let run = emulate_function(
+        &ctx.raw[..],
+        address,
+        &EmulationOptions {
+            input_buffer: Some(vec![0u8; 390]),
+            output_len: Some(390),
+            ..EmulationOptions::default()
+        },
+    )
+    .expect("x64_uname emulates");
+    assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
+    assert_eq!(run.return_value, 0);
+    let out = run.output.expect("output_len asked for the buffer back");
+    assert_eq!(&out[..5], b"Linux", "sysname");
+    assert_eq!(&out[260..267], b"x86_64\0", "machine");
+}
+
+#[test]
 fn emulates_thumb_code_only_the_call_walk_knows() {
     // `thumb_local` is hidden and stripped from `.symtab`; only `thumb_entry`
     // survives in `.dynsym`, so the stripped image has no symbol at 0x378.

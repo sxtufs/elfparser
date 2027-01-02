@@ -1,6 +1,6 @@
 #!/bin/sh
-# Rebuild tests/fixtures/arm32_syscall.so and i386_syscall.so: the two 32-bit
-# fixtures whose functions issue a Linux syscall directly (`svc` / `int 0x80`).
+# Rebuild tests/fixtures/{arm32,i386,x86_64}_syscall.so: the fixtures whose
+# functions issue a Linux syscall directly (`svc` / `int 0x80` / `syscall`).
 #
 # Needs a clang that can target the two ABIs; the NDK ships one, and a plain
 # clang with the ARM and x86 backends does as well because nothing is linked
@@ -34,3 +34,15 @@ else
     clang --target=i686-linux-android24 $flags \
         -o "$here/../fixtures/i386_syscall.so" "$here/i386_syscall.S"
 fi
+
+# x86-64: a host gcc on an x86-64 machine, otherwise clang with lld (the
+# system ld on an aarch64 host has no elf_x86_64 emulation).
+cc_x64=${CC_X64:-}
+if [ -z "$cc_x64" ]; then
+    if gcc -dumpmachine 2>/dev/null | grep -q x86_64; then
+        cc_x64=gcc
+    else
+        cc_x64="clang --target=x86_64-linux-gnu -fuse-ld=lld"
+    fi
+fi
+$cc_x64 $flags -o "$here/../fixtures/x86_64_syscall.so" "$here/x86_64_syscall.S"
