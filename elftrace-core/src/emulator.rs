@@ -1125,6 +1125,9 @@ struct HookState {
     write_bytes: u64,
     fault: Option<Fault>,
     jni_env_table: u64,
+    /// True when the run is a JNI entry point, so a null `JNIEnv*` resolves to
+    /// the dispatch table instead of reading zeros.
+    null_page_env: bool,
     /// Address of a stub slot that no relocation owns, when the run stopped there.
     bad_branch: Option<u64>,
     /// Name of a call that never returns on a device (`abort`, stack protector,
@@ -3365,15 +3368,27 @@ fn satisfy_memory_fault(
     allow_page_zero: bool,
 ) -> bool {
     if addr < PAGE {
+        // A null pointer inside a run that was given its inputs is a value the
+        // guest produced (a failed allocation, a JNI call that returned NULL, a
+        // null field), not a missing argument: map the zero page and let the
+        // access through so the run keeps going. With no inputs at all the
+        // fault is still reported, because the hint points at the argument the
+        // caller did not supply.
         if !allow_page_zero {
             return false;
         }
-        let env_table = state.jni_env_table;
-        if env_table != 0 && uc.mem_map(0, PAGE, Prot::ALL).is_ok() {
-            let _ = uc.mem_write(0, &env_table.to_le_bytes());
-            return true;
+        if uc.mem_map(0, PAGE, Prot::ALL).is_err() {
+            return false;
         }
-        return false;
+        // A JNI entry point's null `JNIEnv*`/`JavaVM*` resolves to the
+        // dispatch table, the way a real null check would never happen. Any
+        // other run reads plain zeros from the page.
+        let env_table = state.jni_env_table;
+        if state.null_page_env && env_table != 0 {
+            let _ = uc.mem_write(0, &env_table.to_le_bytes());
+        }
+        state.auto_mapped_bytes = state.auto_mapped_bytes.saturating_add(PAGE);
+        return true;
     }
     let span = size.clamp(1, PAGE);
     let Some(end) = addr.checked_add(span) else {
@@ -6553,6 +6568,10 @@ pub fn emulate_function(
 
     let state = Rc::new(RefCell::new(HookState::default()));
     state.borrow_mut().jni_env_table = jni_env_table;
+    state.borrow_mut().null_page_env = forced_table
+        .or_else(|| jni_entry_table(raw, target))
+        .is_some()
+        || opts.java_env.is_some();
     if let Some(note) = tls_note {
         state.borrow_mut().notes.push(note);
     }
@@ -6731,7 +6750,19 @@ pub fn emulate_function(
     let unmapped = Rc::clone(&state);
     let fault_guest = guest;
     let fault_bias = bias;
-    let allow_page_zero = opts.input_buffer.is_some();
+    // Page 0 is mapped on demand once the caller has given the run something
+    // to work with (arguments, a string, a this, a JavaEnv, an input buffer).
+    // With none of those a null dereference is the "missing this" case and is
+    // reported as a fault with a hint instead.
+    let allow_page_zero = opts.input_buffer.is_some()
+        || opts.stack_string.is_some()
+        || !opts.args.is_empty()
+        || !opts.string_args.is_empty()
+        || !opts.object_args.is_empty()
+        || opts.java_env.is_some()
+        || opts.construct_this
+        || opts.synthetic_this
+        || opts.synthetic_args;
     emu.add_mem_hook(
         HookType::MEM_READ_UNMAPPED
             | HookType::MEM_WRITE_UNMAPPED
@@ -6807,6 +6838,16 @@ pub fn emulate_function(
                 // after the hook widens permissions, so apply it ourselves.
                 // A store wider than 8 bytes cannot be rebuilt from the hook
                 // value, so it stops with a fault instead of landing half.
+                if addr < PAGE {
+                    let note = format!(
+                        "null page mapped on demand: a null pointer was dereferenced at 0x{:x} from 0x{:x}; reads return 0",
+                        addr,
+                        pc.wrapping_sub(fault_bias)
+                    );
+                    if !st.notes.iter().any(|n| n.starts_with("null page mapped")) {
+                        st.notes.push(note);
+                    }
+                }
                 if access != MemType::WRITE_PROT
                     || (size <= 8
                         && uc

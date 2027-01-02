@@ -590,6 +590,48 @@ fn a_null_dereference_reports_read_and_hints_at_the_missing_argument() {
 }
 
 #[test]
+fn a_null_pointer_in_a_run_with_arguments_is_mapped_instead_of_stopping() {
+    // `mov rax, [rdi]; ret` with rdi = 0 as an argument: the caller supplied
+    // its inputs, so a null is a value the guest produced (a failed malloc, a
+    // JNI call that returned NULL) and the zero page is mapped for it.
+    let read_elf = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
+    let read =
+        emulate_function(&read_elf, 0x400000, &args(&[0])).expect("a hand-built x86-64 ELF runs");
+    assert!(
+        read.returned,
+        "stop: {} ({:?})",
+        read.stop_reason, read.fault
+    );
+    assert!(read.fault.is_none(), "{:?}", read.fault);
+    assert_eq!(read.return_value, 0);
+    assert!(
+        read.stub_notes
+            .iter()
+            .any(|n| n.starts_with("null page mapped on demand")),
+        "notes: {:?}",
+        read.stub_notes
+    );
+
+    // `mov [rdi], rsi; mov rax, [rdi]; ret` with rdi = 0x10: the store lands in
+    // the zero page and reads back.
+    let write_elf = tiny_elf64(
+        62,
+        0x400000,
+        0x400000,
+        &[0x48, 0x89, 0x37, 0x48, 0x8b, 0x07, 0xc3],
+    );
+    let write = emulate_function(&write_elf, 0x400000, &args(&[0x10, 0x55]))
+        .expect("a hand-built x86-64 ELF runs");
+    assert!(
+        write.returned,
+        "stop: {} ({:?})",
+        write.stop_reason, write.fault
+    );
+    assert!(write.fault.is_none(), "{:?}", write.fault);
+    assert_eq!(write.return_value, 0x55);
+}
+
+#[test]
 fn unmapped_reads_and_writes_are_auto_mapped_instead_of_stopping() {
     // `mov rax, [rdi]; ret` with rdi pointing at unmapped memory reads zero.
     let read_elf = tiny_elf64(62, 0x400000, 0x400000, &[0x48, 0x8b, 0x07, 0xc3]);
