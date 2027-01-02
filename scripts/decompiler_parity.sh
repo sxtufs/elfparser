@@ -74,4 +74,37 @@ for case in $CASES; do
 done
 
 echo "identical: $same  differing: $differing  skipped: $skipped  (transcripts in $OUT)"
+
+# Timing: one session per fixture — the image is loaded once and every
+# function is decompiled in it, which is how the app uses the engine (and
+# what makes the number about the decompiler, not about the image parse).
+if [ "${TIMING:-1}" = "1" ]; then
+    echo "--- timing: load the image once, decompile every function ---"
+    for fixture in $FIXTURES_LIST; do
+        [ -f "$FIXTURES/$fixture" ] || continue
+        xml="$OUT/$fixture-all.xml"
+        if ! "$DUMP_IMAGE" "$FIXTURES/$fixture" "$xml" 2>/dev/null; then
+            continue
+        fi
+        functions=$(function_symbols "$FIXTURES/$fixture")
+        count=$(printf '%s\n' "$functions" | grep -c . || true)
+        [ "$count" -gt 0 ] || continue
+        {
+            printf 'load file default %s\nread symbols\n' "$xml"
+            for function in $functions; do
+                printf 'load function %s\ndecompile\nprint C\n' "$function"
+            done
+            printf 'quit\n'
+        } >"$OUT/$fixture-all.script"
+
+        start=$(date +%s%N)
+        SLEIGHHOME="$GHIDRA" "$CPP_CONSOLE" <"$OUT/$fixture-all.script" >/dev/null 2>&1 || true
+        cpp_ms=$((($(date +%s%N) - start) / 1000000))
+        start=$(date +%s%N)
+        SLEIGHHOME="$GHIDRA" "$RS_CONSOLE" <"$OUT/$fixture-all.script" >/dev/null 2>&1 || true
+        rs_ms=$((($(date +%s%N) - start) / 1000000))
+        echo "time    $fixture ($count functions): cpp=${cpp_ms}ms rust=${rs_ms}ms"
+    done
+fi
+
 [ "$differing" -eq 0 ]
