@@ -44,8 +44,13 @@ const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Bump heap for the allocator imports, mapped right after the stack.
 const HEAP_SIZE: u64 = 0x10_0000;
 /// Zero-filled memory mapped on demand for invalid guest accesses. Bounded so
-/// a wild pointer cannot keep allocating pages.
-const AUTO_MAP_LIMIT: u64 = 16 * 1024 * 1024;
+/// a wild pointer cannot keep allocating pages. Unicorn backs a mapping with
+/// anonymous mmap, so only the pages the guest actually touches take memory.
+const AUTO_MAP_LIMIT: u64 = 64 * 1024 * 1024;
+/// How many calls into unmapped addresses a run answers with 0 before it stops
+/// as a bad branch. A table of unresolved function pointers can call through
+/// more than a handful in one run.
+const UNMAPPED_CALL_LIMIT: usize = 64;
 const HEAP_ALIGN: u64 = 16;
 /// Receiver allocated for construct-then-call: one page of zeroed heap, the
 /// caller's allocation a C++ constructor expects in this/self.
@@ -6983,7 +6988,7 @@ pub fn emulate_function(
         // branch to nowhere. Returns the address to resume at.
         let unmapped_fetch = |emu: &mut Unicorn<'_, ()>, fault_pc: u64| -> Option<u64> {
             let mut st = state.borrow_mut();
-            if st.unmapped_call_recoveries < 16 {
+            if st.unmapped_call_recoveries < UNMAPPED_CALL_LIMIT {
                 if let Some(resume) = recover_unmapped_call(emu, guest) {
                     st.unmapped_call_recoveries += 1;
                     st.notes.push(format!(
