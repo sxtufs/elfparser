@@ -43,9 +43,10 @@ lancelot-flirt = "0.11"
 # the patcher writes, where the hand-rolled table only knew five AArch64 forms.
 asm-kit = "0.3"
 # Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
-# JS decompilation and HASM/string patch write-back. Pinned to SokolskyNikita's
-# `hbc99` branch (8 commits on top of upstream ad4c924) for full HBC v99 fixes.
-hbc-decomp = { git = "https://github.com/SokolskyNikita/hermes-decomp.git", rev = "1304e08f8f79df61238fb50df6849c27fbb9cf89" }
+# JS decompilation and HASM/string patch write-back. Vendored under
+# ../vendor/hbc-decomp from the `hbc99` fork (8 commits on top of upstream
+# ad4c924) that carries the HBC v99 fixes; provenance in its Cargo.toml.
+hbc-decomp = { path = "../vendor/hbc-decomp" }
 # hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
 # rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
 # and stack so the dep's build_global() becomes a no-op.

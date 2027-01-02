@@ -1,0 +1,33 @@
+# Vendored copy of the `hbc-decomp` library crate.
+#
+# Source: https://github.com/SokolskyNikita/hermes-decomp (branch `hbc99`,
+# commit 1304e08f8f79df61238fb50df6849c27fbb9cf89), a fork of
+# https://github.com/SymbioticSec/hermes-decomp (MIT). Not published on
+# crates.io, and the fork carries the HBC v99 fixes this app needs, so the
+# source is kept here instead of fetched from GitHub at build time.
+#
+# Local changes: the `[package]` fields were written out from the fork's
+# `[workspace.package]` (this crate was a workspace member), and the
+# dev-only `examples/` directory was dropped. Everything else is verbatim.
+
+[package]
+name = "hbc-decomp"
+version = "0.2.4"
+edition = "2021"
+license = "MIT"
+description = "Hermes bytecode (.hbc) decompiler library for React Native apps"
+repository = "https://github.com/SymbioticSec/hermes-decomp"
+keywords = ["hermes", "bytecode", "decompiler", "react-native", "reverse-engineering"]
+categories = ["development-tools", "parser-implementations"]
+build = "build.rs"
+
+[dependencies]
+rmp-serde = "1"
+colored = "3.1.1"
+log = "0.4.29"
+rayon = "1"
+regex = "1"
+serde = { version = "1.0", features = ["derive"] }
+sha1 = "0.10"
+sha2 = "0.10"
+serde_json = "1.0"
