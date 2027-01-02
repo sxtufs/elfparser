@@ -6804,20 +6804,14 @@ pub fn emulate_function(
                 Guest::X86_64 | Guest::X86_32 => uc.reg_read(RegisterX86::RIP).unwrap_or(0),
             };
             let mut st = unmapped.borrow_mut();
-            // On-the-fly return stub for unmapped indirect calls (Unidbg/Speakeasy pattern):
-            // never map a zeroed page for FETCH_UNMAPPED (executing 0x00000000 hits `udf #0`).
-            // If LR points to valid mapped code, simulate `ret 0` and continue.
-            if access == MemType::FETCH_UNMAPPED
-                && st.fault.is_none()
-                && st.unmapped_call_recoveries < 16
-                && recover_unmapped_call(uc, fault_guest).is_some()
-            {
-                st.unmapped_call_recoveries += 1;
-                st.notes.push(format!(
-                    "unmapped call target 0x{:x}: no code is mapped there; returned 0",
-                    addr
-                ));
-                return true;
+            // A fetch at an address nothing is mapped at is a call into
+            // nowhere: never map a zeroed page for it (executing 0x00000000
+            // hits `udf #0`). Declining lets the run loop answer the call with
+            // 0 when the link register points at real code. Redirecting the PC
+            // from here does not work: Unicorn retries the same address after
+            // a handled hook and reports MAP when it is still unmapped.
+            if access == MemType::FETCH_UNMAPPED {
+                return false;
             }
             if st.fault.is_none()
                 && satisfy_memory_fault(uc, access, addr, size.max(1) as u64, &mut st)
@@ -6984,6 +6978,34 @@ pub fn emulate_function(
             st.stuck_loop = None;
             st.spin = SpinSlots::default();
         }
+        // A call into an address nothing is mapped at: return 0 to the caller
+        // when the link register points at real code, otherwise stop on a
+        // branch to nowhere. Returns the address to resume at.
+        let unmapped_fetch = |emu: &mut Unicorn<'_, ()>, fault_pc: u64| -> Option<u64> {
+            let mut st = state.borrow_mut();
+            if st.unmapped_call_recoveries < 16 {
+                if let Some(resume) = recover_unmapped_call(emu, guest) {
+                    st.unmapped_call_recoveries += 1;
+                    st.notes.push(format!(
+                        "unmapped call target 0x{:x}: no code is mapped there; returned 0",
+                        fault_pc
+                    ));
+                    return Some(resume);
+                }
+            }
+            let at = fault_pc.wrapping_sub(bias);
+            st.bad_branch = Some(at);
+            st.fault = Some(Fault {
+                access: "execute".to_string(),
+                address: at,
+                pc: at,
+            });
+            st.notes.push(format!(
+                "branch to unmapped address 0x{:x}: no code is mapped there",
+                fault_pc
+            ));
+            None
+        };
         let mut begin = start;
         loop {
             let err = match emu.emu_start(begin, end, 0, opts.max_instructions as usize) {
@@ -6991,15 +7013,13 @@ pub fn emulate_function(
                 Err(err) => err,
             };
             let kind = format!("{:?}", err);
-            if kind != "EXCEPTION" && kind != "MAP" {
+            // A fetch at an address nothing is mapped at comes back as
+            // FETCH_UNMAPPED, or as MAP/EXCEPTION when the address is outside
+            // the address space (a wild function pointer such as
+            // 0xFFFFFFFFE0000000).
+            if kind != "FETCH_UNMAPPED" && kind != "MAP" && kind != "EXCEPTION" {
                 return Err(err);
             }
-            // A fetch at an address nothing can be mapped at (a wild function
-            // pointer such as 0xFFFFFFFFE0000000, outside the address space)
-            // comes back as MAP, or as EXCEPTION when Unicorn mapped the page.
-            // Treat it like the unmapped indirect call the memory hook recovers
-            // from: return 0 when the link register points at real code,
-            // otherwise stop on a branch to nowhere.
             let fault_pc = match guest {
                 Guest::Arm64 => emu.reg_read(RegisterARM64::PC),
                 Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC),
@@ -7008,37 +7028,18 @@ pub fn emulate_function(
             }
             .unwrap_or(begin);
             let mut probe = [0u8; 4];
-            if emu.mem_read(fault_pc, &mut probe).is_err() {
-                let mut st = state.borrow_mut();
-                if st.unmapped_call_recoveries < 16 && recover_unmapped_call(emu, guest).is_some() {
-                    st.unmapped_call_recoveries += 1;
-                    st.notes.push(format!(
-                        "unmapped call target 0x{:x}: no code is mapped there; returned 0",
-                        fault_pc
-                    ));
-                    begin = match guest {
-                        Guest::Arm64 => emu.reg_read(RegisterARM64::PC).unwrap_or(begin),
-                        Guest::Arm32 { .. } => emu.reg_read(RegisterARM::PC).unwrap_or(begin),
-                        Guest::X86_64 | Guest::X86_32 => {
-                            emu.reg_read(RegisterX86::RIP).unwrap_or(begin)
-                        }
-                    };
-                    continue;
+            let nothing_mapped =
+                kind == "FETCH_UNMAPPED" || emu.mem_read(fault_pc, &mut probe).is_err();
+            if nothing_mapped {
+                match unmapped_fetch(emu, fault_pc) {
+                    Some(resume) => {
+                        begin = resume;
+                        continue;
+                    }
+                    None => return Err(err),
                 }
-                let at = fault_pc.wrapping_sub(bias);
-                st.bad_branch = Some(at);
-                st.fault = Some(Fault {
-                    access: "execute".to_string(),
-                    address: at,
-                    pc: at,
-                });
-                st.notes.push(format!(
-                    "branch to unmapped address 0x{:x}: no code is mapped there",
-                    fault_pc
-                ));
-                return Err(err);
             }
-            if kind == "MAP" {
+            if kind != "EXCEPTION" {
                 return Err(err);
             }
             // ARM64 has instructions Unicorn does not implement; they
