@@ -1081,14 +1081,6 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
     }
 }
 
-/// The `<binaryimage>` XML the backend is handed for `ctx`, as text.
-///
-/// `dump_image` writes it out so a second engine can be given exactly the image
-/// the backend gets — the C++/Rust parity job compares their listings.
-pub fn image_xml(ctx: &ElfContext) -> Option<String> {
-    build_image(ctx).map(|(xml, _)| xml)
-}
-
 /// Build the `<binaryimage>` XML the backend's loader reads, plus the Thumb
 /// address ranges ARM32 needs in the decompiler's context database. A machine
 /// with no Sleigh spec returns `None` so the caller falls back.
