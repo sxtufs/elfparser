@@ -39,6 +39,9 @@ unicorn-engine = { version = "2.1.5", default-features = false, features = ["arc
 # half of function naming, where the masked-prefix fingerprint in signatures.rs
 # only answers for a build of the same source.
 lancelot-flirt = "0.11"
+# Pure-Rust assembler (x86, x86-64, ARM, Thumb, AArch64): encodes the mnemonics
+# the patcher writes, where the hand-rolled table only knew five AArch64 forms.
+asm-kit = "0.3"
 # Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
 # JS decompilation and HASM/string patch write-back. Pinned to SokolskyNikita's
 # `hbc99` branch (8 commits on top of upstream ad4c924) for full HBC v99 fixes.

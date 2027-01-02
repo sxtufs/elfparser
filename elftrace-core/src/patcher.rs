@@ -257,11 +257,31 @@ fn validate_patch_target(
 }
 
 pub fn assemble_instruction(text: &str, address: u64, e_machine: u32) -> Result<Vec<u8>, String> {
+    assemble_instruction_for(text, address, e_machine, false)
+}
+
+/// Assemble one instruction, with `thumb` choosing the T32 encoding for ARM32
+/// code. `assemble_instruction` is this with `thumb = false`.
+///
+/// Raw hex bytes are accepted on every machine: the caller may well be pasting
+/// bytes it already knows. A mnemonic is encoded for the image's own machine
+/// (AArch64, ARM32, x86-64 or i386) by `asm-kit`, so an ARM32 word can no
+/// longer land in an x86 image by mistake — the text is assembled for the
+/// machine that will run it.
+///
+/// A branch target is written as an absolute address (`b #0x37d58`), which is
+/// the form the tools report; see `with_branch_labels` for how that reaches
+/// asm-kit.
+pub fn assemble_instruction_for(
+    text: &str,
+    address: u64,
+    e_machine: u32,
+    thumb: bool,
+) -> Result<Vec<u8>, String> {
     let t = text.trim();
 
     // Raw hex bytes are architecture-free, so they are accepted for every
-    // machine: the caller may well be pasting bytes it already knows.
-    // `C4 26 00 14` or `C4260014`.
+    // machine. `C4 26 00 14` or `C4260014`.
     let clean_hex: String = t
         .chars()
         .filter(|c| !c.is_whitespace() && *c != ',')
@@ -282,115 +302,112 @@ pub fn assemble_instruction(text: &str, address: u64, e_machine: u32) -> Result<
         }
     }
 
-    // Every mnemonic below encodes AArch64. Writing one into an x86 or ARM32
-    // image would put a well-formed instruction of another architecture in its
-    // place, so the mismatch is refused rather than guessed at.
-    if e_machine != 183 {
-        return Err(format!(
-            "Assembling mnemonics is AArch64-only: this binary is {} (e_machine {}); \
-             enter raw hex bytes instead",
-            crate::elf_parser::arch_name(e_machine),
-            e_machine
-        ));
+    let arch = match (e_machine, thumb) {
+        (183, _) => asm_kit::Arch::Aarch64,
+        (40, true) => asm_kit::Arch::Thumb,
+        (40, false) => asm_kit::Arch::Arm,
+        (62, _) => asm_kit::Arch::X86_64,
+        (3, _) => asm_kit::Arch::X86,
+        (other, _) => {
+            return Err(format!(
+                "Assembling mnemonics is not supported for {} (e_machine {}); \
+                 enter raw hex bytes instead",
+                crate::elf_parser::arch_name(other),
+                other
+            ))
+        }
+    };
+
+    let (source, labels) = with_branch_labels(t, arch);
+    let refs: Vec<(&str, u64)> = labels
+        .iter()
+        .map(|(name, target)| (name.as_str(), *target))
+        .collect();
+    asm_kit::assemble_with(&source, arch, address, &refs).map_err(|e| {
+        format!(
+            "Cannot assemble '{t}' for {}: {e}",
+            crate::elf_parser::arch_name(e_machine)
+        )
+    })
+}
+
+/// Rewrite absolute branch targets as labels.
+///
+/// The assembly text names a branch target by its address (`b #0x37d58`,
+/// `cbz w0, #0x1234`), because that is what the tools report for every other
+/// address. asm-kit reads a numeric branch operand as a byte offset from the
+/// instruction, so a label defined at the target address bridges the two
+/// without changing the syntax the caller writes.
+fn with_branch_labels(text: &str, arch: asm_kit::Arch) -> (String, Vec<(String, u64)>) {
+    let mut labels: Vec<(String, u64)> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for statement in text.split(['\n', ';']) {
+        let statement = statement.trim();
+        if statement.is_empty() {
+            continue;
+        }
+        let mut parts = statement.splitn(2, char::is_whitespace);
+        let mnemonic = parts.next().unwrap_or("").to_lowercase();
+        let operands = parts.next().unwrap_or("").trim();
+        let mut pieces: Vec<String> = operands
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if is_branch_mnemonic(&mnemonic, arch) {
+            if let Some(last) = pieces.last_mut() {
+                if let Ok(target) = parse_imm(last) {
+                    let name = format!("__elftrace_target_{}", labels.len());
+                    labels.push((name.clone(), target));
+                    *last = name;
+                }
+            }
+        }
+        if pieces.is_empty() {
+            out.push(mnemonic);
+        } else {
+            out.push(format!("{} {}", mnemonic, pieces.join(", ")));
+        }
     }
+    (out.join("\n"), labels)
+}
 
-    // Parse the mnemonic and operands.
-    let mut parts = t.splitn(2, char::is_whitespace);
-    let mnem = parts.next().unwrap_or("").to_lowercase();
-    let ops = parts.next().unwrap_or("").trim();
-
-    match mnem.as_str() {
-        "nop" => Ok(vec![0x1f, 0x20, 0x03, 0xd5]),
-        "ret" => Ok(vec![0xc0, 0x03, 0x5f, 0xd6]),
-
-        "b" | "bl" => {
-            let target = parse_imm(ops)?;
-            let diff = (target as i64 - address as i64) / 4;
-            if !(-(1 << 25)..=(1 << 25) - 1).contains(&diff) {
-                return Err(format!(
-                    "Branch target 0x{:x} is out of range (+/- 128 MB max for ARM64 b/bl)",
-                    target
-                ));
-            }
-            let imm26 = (diff as u32) & 0x03FF_FFFF;
-            let op_base = if mnem == "bl" {
-                0x9400_0000
-            } else {
-                0x1400_0000
-            };
-            let code = op_base | imm26;
-            Ok(code.to_le_bytes().to_vec())
+/// Whether a mnemonic is a branch whose operand may be a target address.
+fn is_branch_mnemonic(mnemonic: &str, arch: asm_kit::Arch) -> bool {
+    match arch {
+        asm_kit::Arch::Aarch64 => {
+            mnemonic == "b"
+                || mnemonic == "bl"
+                || mnemonic.starts_with("b.")
+                || matches!(mnemonic, "cbz" | "cbnz" | "tbz" | "tbnz")
         }
-
-        "b.eq" | "b.ne" | "b.cs" | "b.cc" | "b.mi" | "b.pl" | "b.vs" | "b.vc" | "b.hi" | "b.ls"
-        | "b.ge" | "b.lt" | "b.gt" | "b.le" => {
-            let cond_code: u32 = match mnem.as_str() {
-                "b.eq" => 0,
-                "b.ne" => 1,
-                "b.cs" => 2,
-                "b.cc" => 3,
-                "b.mi" => 4,
-                "b.pl" => 5,
-                "b.vs" => 6,
-                "b.vc" => 7,
-                "b.hi" => 8,
-                "b.ls" => 9,
-                "b.ge" => 10,
-                "b.lt" => 11,
-                "b.gt" => 12,
-                "b.le" => 13,
-                _ => 0,
-            };
-            let target = parse_imm(ops)?;
-            let diff = (target as i64 - address as i64) / 4;
-            if !(-(1 << 18)..=(1 << 18) - 1).contains(&diff) {
-                return Err(format!(
-                    "Conditional branch target 0x{:x} is out of range (+/- 1 MB max for b.cond)",
-                    target
-                ));
-            }
-            let imm19 = ((diff as u32) & 0x0007_FFFF) << 5;
-            let code = 0x5400_0000 | imm19 | cond_code;
-            Ok(code.to_le_bytes().to_vec())
+        asm_kit::Arch::Arm | asm_kit::Arch::Thumb => {
+            mnemonic == "b"
+                || mnemonic == "bl"
+                || mnemonic == "blx"
+                || matches!(mnemonic, "cbz" | "cbnz")
+                || matches!(
+                    mnemonic,
+                    "beq"
+                        | "bne"
+                        | "bcs"
+                        | "bhs"
+                        | "bcc"
+                        | "blo"
+                        | "bmi"
+                        | "bpl"
+                        | "bvs"
+                        | "bvc"
+                        | "bhi"
+                        | "bls"
+                        | "bge"
+                        | "blt"
+                        | "bgt"
+                        | "ble"
+                        | "bal"
+                )
         }
-
-        "cbz" | "cbnz" => {
-            let op_parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-            if op_parts.len() != 2 {
-                return Err("Format: cbz <reg>, <target>".to_string());
-            }
-            let (reg_num, is_64) = parse_reg(op_parts[0])?;
-            let target = parse_imm(op_parts[1])?;
-            let diff = (target as i64 - address as i64) / 4;
-            let imm19 = ((diff as u32) & 0x0007_FFFF) << 5;
-            let op_base = match (is_64, mnem.as_str()) {
-                (true, "cbz") => 0xB400_0000,
-                (true, "cbnz") => 0xB500_0000,
-                (false, "cbz") => 0x3400_0000,
-                (false, "cbnz") => 0x3500_0000,
-                _ => 0x3400_0000,
-            };
-            let code = op_base | imm19 | reg_num;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        "mov" | "movz" => {
-            let op_parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-            if op_parts.len() != 2 {
-                return Err("Format: mov <reg>, #<imm>".to_string());
-            }
-            let (reg_num, is_64) = parse_reg(op_parts[0])?;
-            let imm = parse_imm(op_parts[1])?;
-            let imm16 = ((imm & 0xFFFF) as u32) << 5;
-            let op_base = if is_64 { 0xD280_0000 } else { 0x5280_0000 };
-            let code = op_base | imm16 | reg_num;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        _ => Err(format!(
-            "Instruction '{}' not directly assembleable. You can enter 4 raw hex bytes instead.",
-            mnem
-        )),
+        _ => false,
     }
 }
 
@@ -401,31 +418,6 @@ fn parse_imm(s: &str) -> Result<u64, String> {
     } else {
         t.parse::<u64>()
             .map_err(|_| format!("Invalid number: {}", s))
-    }
-}
-
-fn parse_reg(s: &str) -> Result<(u32, bool), String> {
-    let t = s.trim().to_lowercase();
-    if let Some(num_str) = t.strip_prefix('x') {
-        let num: u32 = num_str
-            .parse()
-            .map_err(|_| format!("Invalid register: {}", s))?;
-        if num < 31 {
-            Ok((num, true))
-        } else {
-            Err("Register X must be 0-30".to_string())
-        }
-    } else if let Some(num_str) = t.strip_prefix('w') {
-        let num: u32 = num_str
-            .parse()
-            .map_err(|_| format!("Invalid register: {}", s))?;
-        if num < 31 {
-            Ok((num, false))
-        } else {
-            Err("Register W must be 0-30".to_string())
-        }
-    } else {
-        Err(format!("Expected register X0-X30 or W0-W30, got: {}", s))
     }
 }
 

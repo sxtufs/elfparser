@@ -666,7 +666,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assemble",
-            "description": "Assemble one AArch64 instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch. Only AArch64 binaries are assembled: on another architecture pass raw hex bytes to patch instead.",
+            "description": "Assemble one instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch. The mnemonic is encoded for the image's own machine (AArch64, ARM32 ARM or Thumb, x86-64, i386), so a Thumb function is assembled as Thumb; a branch target is written as an absolute address (e.g. 'b #0x1234'), and raw hex bytes are accepted on any machine.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address the instruction would be placed at"),
@@ -1949,7 +1949,14 @@ fn tool_assemble(host: &mut Host, args: &Value) -> Result<String, String> {
     let instruction = string_arg(args, "instruction")?;
     let ctx = host.context(&path)?;
     let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
-    let bytes = crate::patcher::assemble_instruction(&instruction, address, e_machine)?;
+    // ARM32 callers pass the Thumb bit in the address, and a bare address does
+    // not say which encoding the function uses; the function range decides the
+    // same way the patch path does, so the two cannot disagree.
+    let is_thumb = e_machine == 40
+        && ((address & 1) != 0 || crate::decompiler::find_function_range(ctx, address & !1).thumb);
+    let address = if is_thumb { address & !1 } else { address };
+    let bytes =
+        crate::patcher::assemble_instruction_for(&instruction, address, e_machine, is_thumb)?;
     let rendered: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(json!({
         "address": hex(address),

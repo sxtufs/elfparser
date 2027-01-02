@@ -1,6 +1,6 @@
 use elftrace::disasm::resolve_aarch64_syscall;
 use elftrace::elf_parser::ElfContext;
-use elftrace::patcher::assemble_instruction;
+use elftrace::patcher::{assemble_instruction, assemble_instruction_for};
 use std::fs;
 use std::sync::Arc;
 use std::thread;
@@ -131,23 +131,65 @@ fn test_aarch64_branch_assembly_accuracy() {
 }
 
 #[test]
-fn mnemonics_are_refused_on_a_non_aarch64_image() {
-    // Every mnemonic the assembler knows encodes AArch64. Writing one into an
-    // x86 or ARM32 image would place a well-formed instruction of another
-    // architecture there, so the mismatch must be refused rather than guessed.
-    for e_machine in [62u32, 3, 40] {
-        let err = assemble_instruction("nop", 0x1000, e_machine)
-            .expect_err("mnemonics must not encode for another architecture");
-        assert!(
-            err.contains("AArch64-only"),
-            "the error must say why it was refused: {err}"
-        );
-    }
+fn mnemonics_encode_for_the_images_own_architecture() {
+    // A mnemonic is assembled for the machine that will run it, not guessed.
+    assert_eq!(
+        assemble_instruction("nop", 0x1000, 183).expect("AArch64 nop"),
+        vec![0x1f, 0x20, 0x03, 0xd5]
+    );
+    assert_eq!(
+        assemble_instruction("nop", 0x1000, 40).expect("ARM32 nop"),
+        vec![0x00, 0x00, 0xa0, 0xe1]
+    );
+    assert_eq!(
+        assemble_instruction("nop", 0x1000, 62).expect("x86-64 nop"),
+        vec![0x90]
+    );
+    assert_eq!(
+        assemble_instruction("nop", 0x1000, 3).expect("i386 nop"),
+        vec![0x90]
+    );
+
+    // Thumb is a separate encoding of the same machine.
+    assert_eq!(
+        assemble_instruction_for("movs r7, #4", 0x1000, 40, true).expect("Thumb"),
+        vec![0x04, 0x27]
+    );
+    assert_eq!(
+        assemble_instruction_for("mov r7, #4", 0x1000, 40, false).expect("ARM"),
+        vec![0x04, 0x70, 0xa0, 0xe3]
+    );
 
     // Raw hex bytes are architecture-free, so they stay accepted everywhere.
     assert_eq!(
         assemble_instruction("90 90", 0x1000, 62).expect("hex bytes assemble on any machine"),
         vec![0x90, 0x90]
+    );
+}
+
+#[test]
+fn aarch64_instructions_beyond_the_old_table_are_assembled() {
+    // stp x29, x30, [sp, #-16]! — a prologue, which the old table refused.
+    assert_eq!(
+        assemble_instruction("stp x29, x30, [sp, #-16]!", 0x1000, 183).expect("stp"),
+        vec![0xfd, 0x7b, 0xbf, 0xa9]
+    );
+    assert_eq!(
+        assemble_instruction("mov w0, #1", 0x1000, 183).expect("mov w0, #1"),
+        vec![0x20, 0x00, 0x80, 0x52]
+    );
+
+    // A branch target is still an absolute address: at 0x2000, `b.eq #0x1000`
+    // is -0x1000 bytes away.
+    let cond = assemble_instruction("b.eq #0x1000", 0x2000, 183).expect("b.eq");
+    assert_eq!(
+        u32::from_le_bytes(cond.try_into().expect("4 bytes")),
+        0x54ff_8000
+    );
+    let direct = assemble_instruction("b #0x1000", 0x0, 183).expect("b");
+    assert_eq!(
+        u32::from_le_bytes(direct.try_into().expect("4 bytes")),
+        0x1400_0400
     );
 }
 
